@@ -1,0 +1,19 @@
+# dependensi dan hasil build
+node_modules/
+dist/
+.next/
+coverage/
+
+# rahasia: contoh boleh ikut, isi asli tidak
+.env
+.env.*
+!.env.example
+
+# Supabase lokal
+supabase/.temp/
+supabase/.branches/
+
+# lain-lain
+.DS_Store
+*.log
+*.zip

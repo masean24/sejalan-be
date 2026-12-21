@@ -1,0 +1,73 @@
+# 08. Keamanan, mode demo, dan ketersediaan
+
+## Sesi pengunjung tanpa login
+
+Juri harus bisa mencoba tanpa membuat akun. Pakai **Anonymous Sign-Ins** Supabase.
+
+- Aktifkan di Authentication, lalu Sign In / Providers.
+- Website memanggil `supabase.auth.signInAnonymously()` saat pertama kali membuka mode demo, lalu mengirim tokennya ke backend.
+- Pengguna tamu memakai peran `authenticated`. Bedakan lewat klaim `is_anonymous` di `auth.jwt()` jika perlu.
+- Setiap rencana punya `pemilik = auth.uid()`. Dua pengunjung tidak bisa melihat data satu sama lain (uji B9).
+
+**Batas bawaan: 30 login tamu per jam per alamat IP.** Saat final, juri dan penonton bisa memakai satu jaringan Wi-Fi. Naikkan batas ini di Authentication, lalu Rate Limits, sebelum 5 Januari. Supabase menyarankan CAPTCHA atau Turnstile untuk login tamu. Pertimbangkan dampaknya ke demo sebelum memasangnya.
+
+## Kebijakan RLS
+
+Aktifkan RLS di **semua** tabel `public`. Kebijakan dasar:
+
+| Tabel | Baca | Tulis |
+| --- | --- | --- |
+| `rencana` dan turunannya | `pemilik = auth.uid()` | Lewat layanan. Jika memakai klien pengguna, `pemilik = auth.uid()` |
+| `masukan.batas_rahasia` | Hanya lewat layanan yang menyaring per pihak | Lewat layanan |
+| `harga`, `aturan_kpr`, `vendor` | Semua pengguna `authenticated` | Tidak ada. Hanya migrasi |
+| `riwayat_agen` | Pemilik rencana | Hanya layanan dengan kunci secret |
+| `pemakaian` | Tidak ada | Hanya layanan |
+
+Kolom `batas_rahasia` sebaiknya tidak dibaca langsung oleh klien sama sekali. Ambil lewat layanan server yang menerapkan `tampilanUntuk`.
+
+Setelah membuat kebijakan, jalankan Security Advisor di dasbor Supabase. Perbaiki semua peringatan "RLS disabled".
+
+## Kunci dan rahasia
+
+- Kunci secret dan `DATABASE_URL` hanya ada di `.env` lokal dan pengaturan hosting.
+- Kunci secret tidak pernah dikirim ke website dan tidak pernah ditulis ke log.
+- Repositori publik. Sebelum push pertama, periksa bahwa `.env` tidak ikut.
+- Jangan menempelkan kunci ke chat AI, termasuk Antigravity.
+
+## Batas pemakaian per pengunjung
+
+Tabel `pemakaian` menghitung per pengunjung per hari. Angka awal, ubah setelah melihat kuota Gemini:
+
+| Hal | Batas awal |
+| --- | --- |
+| Langkah agen | 40 per hari |
+| Pesan terkirim | 10 per hari |
+| Atur ulang demo | 20 per hari |
+
+Saat batas tercapai, kembalikan `BATAS_PEMAKAIAN`. Hitungan pesta dan KPR tetap berjalan karena tidak memakai AI.
+
+## Mode demo
+
+- `POST /api/rencana` dengan `{ "contoh": true }` mengisi data contoh dari PRD: Dina dan Raka, tabungan Rp180 juta, dan seterusnya.
+- Atur ulang mengembalikan contoh ke awal tanpa memengaruhi pengunjung lain.
+- Data demo kedaluwarsa setelah 7 hari. Bersihkan dengan fungsi terjadwal `pg_cron` atau saat aplikasi berjalan.
+
+## Ketersediaan sampai 30 Januari
+
+- **Proyek Supabase gratis bisa dijeda setelah seminggu aktivitasnya rendah.** Masa penilaian 7–19 Januari tidak boleh terganggu.
+- Siapkan sebelum 5 Januari: penjadwal harian (Vercel Cron atau cron di hosting) yang memanggil `/api/kesehatan`, dan endpoint itu benar-benar membaca basis data. Setelah 6 Januari kode tidak boleh diubah, jadi ini harus sudah ada.
+- Pantau email peringatan dari Supabase. Membuka dasbor juga dihitung sebagai aktivitas.
+- Jika kuota AI habis, tampilkan mode rekaman contoh berlabel jelas. Ini juga harus siap sebelum 6 Januari.
+
+## Migrasi ke proyek hosted
+
+```bash
+npx supabase link --project-ref <ref>
+npx supabase migration list --linked
+npx supabase db push --dry-run
+npx supabase db push
+```
+
+- Selalu jalankan `--dry-run` dulu dan baca daftar migrasinya.
+- Jangan pernah menjalankan `supabase db reset --linked`. Perintah itu menghapus data di proyek hosted.
+- Setelah push, periksa bahwa tabel dan kebijakannya ada lewat Table Editor atau query `select` saja.
