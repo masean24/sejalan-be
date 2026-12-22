@@ -5,29 +5,36 @@ import { buatAplikasi } from '../src/app.js';
 import { buatKlienAdmin } from '../src/basisdata/klien.js';
 
 async function main() {
-  const app = buatAplikasi();
+  const targetUrl = process.env.TARGET_URL?.replace(/\/$/, '');
+  const app = targetUrl ? null : buatAplikasi();
+  const kirim = (jalur: string, init?: RequestInit) =>
+    targetUrl ? fetch(`${targetUrl}${jalur}`, init) : app!.request(jalur, init);
+
+  console.log('Target uji:', targetUrl ?? 'in-process lokal');
 
   // 1. Cek /api/kesehatan (koneksi Supabase)
-  const resSehat = await app.request('/api/kesehatan');
+  const resSehat = await kirim('/api/kesehatan');
   console.log('1. /api/kesehatan =>', resSehat.status, await resSehat.json());
 
-  // 2. Cek LLM Dual-Provider (Agnes AI -> Gemini -> Circuit Breaker)
-  const llm = new PenyediaLlmGanda();
-  const resEkstrak = await llm.ekstrakPenawaran(
-    'Paket katering 300 tamu Rp200.000 per tamu. Layanan dan pajak 15%. Listrik tambahan Rp2.500.000.',
-    300,
-  );
-  console.log(
-    '2. Uji LLM ekstrakPenawaran => penyedia:',
-    resEkstrak.penyediaDipakai,
-    'mode_cadangan:',
-    resEkstrak.modeCadangan,
-    'butir:',
-    resEkstrak.biaya.length,
-    resEkstrak.alasanFallback
-      ? `fallback: ${resEkstrak.alasanFallback}`
-      : '(tanpa fallback)',
-  );
+  // 2. Cek LLM Dual-Provider (Agnes AI -> Gemini -> Circuit Breaker) jika lokal
+  if (!targetUrl) {
+    const llm = new PenyediaLlmGanda();
+    const resEkstrak = await llm.ekstrakPenawaran(
+      'Paket katering 300 tamu Rp200.000 per tamu. Layanan dan pajak 15%. Listrik tambahan Rp2.500.000.',
+      300,
+    );
+    console.log(
+      '2. Uji LLM ekstrakPenawaran => penyedia:',
+      resEkstrak.penyediaDipakai,
+      'mode_cadangan:',
+      resEkstrak.modeCadangan,
+      'butir:',
+      resEkstrak.biaya.length,
+      resEkstrak.alasanFallback
+        ? `fallback: ${resEkstrak.alasanFallback}`
+        : '(tanpa fallback)',
+    );
+  }
 
   // 3. Cek Anonymous Sign-In Supabase
   const pub = createClient(
@@ -45,13 +52,13 @@ async function main() {
   console.log('3. Anonymous Sign-In SUKSES => userId:', `${uid.slice(0, 8)}...`);
 
   // 3. Cek GET /api/harga & /api/kpr/subsidi
-  const resHarga = await app.request('/api/harga?kota_kab=Kab.%20Bogor', {
+  const resHarga = await kirim('/api/harga?kota_kab=Kab.%20Bogor', {
     headers: { Authorization: `Bearer ${token}` },
   });
   const jsonHarga = (await resHarga.json()) as { data?: { jumlah?: number } };
-  console.log('3. /api/harga (Kab. Bogor) =>', resHarga.status, 'jumlah:', jsonHarga.data?.jumlah);
+  console.log('3b. /api/harga (Kab. Bogor) =>', resHarga.status, 'jumlah:', jsonHarga.data?.jumlah);
 
-  const resSub = await app.request(
+  const resSub = await kirim(
     '/api/kpr/subsidi?wilayah=Kab.%20Bogor&gaji_gabungan=14000000&status_nikah=menikah&punya_rumah=false&harga_rumah=185000000',
     { headers: { Authorization: `Bearer ${token}` } },
   );
@@ -59,7 +66,7 @@ async function main() {
   console.log('4. /api/kpr/subsidi =>', resSub.status, 'hasil:', jsonSub.data?.hasil);
 
   // 4. Cek POST /api/rencana (contoh Dina & Raka) + Uji B6
-  const resBuat = await app.request('/api/rencana', {
+  const resBuat = await kirim('/api/rencana', {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,
@@ -71,7 +78,12 @@ async function main() {
     ok: boolean;
     kode?: string;
     pesan?: string;
-    data?: { id: string; status: string; pihak: Array<{ id: string; peran: string }> };
+    data?: {
+      id: string;
+      status: string;
+      versi: number;
+      pihak: Array<{ id: string; peran: string }>;
+    };
   };
   console.log(
     '5. POST /api/rencana (contoh) =>',
@@ -86,8 +98,10 @@ async function main() {
   if (jsonBuat.ok && jsonBuat.data) {
     const rencanaId = jsonBuat.data.id;
     const keluarga = jsonBuat.data.pihak.find((p) => p.peran === 'keluarga');
+    const calonA = jsonBuat.data.pihak.find((p) => p.peran === 'calon_a');
+    const calonB = jsonBuat.data.pihak.find((p) => p.peran === 'calon_b');
     if (keluarga) {
-      const resKel = await app.request(
+      const resKel = await kirim(
         `/api/rencana/${rencanaId}?sebagai=${keluarga.id}`,
         { headers: { Authorization: `Bearer ${token}` } },
       );
@@ -99,7 +113,7 @@ async function main() {
     }
 
     // 5. Uji Agen AI dengan Native Tool Calling (Agnes -> Gemini -> Circuit Breaker)
-    const resAgen = await app.request(`/api/rencana/${rencanaId}/agen/jalankan`, {
+    const resAgen = await kirim(`/api/rencana/${rencanaId}/agen/jalankan`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -129,13 +143,13 @@ async function main() {
       jsonAgen.data?.sub_tugas_dijalankan?.map((s) => `${s.alat}(${s.sumber_pemicu})`),
     );
 
-    // 6. Uji Fitur Baru Live: komparasi-dp, ringkasan-keluarga, & penawaran-manual via Agnes AI
-    const resDp = await app.request(`/api/rencana/${rencanaId}/komparasi-dp`, {
+    // 6. Uji Fitur Baru Live: komparasi-dp, ringkasan-keluarga, penawaran-manual, & kirim pesan (data/balasan-vendor)
+    const resDp = await kirim(`/api/rencana/${rencanaId}/komparasi-dp`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     console.log('8a. GET /komparasi-dp =>', resDp.status);
 
-    const resRingkas = await app.request(`/api/rencana/${rencanaId}/ringkasan-keluarga`, {
+    const resRingkas = await kirim(`/api/rencana/${rencanaId}/ringkasan-keluarga`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     const teksRingkas = await resRingkas.text();
@@ -145,7 +159,7 @@ async function main() {
       !teksRingkas.includes('125000000') && !teksRingkas.includes('batas_rahasia'),
     );
 
-    const resManual = await app.request(`/api/rencana/${rencanaId}/penawaran-manual`, {
+    const resManual = await kirim(`/api/rencana/${rencanaId}/penawaran-manual`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -170,6 +184,83 @@ async function main() {
       'total_rupiah:',
       jsonManual.data?.total_biaya_terbongkar,
     );
+
+    // Uji alur persetujuan dua pihak + kirim pesan vendor simulasi (memastikan data/balasan-vendor ikut ter-bundle)
+    if (calonA && calonB) {
+      const versi = jsonBuat.data.versi;
+      for (const pihak of [calonA, calonB]) {
+        const resSetuju = await kirim(`/api/rencana/${rencanaId}/persetujuan`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pihak_id: pihak.id,
+            objek: 'batas_pesta',
+            versi,
+            keputusan: 'setuju',
+          }),
+        });
+        if (!resSetuju.ok) {
+          throw new Error(`Persetujuan batas_pesta gagal: ${resSetuju.status} ${await resSetuju.text()}`);
+        }
+      }
+      const resSusunPesan = await kirim(`/api/rencana/${rencanaId}/agen/jalankan`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const jsonSusun = (await resSusunPesan.json()) as {
+        ok: boolean;
+        data?: {
+          status_akhir?: string;
+          data?: { draf_pesan?: { id: string } };
+        };
+      };
+      const pesanId = jsonSusun.data?.data?.draf_pesan?.id;
+      if (!pesanId) {
+        throw new Error(`Draf pesan tidak terbuat: ${JSON.stringify(jsonSusun)}`);
+      }
+      for (const pihak of [calonA, calonB]) {
+        const resSetujuPesan = await kirim(`/api/rencana/${rencanaId}/persetujuan`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            pihak_id: pihak.id,
+            objek: 'pesan_vendor',
+            objek_id: pesanId,
+            versi,
+            keputusan: 'setuju',
+          }),
+        });
+        if (!resSetujuPesan.ok) {
+          throw new Error(`Persetujuan pesan_vendor gagal: ${resSetujuPesan.status} ${await resSetujuPesan.text()}`);
+        }
+      }
+      const resKirimPesan = await kirim(`/api/pesan/${pesanId}/kirim`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'Idempotency-Key': `uji-vercel-${rencanaId}`,
+        },
+        body: JSON.stringify({}),
+      });
+      const jsonKirimPesan = (await resKirimPesan.json()) as {
+        ok: boolean;
+        kode?: string;
+        pesan?: string;
+        data?: { status?: string; pesan_id?: string; penawaran?: { id: string; sumber: string } | null };
+      };
+      console.log(
+        '8d. Alur HITL -> Kirim Vendor Simulasi (data/balasan-vendor) =>',
+        resKirimPesan.status,
+        'susun:',
+        jsonSusun.data?.status_akhir,
+        'kirim:',
+        jsonKirimPesan.ok
+          ? `status=${jsonKirimPesan.data?.status}, penawaran=${jsonKirimPesan.data?.penawaran?.id ?? 'null'}`
+          : `${jsonKirimPesan.kode}: ${jsonKirimPesan.pesan}`,
+      );
+    }
 
     // 7. Bersihkan data uji agar DB tetap bersih
     const admin = buatKlienAdmin();

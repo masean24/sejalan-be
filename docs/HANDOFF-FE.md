@@ -21,7 +21,12 @@ Dokumen ini merangkum keputusan teknis Backend & Agen AI beserta perubahan/tamba
 
 ## 2. Standar Komunikasi API
 
-- **Kerangka & URL Backend:** Hono (TypeScript). Akan tersedia di URL Vercel (utama) dan bisa dijalankan lokal di `http://localhost:8787` (atau port kesepakatan agar tidak bentrok dengan Next.js `localhost:3000`).
+- **Kerangka & URL Backend:** Hono (TypeScript).
+  - **URL Produksi Vercel (aktif & publik, region Singapore `sin1`):** `https://sejalan-be.vercel.app`
+    - Kesehatan: `GET https://sejalan-be.vercel.app/api/kesehatan`
+    - Kontrak JSON Schema v1.1.0: `GET https://sejalan-be.vercel.app/api/kontrak`
+  - **URL Lokal:** `http://localhost:8787` (agar tidak bentrok dengan Next.js `localhost:3000`).
+  - **Catatan CORS:** Saat Frontend sudah punya URL preview/produksi Vercel, beri tahu tim BE untuk menambahkannya ke env `ASAL_WEBSITE` di Vercel (dipisah koma).
 - **Format Respons Seragam (Selalu HTTP JSON):**
   ```json
   // Jika berhasil:
