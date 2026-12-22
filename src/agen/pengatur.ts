@@ -12,7 +12,7 @@ import {
   type NamaAlatAgen,
 } from '../kontrak/alat.js';
 import { formatRupiah, GalatAplikasi, type StatusRencana } from '../kontrak/umum.js';
-import type { ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
+import { adalahBiayaPokok, type ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
 import { BATAS_KUOTA_HARIAN, type LayananSejalan } from '../layanan/inti.js';
 import type { KonteksAkses } from '../layanan/penyimpanan.js';
 import { saringObjekSensitif } from '../layanan/privasi.js';
@@ -63,16 +63,7 @@ function klasifikasiBiayaTambahan(
     if (item.nilai === null) continue;
     const jenis = item.jenis.toLowerCase();
     // Harga paket utama bukan "biaya tambahan"
-    if (
-      jenis === 'katering' ||
-      jenis === 'sewa_gedung' ||
-      jenis === 'paket_wo' ||
-      jenis === 'dekorasi' ||
-      jenis === 'dokumentasi' ||
-      jenis === 'rias_pengantin'
-    ) {
-      continue;
-    }
+    if (adalahBiayaPokok(jenis)) continue;
 
     totalTambahanPenuh += item.nilai;
 

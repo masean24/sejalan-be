@@ -122,13 +122,47 @@ export function hitungUlangNominalSatuanDanPersen(
       const persen = Number(cocokPersen[1]);
       return {
         ...item,
+        jenis: seragamkanJenisBiaya(item),
         nilai: hitungPersenBasisPoin(basisKatering, persen * 100),
         perlu_ditanyakan: false,
       };
     }
 
-    return item;
+    return { ...item, jenis: seragamkanJenisBiaya(item) };
   });
+}
+
+/** Harga paket utama vendor. Jenis lain dihitung sebagai biaya tambahan di luar brosur. */
+const JENIS_BIAYA_POKOK = new Set([
+  'katering',
+  'sewa_gedung',
+  'paket_wo',
+  'dekorasi',
+  'dokumentasi',
+  'rias_pengantin',
+]);
+
+export function adalahBiayaPokok(jenis: string): boolean {
+  return JENIS_BIAYA_POKOK.has(jenis.toLowerCase());
+}
+
+/**
+ * LLM bebas menamai jenis biaya (mis. "Biaya katering per tamu" atau "Paket katering"),
+ * padahal hitungan membedakan harga paket dan biaya tambahan dari nama jenisnya.
+ * Nama dari LLM disamakan dulu dengan daftar jenis yang dikenal aplikasi.
+ */
+export function seragamkanJenisBiaya(
+  item: Pick<ButirBiayaTerbongkar, 'jenis' | 'kutipan'>,
+): string {
+  const adaPersen = /\d{1,2}\s*%/.test(item.kutipan);
+  if (/(pajak|layanan|service)/i.test(item.jenis) && (adaPersen || /pajak/i.test(item.jenis))) {
+    return 'layanan_pajak';
+  }
+  const jenisBerspasi = item.jenis.replace(/_/g, ' ');
+  const dariJenis = deteksiJenisBiaya(jenisBerspasi);
+  if (dariJenis !== 'biaya_lain') return dariJenis;
+  const dariKutipan = deteksiJenisBiaya(item.kutipan);
+  return dariKutipan !== 'biaya_lain' ? dariKutipan : item.jenis;
 }
 
 const POLA_INJEKSI =
