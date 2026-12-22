@@ -13,11 +13,11 @@ Disusun 21 Desember 2026. Nama produk berganti dari JanjiSama menjadi **Sejalan*
 
 Website memanggil backend lewat HTTP. Rinciannya ada di [01-ARSITEKTUR.md](01-ARSITEKTUR.md).
 
-## Baca dulu: batas pemakaian AI
+## Baca dulu: aturan pemakaian AI
 
-Guidebook menyebut AI boleh dipakai untuk *brainstorming*, dokumentasi, *debugging*, dan *refactoring*, dan pemakaiannya wajib dideklarasikan. Menulis kode fitur dengan AI **tidak disebut** di daftar itu. Selain itu, logika inti dan arsitektur dilarang dikerjakan pihak luar tim.
+Berdasarkan konfirmasi ke panitia lomba pada 21 Desember 2026, **AI boleh dipakai untuk pembuatan kode dari 0–100%**, dengan syarat seluruh pemakaiannya wajib dideklarasikan di Surat Pernyataan Orisinalitas dan Pitch Deck Final.
 
-Sampai panitia menjawab, pakai Antigravity sebagai teman berpikir, peninjau, dan pencari bug. Kode fitur ditulis sendiri. Prompt di [11-PROMPT-ANTIGRAVITY.md](11-PROMPT-ANTIGRAVITY.md) sudah disusun dengan aturan ini. Setiap pemakaian dicatat di [docs/CATATAN-AI.md](../CATATAN-AI.md).
+Tetap pastikan setiap anggota tim memahami arsitektur, rumus, dan kode yang ditulis (karena bobot *Penguasaan Teknis & Tanya Jawab / code ownership* di Final adalah 25%). Catat setiap sesi pemakaian AI di [docs/CATATAN-AI.md](../CATATAN-AI.md).
 
 ## Tugas Backend
 

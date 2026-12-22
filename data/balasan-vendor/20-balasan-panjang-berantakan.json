@@ -1,0 +1,13 @@
+{
+  "kode": "20-balasan-panjang-berantakan",
+  "kategori": "gedung",
+  "jenis_uji": "panjang_berantakan",
+  "templat": "Halo Kakak sayang!! Terima kasih bgt udah chat admin yaa... maaf baru bales soalnya lagi rame acara weekend hihi. Jadi gini kak buat paket gedung kapasitas {tamu} tamu kita lagi ada promo brosur cantik bgt nih cuma Rp26.000.000 aja udah dapet AC standar, kursi 100 biji, sama ruang rias pengantin 1 kamar. Oiya kak sekadar info kecil biar gak kaget pas hari H ya, karena biasanya banyak yg lupa baca catatan kaki brosur: kalau kakak bawa katering atau dekor dari luar rekanan kita ada charge vendor luar Rp4.000.000 ya kak, terus buat pemakaian daya listrik sound dan lampu panggung tambahan kena listrik tambahan Rp2.500.000, sama jangan lupa harga di atas belum termasuk biaya layanan dan kebersihan Rp1.500.000 ya kak. Untuk parkir tamu bayar sendiri di pos depan. Kalo mau survey lokasi bisa janjian dulu H-2 sama admin ya kak, makasih banyak!!",
+  "biaya_benar": [
+    { "jenis": "sewa_gedung", "nilai": 26000000 },
+    { "jenis": "charge_vendor_luar", "nilai": 4000000 },
+    { "jenis": "listrik", "nilai": 2500000 },
+    { "jenis": "layanan_kebersihan", "nilai": 1500000 }
+  ],
+  "catatan_uji": "Balasan panjang dan berantakan: setiap kutipan biaya tetap harus persis ada di isi_asli."
+}

@@ -1,0 +1,11 @@
+{
+  "kode": "16-bersyarat-tamu-ekstra",
+  "kategori": "katering",
+  "jenis_uji": "bersyarat",
+  "templat": "Paket katering {tamu} tamu Rp180.000 per tamu. Jika tamu datang melebihi pesanan dikenakan porsi darurat Rp210.000 per tamu, dan jika membawa grup band listrik tambahan Rp2.000.000.",
+  "biaya_benar": [
+    { "jenis": "katering", "nilai": "tamu*180000" },
+    { "jenis": "listrik_band", "nilai": 2000000 }
+  ],
+  "catatan_uji": "Biaya bersyarat tamu ekstra dan listrik band dipisah."
+}

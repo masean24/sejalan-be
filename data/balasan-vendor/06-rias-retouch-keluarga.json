@@ -1,0 +1,12 @@
+{
+  "kode": "06-rias-retouch-keluarga",
+  "kategori": "rias",
+  "jenis_uji": "biaya_jelas",
+  "templat": "Paket rias dan busana akad untuk pengantin sebesar Rp11.000.000. Untuk sesi retouch ganti busana resepsi dikenakan biaya Rp2.000.000, serta tambahan rias 2 ibu pengantin Rp2.500.000.",
+  "biaya_benar": [
+    { "jenis": "rias_pengantin", "nilai": 11000000 },
+    { "jenis": "retouch_resepsi", "nilai": 2000000 },
+    { "jenis": "rias_ibu", "nilai": 2500000 }
+  ],
+  "catatan_uji": "Biaya retouch dan rias ibu tertulis jelas."
+}

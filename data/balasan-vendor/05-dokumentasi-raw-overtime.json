@@ -1,0 +1,12 @@
+{
+  "kode": "05-dokumentasi-raw-overtime",
+  "kategori": "dokumentasi",
+  "jenis_uji": "biaya_jelas",
+  "templat": "Paket foto dan video liputan seharian (maksimal 8 jam) untuk {tamu} tamu sebesar Rp9.500.000. Pengambilan seluruh file mentah (RAW) dikenakan biaya Rp1.500.000. Tambahan jam liputan dikenakan Rp1.000.000.",
+  "biaya_benar": [
+    { "jenis": "dokumentasi", "nilai": 9500000 },
+    { "jenis": "file_mentah", "nilai": 1500000 },
+    { "jenis": "tambahan_durasi", "nilai": 1000000 }
+  ],
+  "catatan_uji": "Biaya file mentah dan tambahan durasi tertulis jelas."
+}

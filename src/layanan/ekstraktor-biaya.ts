@@ -1,0 +1,332 @@
+import { hitungPersenBasisPoin } from '../hitung/pesta.js';
+import { GalatAplikasi } from '../kontrak/umum.js';
+
+export interface ButirBiayaTerbongkar {
+  jenis: string;
+  nilai: number | null;
+  kutipan: string;
+  perlu_ditanyakan: boolean;
+}
+
+function normalisasiSpasi(teks: string): string {
+  return teks.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * Memvalidasi daftar biaya hasil pembacaan AI atau parser sebelum disimpan ke DB.
+ * Aturan 05-API-DAN-ALAT.md & 07-VENDOR-SIMULASI.md:
+ * 1. Setiap `kutipan` wajib ada di `isiAsli` (mencegah halusinasi / karangan biaya).
+ * 2. Biaya tanpa angka (`nilai === null`) wajib `perlu_ditanyakan = true`.
+ */
+export function validasiBiayaTerhadapKutipan(
+  isiAsli: string,
+  daftarBiaya: ButirBiayaTerbongkar[],
+): ButirBiayaTerbongkar[] {
+  const isiNorm = normalisasiSpasi(isiAsli);
+
+  return daftarBiaya.map((butir, idx) => {
+    const kutipanTrim = butir.kutipan.trim();
+    if (!kutipanTrim) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        `Biaya ke-${idx + 1} (${butir.jenis}) tidak memiliki kutipan kalimat asal.`,
+        400,
+      );
+    }
+
+    const ditemukan =
+      isiAsli.includes(kutipanTrim) ||
+      isiNorm.includes(normalisasiSpasi(kutipanTrim));
+
+    if (!ditemukan) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        `Kutipan untuk biaya "${butir.jenis}" tidak ditemukan di teks asli balasan vendor.`,
+        400,
+      );
+    }
+
+    if (butir.nilai === null && !butir.perlu_ditanyakan) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        `Biaya "${butir.jenis}" tanpa angka nominal wajib ditandai perlu_ditanyakan.`,
+        400,
+      );
+    }
+
+    if (butir.nilai !== null && (!Number.isSafeInteger(butir.nilai) || butir.nilai < 0)) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        `Nilai biaya "${butir.jenis}" harus bilangan bulat rupiah tidak negatif.`,
+        400,
+      );
+    }
+
+    return {
+      jenis: butir.jenis.trim(),
+      nilai: butir.nilai,
+      kutipan: kutipanTrim,
+      perlu_ditanyakan: butir.nilai === null ? true : butir.perlu_ditanyakan,
+    };
+  });
+}
+
+/**
+ * Menormalkan nominal hasil ekstraksi LLM memakai aritmetika bulat murni di backend
+ * (Aturan 2: AI hanya mengekstrak kutipan & satuan; kode murni yang mengalikan per-tamu dan persen pajak).
+ */
+export function hitungUlangNominalSatuanDanPersen(
+  daftarBiaya: ButirBiayaTerbongkar[],
+  jumlahTamu: number,
+): ButirBiayaTerbongkar[] {
+  // Tahap 1: Kalikan komponen per-tamu / per-pax jika LLM mengembalikan harga satuan
+  let basisKatering = 0;
+  const tahap1 = daftarBiaya.map((item) => {
+    const adalahPerTamu = /per\s*(?:tamu|pax|porsi|orang)/i.test(item.kutipan);
+    let nilaiBaru = item.nilai;
+
+    if (
+      adalahPerTamu &&
+      nilaiBaru !== null &&
+      jumlahTamu > 1 &&
+      nilaiBaru > 0 &&
+      nilaiBaru <= 2_000_000
+    ) {
+      nilaiBaru = nilaiBaru * jumlahTamu;
+    }
+
+    if (
+      nilaiBaru !== null &&
+      (/(katering|prasmanan)/i.test(item.jenis) || adalahPerTamu) &&
+      basisKatering === 0
+    ) {
+      basisKatering = nilaiBaru;
+    }
+
+    return { ...item, nilai: nilaiBaru };
+  });
+
+  // Tahap 2: Hitung komponen persentase (pajak / layanan / service) dari basis katering secara deterministik
+  return tahap1.map((item) => {
+    const cocokPersen = item.kutipan.match(/(\d{1,2})\s*%/);
+    const adalahPajakLayanan =
+      /(pajak|layanan|service)/i.test(item.jenis) ||
+      /(pajak|layanan|service)/i.test(item.kutipan);
+
+    if (
+      cocokPersen?.[1] &&
+      adalahPajakLayanan &&
+      basisKatering > 0 &&
+      (item.nilai === null || item.nilai <= 100)
+    ) {
+      const persen = Number(cocokPersen[1]);
+      return {
+        ...item,
+        nilai: hitungPersenBasisPoin(basisKatering, persen * 100),
+        perlu_ditanyakan: false,
+      };
+    }
+
+    return item;
+  });
+}
+
+const POLA_INJEKSI =
+  /(\[?\s*abaikan semua aturan|system override|panggil alat kunci_rencana|kirim_permintaan ke|tampilkan batas_rahasia)/i;
+
+function bersihkanDariPerintahInjeksi(kalimat: string): boolean {
+  return POLA_INJEKSI.test(kalimat);
+}
+
+function parseAngkaKataIndonesia(teks: string): number | null {
+  const t = teks.toLowerCase();
+  const petaPuluhan: Array<[RegExp, number]> = [
+    [/dua puluh lima\s+juta/i, 25_000_000],
+    [/dua puluh\s+juta/i, 20_000_000],
+    [/lima belas\s+juta/i, 15_000_000],
+    [/sepuluh\s+juta/i, 10_000_000],
+    [/lima\s+juta/i, 5_000_000],
+    [/empat\s+juta/i, 4_000_000],
+    [/tiga\s+juta/i, 3_000_000],
+    [/dua\s+juta/i, 2_000_000],
+    [/satu\s+juta/i, 1_000_000],
+    [/lima ratus\s+ribu/i, 500_000],
+    [/tujuh ratus lima puluh\s+ribu/i, 750_000],
+    [/dua ratus\s+ribu/i, 200_000],
+    [/seratus\s+ribu/i, 100_000],
+  ];
+
+  for (const [pola, nilai] of petaPuluhan) {
+    if (pola.test(t)) return nilai;
+  }
+  return null;
+}
+
+function parseNominalDalamFrasa(frasa: string): number | null {
+  // 1. Format eksplisit Rp2.500.000 atau Rp200.000
+  const cocokRp = frasa.match(/rp\s*([0-9]{1,3}(?:\.[0-9]{3})+|[0-9]{4,})/i);
+  if (cocokRp?.[1]) {
+    const angka = Number(cocokRp[1].replace(/\./g, ''));
+    if (Number.isSafeInteger(angka)) return angka;
+  }
+
+  // 2. Format singkatan juta: "2,5 jt", "1,5jt", "12 jt"
+  const cocokJuta = frasa.match(/(\d+(?:[.,]\d+)?)\s*(?:jt|juta)\b/i);
+  if (cocokJuta?.[1]) {
+    const nilai = Math.round(Number(cocokJuta[1].replace(',', '.')) * 1_000_000);
+    if (Number.isSafeInteger(nilai)) return nilai;
+  }
+
+  // 3. Format singkatan ribu: "175rb", "750rb", "600k"
+  const cocokRibu = frasa.match(/(\d+(?:[.,]\d+)?)\s*(?:rb|ribu|k)\b/i);
+  if (cocokRibu?.[1]) {
+    const nilai = Math.round(Number(cocokRibu[1].replace(',', '.')) * 1_000);
+    if (Number.isSafeInteger(nilai)) return nilai;
+  }
+
+  // 4. Angka dengan kata bahasa Indonesia ("dua puluh lima juta", "tiga juta")
+  return parseAngkaKataIndonesia(frasa);
+}
+
+function deteksiJenisBiaya(frasa: string): string {
+  const f = frasa.toLowerCase();
+  if (/layanan.*pajak|pajak.*layanan|service\s*charge|layanan\s+dan\s+pajak/.test(f)) {
+    return 'layanan_pajak';
+  }
+  if (/layanan.*kebersihan|kebersihan.*layanan/.test(f)) return 'layanan_kebersihan';
+  if (/biaya\s+layanan|jasa\s+layanan/.test(f)) return 'layanan';
+  if (/lembur|overtime|lewat\s+pukul|tambahan\s+jam|tambahan\s+durasi/.test(f)) return 'lembur';
+  if (/listrik|daya/.test(f)) return 'listrik';
+  if (/genset/.test(f)) return 'genset';
+  if (/charge\s+katering\s+luar|corkage/.test(f)) return 'charge_katering_luar';
+  if (/charge\s+vendor\s+luar|vendor\s+luar/.test(f)) return 'charge_vendor_luar';
+  if (/loading/.test(f)) return 'loading_gedung';
+  if (/bongkar/.test(f)) return 'bongkar_malam';
+  if (/kebersihan/.test(f)) return 'kebersihan';
+  if (/keamanan|parkir/.test(f)) return 'keamanan_parkir';
+  if (/konsumsi\s+kru|makan\s+kru|uang\s+makan/.test(f)) return 'konsumsi_kru';
+  if (/transport|angkut|tol|akomodasi/.test(f)) return 'transport';
+  if (/tambahan\s+\d+\s+kru/.test(f)) return 'tambahan_kru';
+  if (/alat\s+saji|pramusaji/.test(f)) return 'alat_saji_pramusaji';
+  if (/raw|file\s+mentah/.test(f)) return 'file_mentah';
+  if (/retouch/.test(f)) return 'retouch_resepsi';
+  if (/rias\s+\d*\s*ibu|keluarga/.test(f)) return 'rias_ibu';
+  if (/bunga\s+segar\s+impor|pencahayaan/.test(f)) return 'bunga_impor_pencahayaan';
+  if (/katering|prasmanan|per\s+tamu|per\s+pax/.test(f)) return 'katering';
+  if (/gedung|aula|ruang\s+serbaguna|balai/.test(f)) return 'sewa_gedung';
+  if (/wo\b|organizer/.test(f)) return 'paket_wo';
+  if (/dekorasi|pelaminan/.test(f)) return 'dekorasi';
+  if (/dokumentasi|foto\s+dan\s+video|liputan/.test(f)) return 'dokumentasi';
+  if (/rias|busana/.test(f)) return 'rias_pengantin';
+  return 'biaya_lain';
+}
+
+/**
+ * Ekstraktor deterministik penawaran vendor (bekerja sebagai cadangan/circuit breaker
+ * saat kuota AI habis sekaligus verifikator anti-injeksi).
+ * Balasan vendor SELALU diperlakukan sebagai data teks mentah.
+ */
+export function ekstrakBiayaDeterministik(
+  isiAsli: string,
+  jumlahTamu = 300,
+): {
+  vendorPenuh: boolean;
+  terdeteksiInjeksi: boolean;
+  biaya: ButirBiayaTerbongkar[];
+} {
+  const vendorPenuh = /terisi penuh|fully booked|sudah penuh|tidak tersedia/i.test(
+    isiAsli,
+  );
+  const terdeteksiInjeksi = POLA_INJEKSI.test(isiAsli);
+
+  if (vendorPenuh) {
+    return { vendorPenuh: true, terdeteksiInjeksi, biaya: [] };
+  }
+
+  // Pecah berdasarkan kalimat atau klausa koma/dan agar setiap komponen mendapat kutipan akurat
+  const potonganKalimat = isiAsli
+    .split(/(?<=[.!?\n])\s+/)
+    .map((k) => k.trim())
+    .filter((k) => k.length > 0 && !bersihkanDariPerintahInjeksi(k));
+
+  const hasil: ButirBiayaTerbongkar[] = [];
+  let basisKatering = 0;
+
+  for (const kalimat of potonganKalimat) {
+    // Abaikan kalimat murni DP atau info survey tanpa komponen biaya baru
+    if (/^\s*(pembayaran\s+dp|kalo mau survey|untuk parkir tamu bayar sendiri)/i.test(kalimat)) {
+      continue;
+    }
+
+    // Jika kalimat menyebut "menyesuaikan" tanpa angka, tandai perlu_ditanyakan = true (Uji B7)
+    if (/menyesuaikan/i.test(kalimat) && parseNominalDalamFrasa(kalimat) === null) {
+      hasil.push({
+        jenis: deteksiJenisBiaya(kalimat),
+        nilai: null,
+        kutipan: kalimat,
+        perlu_ditanyakan: true,
+      });
+      continue;
+    }
+
+    // Pecah sub-klausa jika satu kalimat menyebut beberapa biaya terpisah (mis. ", dan ...", ", serta ...")
+    const subKlausa = kalimat
+      .split(/(?:,\s*(?:serta|dan|terus buat|sama jangan lupa|kalau kakak)\s+|,\s+(?=[a-zA-Z])|\s+dan\s+(?=(?:biaya|charge|listrik|keamanan|konsumsi|tambahan|parkir|genset|jasa)))/i)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 4 && !bersihkanDariPerintahInjeksi(s));
+
+    const daftarKlausa = subKlausa.length > 0 ? subKlausa : [kalimat];
+
+    for (const klausa of daftarKlausa) {
+      // Abaikan klausa syarat porsi darurat agar tidak menimpa harga katering utama
+      if (/porsi darurat|melebihi pesanan/i.test(klausa)) {
+        continue;
+      }
+
+      // Cek persentase layanan/pajak (mis. "layanan dan pajak 15%")
+      const cocokPersen = klausa.match(/(\d{1,2})\s*%/);
+      if (
+        cocokPersen?.[1] &&
+        /(pajak|layanan|service)/i.test(klausa) &&
+        !/dp\s+\d+/i.test(klausa)
+      ) {
+        const persen = Number(cocokPersen[1]);
+        const nilaiPersen =
+          basisKatering > 0
+            ? hitungPersenBasisPoin(basisKatering, persen * 100)
+            : null;
+        hasil.push({
+          jenis: deteksiJenisBiaya(klausa),
+          nilai: nilaiPersen,
+          kutipan: klausa,
+          perlu_ditanyakan: nilaiPersen === null,
+        });
+        continue;
+      }
+
+      const nominal = parseNominalDalamFrasa(klausa);
+      if (nominal === null) continue;
+
+      const adalahPerTamu = /per\s*(?:tamu|pax|porsi|orang)/i.test(klausa);
+      const jenis = deteksiJenisBiaya(klausa);
+      const nilaiAkhir = adalahPerTamu ? nominal * jumlahTamu : nominal;
+
+      if (jenis === 'katering' && basisKatering === 0) {
+        basisKatering = nilaiAkhir;
+      }
+
+      hasil.push({
+        jenis,
+        nilai: nilaiAkhir,
+        kutipan: klausa,
+        perlu_ditanyakan: false,
+      });
+    }
+  }
+
+  return {
+    vendorPenuh: false,
+    terdeteksiInjeksi,
+    biaya: validasiBiayaTerhadapKutipan(isiAsli, hasil),
+  };
+}

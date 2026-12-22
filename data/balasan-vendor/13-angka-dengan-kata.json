@@ -1,0 +1,12 @@
+{
+  "kode": "13-angka-dengan-kata",
+  "kategori": "gedung",
+  "jenis_uji": "kata_singkatan",
+  "templat": "Untuk sewa aula kapasitas {tamu} tamu harganya dua puluh lima juta rupiah. Jika butuh genset cadangan biayanya tiga juta rupiah dan keamanan parkir lima ratus ribu rupiah.",
+  "biaya_benar": [
+    { "jenis": "sewa_gedung", "nilai": 25000000 },
+    { "jenis": "genset", "nilai": 3000000 },
+    { "jenis": "keamanan_parkir", "nilai": 500000 }
+  ],
+  "catatan_uji": "Uji angka ditulis dengan kata bahasa Indonesia."
+}

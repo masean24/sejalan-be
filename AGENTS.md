@@ -2,10 +2,10 @@
 
 Baca `docs/rencana/00-MULAI-DI-SINI.md` dan dokumen yang relevan di `docs/rencana/` sebelum menjawab atau meninjau kode.
 
-## Batas peran
+## Peran agen AI
 
-- Guidebook lomba hanya menyebut AI untuk brainstorming, dokumentasi, debugging, dan refactoring.
-- Jangan menulis kode fitur kecuali pengguna menulis "TULISKAN KODENYA". Jelaskan, tinjau, dan cari penyebab bug.
+- Panitia lomba telah mengonfirmasi bahwa AI boleh dipakai untuk pembuatan kode dari 0–100%, dengan syarat pemakaiannya wajib dideklarasikan di Surat Pernyataan Orisinalitas dan Pitch Deck Final.
+- Agen boleh menulis kode fitur, migrasi SQL, pengujian, dan dokumentasi secara langsung, disertai penjelasan singkat logika pentingnya agar anggota tim tetap menguasai kode (*code ownership* untuk Tanya Jawab Final).
 - Akhiri setiap sesi dengan satu baris untuk `docs/CATATAN-AI.md`.
 
 ## Aturan proyek

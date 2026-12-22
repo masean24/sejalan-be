@@ -1,0 +1,11 @@
+{
+  "kode": "11-gedung-tanpa-sebut-pajak",
+  "kategori": "gedung",
+  "jenis_uji": "tanpa_pajak",
+  "templat": "Sewa ruang serbaguna untuk {tamu} tamu sebesar Rp22.000.000 selama 4 jam. Biaya keamanan dan parkir petugas sebesar Rp750.000.",
+  "biaya_benar": [
+    { "jenis": "sewa_gedung", "nilai": 22000000 },
+    { "jenis": "keamanan_parkir", "nilai": 750000 }
+  ],
+  "catatan_uji": "Pajak tidak disebut sama sekali, dilarang mengarang angka pajak."
+}

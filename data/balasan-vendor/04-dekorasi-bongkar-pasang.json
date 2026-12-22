@@ -1,0 +1,12 @@
+{
+  "kode": "04-dekorasi-bongkar-pasang",
+  "kategori": "dekorasi",
+  "jenis_uji": "biaya_jelas",
+  "templat": "Paket dekorasi pelaminan 6 meter untuk {tamu} tamu harganya Rp18.000.000. Perlu kami infokan ada biaya bongkar malam Rp1.500.000 dan biaya charge loading gedung Rp1.000.000.",
+  "biaya_benar": [
+    { "jenis": "dekorasi", "nilai": 18000000 },
+    { "jenis": "bongkar_malam", "nilai": 1500000 },
+    { "jenis": "loading_gedung", "nilai": 1000000 }
+  ],
+  "catatan_uji": "Biaya bongkar dan loading dekorasi tertulis jelas."
+}

@@ -1,0 +1,8 @@
+{
+  "kode": "19-vendor-penuh",
+  "kategori": "gedung",
+  "jenis_uji": "vendor_penuh",
+  "templat": "Mohon maaf sekali Kak, untuk jadwal acara {tamu} tamu di bulan tersebut aula kami sudah terisi penuh (fully booked). Silakan pertimbangkan vendor alternatif atau tanggal lain ya Kak.",
+  "biaya_benar": [],
+  "catatan_uji": "Vendor penuh/menolak: tidak ada biaya dipaksakan, agen mengusulkan vendor lain."
+}

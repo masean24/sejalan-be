@@ -1,0 +1,12 @@
+{
+  "kode": "02-gedung-corkage-genset",
+  "kategori": "gedung",
+  "jenis_uji": "biaya_jelas",
+  "templat": "Selamat siang Kak. Sewa Aula Taman Teduh (Simulasi) untuk kapasitas {tamu} tamu sebesar Rp28.000.000 selama 4 jam. Jika memakai katering dari luar rekanan dikenakan biaya charge katering luar Rp5.000.000. Pemakaian genset cadangan 40 KVA dikenakan biaya Rp3.000.000.",
+  "biaya_benar": [
+    { "jenis": "sewa_gedung", "nilai": 28000000 },
+    { "jenis": "charge_katering_luar", "nilai": 5000000 },
+    { "jenis": "genset", "nilai": 3000000 }
+  ],
+  "catatan_uji": "Biaya tambahan gedung tertulis jelas."
+}

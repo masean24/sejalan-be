@@ -1,0 +1,187 @@
+import 'dotenv/config';
+import { createClient } from '@supabase/supabase-js';
+import { PenyediaLlmGanda } from '../src/agen/penyedia-llm.js';
+import { buatAplikasi } from '../src/app.js';
+import { buatKlienAdmin } from '../src/basisdata/klien.js';
+
+async function main() {
+  const app = buatAplikasi();
+
+  // 1. Cek /api/kesehatan (koneksi Supabase)
+  const resSehat = await app.request('/api/kesehatan');
+  console.log('1. /api/kesehatan =>', resSehat.status, await resSehat.json());
+
+  // 2. Cek LLM Dual-Provider (Agnes AI -> Gemini -> Circuit Breaker)
+  const llm = new PenyediaLlmGanda();
+  const resEkstrak = await llm.ekstrakPenawaran(
+    'Paket katering 300 tamu Rp200.000 per tamu. Layanan dan pajak 15%. Listrik tambahan Rp2.500.000.',
+    300,
+  );
+  console.log(
+    '2. Uji LLM ekstrakPenawaran => penyedia:',
+    resEkstrak.penyediaDipakai,
+    'mode_cadangan:',
+    resEkstrak.modeCadangan,
+    'butir:',
+    resEkstrak.biaya.length,
+    resEkstrak.alasanFallback
+      ? `fallback: ${resEkstrak.alasanFallback}`
+      : '(tanpa fallback)',
+  );
+
+  // 3. Cek Anonymous Sign-In Supabase
+  const pub = createClient(
+    process.env.SUPABASE_URL ?? '',
+    process.env.SUPABASE_PUBLISHABLE_KEY ?? '',
+    { auth: { persistSession: false } },
+  );
+  const { data: authData, error: authErr } = await pub.auth.signInAnonymously();
+  if (authErr || !authData.session || !authData.user) {
+    console.log('3. Anonymous Sign-In GAGAL =>', authErr?.message ?? 'no session');
+    return;
+  }
+  const token = authData.session.access_token;
+  const uid = authData.user.id;
+  console.log('3. Anonymous Sign-In SUKSES => userId:', `${uid.slice(0, 8)}...`);
+
+  // 3. Cek GET /api/harga & /api/kpr/subsidi
+  const resHarga = await app.request('/api/harga?kota_kab=Kab.%20Bogor', {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const jsonHarga = (await resHarga.json()) as { data?: { jumlah?: number } };
+  console.log('3. /api/harga (Kab. Bogor) =>', resHarga.status, 'jumlah:', jsonHarga.data?.jumlah);
+
+  const resSub = await app.request(
+    '/api/kpr/subsidi?wilayah=Kab.%20Bogor&gaji_gabungan=14000000&status_nikah=menikah&punya_rumah=false&harga_rumah=185000000',
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const jsonSub = (await resSub.json()) as { data?: { hasil?: string } };
+  console.log('4. /api/kpr/subsidi =>', resSub.status, 'hasil:', jsonSub.data?.hasil);
+
+  // 4. Cek POST /api/rencana (contoh Dina & Raka) + Uji B6
+  const resBuat = await app.request('/api/rencana', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ contoh: true }),
+  });
+  const jsonBuat = (await resBuat.json()) as {
+    ok: boolean;
+    kode?: string;
+    pesan?: string;
+    data?: { id: string; status: string; pihak: Array<{ id: string; peran: string }> };
+  };
+  console.log(
+    '5. POST /api/rencana (contoh) =>',
+    resBuat.status,
+    'ok:',
+    jsonBuat.ok,
+    jsonBuat.ok
+      ? `status: ${jsonBuat.data?.status}`
+      : `galat: ${jsonBuat.kode} - ${jsonBuat.pesan}`,
+  );
+
+  if (jsonBuat.ok && jsonBuat.data) {
+    const rencanaId = jsonBuat.data.id;
+    const keluarga = jsonBuat.data.pihak.find((p) => p.peran === 'keluarga');
+    if (keluarga) {
+      const resKel = await app.request(
+        `/api/rencana/${rencanaId}?sebagai=${keluarga.id}`,
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      const teksKel = await resKel.text();
+      console.log(
+        '6. Uji B6 Live (batas_rahasia tidak bocor untuk keluarga) =>',
+        !teksKel.includes('125000000') && !teksKel.includes('120000000'),
+      );
+    }
+
+    // 5. Uji Agen AI dengan Native Tool Calling (Agnes -> Gemini -> Circuit Breaker)
+    const resAgen = await app.request(`/api/rencana/${rencanaId}/agen/jalankan`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ instruksi: 'Analisis kondisi awal kami dan cek benturan serta KPR subsidi' }),
+    });
+    const jsonAgen = (await resAgen.json()) as {
+      ok: boolean;
+      data?: {
+        penyedia_ai?: string;
+        mode_cadangan?: boolean;
+        status_akhir?: string;
+        sub_tugas_dijalankan?: Array<{ alat: string; sumber_pemicu: string }>;
+      };
+    };
+    console.log(
+      '7. POST /api/rencana/:id/agen/jalankan =>',
+      resAgen.status,
+      'penyedia_ai:',
+      jsonAgen.data?.penyedia_ai,
+      'mode_cadangan:',
+      jsonAgen.data?.mode_cadangan,
+      'status_akhir:',
+      jsonAgen.data?.status_akhir,
+      'alat:',
+      jsonAgen.data?.sub_tugas_dijalankan?.map((s) => `${s.alat}(${s.sumber_pemicu})`),
+    );
+
+    // 6. Uji Fitur Baru Live: komparasi-dp, ringkasan-keluarga, & penawaran-manual via Agnes AI
+    const resDp = await app.request(`/api/rencana/${rencanaId}/komparasi-dp`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    console.log('8a. GET /komparasi-dp =>', resDp.status);
+
+    const resRingkas = await app.request(`/api/rencana/${rencanaId}/ringkasan-keluarga`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const teksRingkas = await resRingkas.text();
+    console.log(
+      '8b. GET /ringkasan-keluarga (0% batas_rahasia) =>',
+      resRingkas.status,
+      !teksRingkas.includes('125000000') && !teksRingkas.includes('batas_rahasia'),
+    );
+
+    const resManual = await app.request(`/api/rencana/${rencanaId}/penawaran-manual`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        vendor_nama: 'Vendor Uji Live Juri',
+        kategori: 'katering',
+        isi_chat_penawaran:
+          'Halo kak buat 350 tamu kateringnya 180rb per pax, belum termasuk pajak layanan 10% sama listrik tambahan 2,5 jt ya kak.',
+        jumlah_tamu: 350,
+      }),
+    });
+    const jsonManual = (await resManual.json()) as {
+      data?: { penyedia_ai?: string; total_biaya_terbongkar?: number };
+    };
+    console.log(
+      '8c. POST /penawaran-manual (Agnes AI) =>',
+      resManual.status,
+      'penyedia_ai:',
+      jsonManual.data?.penyedia_ai,
+      'total_rupiah:',
+      jsonManual.data?.total_biaya_terbongkar,
+    );
+
+    // 7. Bersihkan data uji agar DB tetap bersih
+    const admin = buatKlienAdmin();
+    await admin.from('rencana').delete().eq('id', rencanaId);
+    await admin.auth.admin.deleteUser(uid);
+    console.log('9. Pembersihan data uji selesai.');
+  }
+}
+
+main()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('GALAT UJI LIVE:', err instanceof Error ? err.message : err);
+    process.exit(1);
+  });

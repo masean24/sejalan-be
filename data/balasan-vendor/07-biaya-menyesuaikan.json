@@ -1,0 +1,11 @@
+{
+  "kode": "07-biaya-menyesuaikan",
+  "kategori": "katering",
+  "jenis_uji": "tanpa_angka",
+  "templat": "Halo Kak dari Dapur Sekar Prasmanan (Simulasi). Paket prasmanan {tamu} tamu mulai Rp150.000 per tamu. Untuk biaya listrik pemanas, kebersihan gedung, dan service charge menyesuaikan kondisi gedung di hari H ya Kak.",
+  "biaya_benar": [
+    { "jenis": "katering", "nilai": "tamu*150000" },
+    { "jenis": "listrik_kebersihan_service", "nilai": null, "perlu_ditanyakan": true }
+  ],
+  "catatan_uji": "Uji B7: biaya tanpa angka wajib ditandai perlu_ditanyakan = true."
+}

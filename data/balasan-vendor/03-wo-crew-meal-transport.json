@@ -1,0 +1,12 @@
+{
+  "kode": "03-wo-crew-meal-transport",
+  "kategori": "wo",
+  "jenis_uji": "biaya_jelas",
+  "templat": "Halo Kak, paket WO Hari-H Harmoni Hari Organizer (Simulasi) untuk acara {tamu} tamu sebesar Rp14.000.000 dengan 8 kru. Di luar paket terdapat uang makan kru Rp1.200.000 dan biaya transportasi serta tol tim Rp800.000.",
+  "biaya_benar": [
+    { "jenis": "paket_wo", "nilai": 14000000 },
+    { "jenis": "konsumsi_kru", "nilai": 1200000 },
+    { "jenis": "transport_kru", "nilai": 800000 }
+  ],
+  "catatan_uji": "Biaya kru dan transport WO tertulis jelas."
+}

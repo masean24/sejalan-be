@@ -1,0 +1,347 @@
+import type {
+  JenisKpr,
+  KategoriVendor,
+  Keputusan,
+  ObjekSetuju,
+  PeranPihak,
+  StatusData,
+  StatusPesan,
+  StatusRencana,
+} from '../kontrak/umum.js';
+import type { AturanKprSubsidi, StatusNikah } from '../hitung/subsidi.js';
+import type { BarisHarga } from '../basisdata/harga-csv.js';
+import type { RencanaLengkapInternal } from './privasi.js';
+import type { ButirBiayaTerbongkar } from './ekstraktor-biaya.js';
+
+export interface BarisVendor {
+  id: string;
+  nama: string;
+  kategori: KategoriVendor;
+  kota_kab: string;
+  simulasi: boolean;
+  gaya_balasan: string;
+}
+
+export interface BarisPesanVendor {
+  id: string;
+  rencana_id: string;
+  vendor_id: string;
+  versi_rencana: number;
+  jumlah_tamu: number;
+  isi: string;
+  status: StatusPesan;
+  kunci_idempoten: string | null;
+  dikirim_pada: string | null;
+  dibuat: string;
+}
+
+export interface BarisPenawaran {
+  id: string;
+  rencana_id: string;
+  pesan_id: string | null;
+  vendor_nama: string;
+  kategori: KategoriVendor;
+  sumber: 'simulasi' | 'manual';
+  isi_asli: string;
+  diterima_pada: string;
+  biaya: Array<ButirBiayaTerbongkar & { id: string }>;
+}
+
+export interface BarisRiwayatAgen {
+  id: string;
+  rencana_id: string;
+  langkah_ke: number;
+  sub_tugas: string;
+  alat: string;
+  masukan: unknown;
+  hasil: unknown;
+  durasi_ms: number;
+  galat: string | null;
+  mode_cadangan: boolean;
+  dibuat: string;
+}
+
+export interface BarisSkenario {
+  id: string;
+  rencana_id: string;
+  versi: number;
+  label: string;
+  jumlah_tamu: number;
+  biaya_pesta: number;
+  sisa_dana: number;
+  bulan_menunggu: number | null;
+  cicilan_awal: number;
+  cicilan_lanjut: number;
+  rasio_bp: number | null;
+  alasan: string;
+  detail_hitung: Record<string, unknown>;
+}
+
+export interface KonteksAkses {
+  userId: string;
+  tokenAkses?: string;
+}
+
+export type JenisKuota = 'panggilan_ai' | 'pesan_terkirim' | 'atur_ulang';
+
+export interface RingkasanRencanaMilik {
+  id: string;
+  status: StatusRencana;
+  versi: number;
+  kota_kab: string;
+  target_tamu: number;
+  batas_tunggu_bulan: number;
+  dibuat: string;
+}
+
+export interface AntarmukaPenyimpanan {
+  cekKesehatan(): Promise<{ ok: boolean; sumber: string; kedaluwarsa_dibersihkan?: number }>;
+
+  daftarRencanaMilik(akses: KonteksAkses): Promise<RingkasanRencanaMilik[]>;
+
+  buatRencana(
+    akses: KonteksAkses,
+    data: {
+      kota_kab: string;
+      batas_tunggu_bulan: number;
+      target_tamu?: number;
+      harga_per_tamu?: number;
+      kebutuhan_lain?: number;
+      pihak: Array<{
+        peran: PeranPihak;
+        nama: string;
+        masukan?: {
+          wajib: string[];
+          bisa_ditawar: string[];
+          batas_rahasia: number | null;
+        };
+      }>;
+      profil_dana?: {
+        tabungan: number;
+        dana_darurat: number;
+        setoran_bulanan: number;
+        gaji_gabungan: number;
+        cicilan_lain: number;
+      };
+      rencana_kpr?: {
+        jenis: JenisKpr;
+        harga_rumah: number;
+        biaya_awal: number;
+        uang_muka_bp: number;
+        tenor_tahun: number;
+        bunga_promo_bp: number;
+        lama_promo_tahun: number;
+        bunga_lanjut_bp: number;
+        batas_rasio_bp: number;
+      };
+    },
+  ): Promise<RencanaLengkapInternal>;
+
+  simpanPengaturanPesta(
+    akses: KonteksAkses,
+    rencanaId: string,
+    pengaturan: {
+      target_tamu: number;
+      harga_per_tamu: number;
+      kebutuhan_lain: number;
+      kota_kab?: string;
+      batas_tunggu_bulan?: number;
+    },
+  ): Promise<{ versi: number }>;
+
+  ambilRencanaLengkap(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<RencanaLengkapInternal | null>;
+
+  ubahStatusRencana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    statusBaru: StatusRencana,
+  ): Promise<void>;
+
+  tambahSusunUlang(akses: KonteksAkses, rencanaId: string): Promise<number>;
+
+  simpanProfilDana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    profil: {
+      tabungan: number;
+      dana_darurat: number;
+      setoran_bulanan: number;
+      gaji_gabungan: number;
+      cicilan_lain: number;
+    },
+  ): Promise<{ versi: number }>;
+
+  simpanRencanaKpr(
+    akses: KonteksAkses,
+    rencanaId: string,
+    kpr: {
+      jenis: JenisKpr;
+      harga_rumah: number;
+      biaya_awal: number;
+      uang_muka_bp: number;
+      tenor_tahun: number;
+      bunga_promo_bp: number;
+      lama_promo_tahun: number;
+      bunga_lanjut_bp: number;
+      batas_rasio_bp: number;
+    },
+  ): Promise<{ versi: number }>;
+
+  simpanMasukanPihak(
+    akses: KonteksAkses,
+    rencanaId: string,
+    masukan: {
+      pihak_id: string;
+      wajib: string[];
+      bisa_ditawar: string[];
+      batas_rahasia?: number | null;
+    },
+  ): Promise<{ versi: number }>;
+
+  simpanDaftarSkenario(
+    akses: KonteksAkses,
+    rencanaId: string,
+    versi: number,
+    daftar: Array<Omit<BarisSkenario, 'id' | 'rencana_id' | 'versi'>>,
+  ): Promise<BarisSkenario[]>;
+
+  ambilAturanSubsidi(
+    wilayah: string,
+    statusNikah: StatusNikah,
+  ): Promise<AturanKprSubsidi | null>;
+
+  ambilDaftarHarga(filter: {
+    kategori?: KategoriVendor;
+    kota_kab?: string;
+  }): Promise<BarisHarga[]>;
+
+  ambilDaftarVendor(kotaKab?: string): Promise<BarisVendor[]>;
+  ambilVendorById(vendorId: string): Promise<BarisVendor | null>;
+
+  buatDrafPesan(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      vendor_id: string;
+      versi_rencana: number;
+      jumlah_tamu: number;
+      isi: string;
+    },
+  ): Promise<BarisPesanVendor>;
+
+  ambilPesanById(
+    akses: KonteksAkses,
+    pesanId: string,
+  ): Promise<BarisPesanVendor | null>;
+
+  kirimPesanAtomik(
+    akses: KonteksAkses,
+    pesanId: string,
+    kunciIdempoten: string,
+  ): Promise<{ status: 'terkirim' | 'SUDAH_TERKIRIM'; pesan_id: string }>;
+
+  simpanPenawaran(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      pesan_id: string | null;
+      vendor_nama: string;
+      kategori: KategoriVendor;
+      sumber: 'simulasi' | 'manual';
+      isi_asli: string;
+    },
+  ): Promise<BarisPenawaran>;
+
+  ambilDaftarPenawaran(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<BarisPenawaran[]>;
+
+  ambilPenawaranById(
+    akses: KonteksAkses,
+    penawaranId: string,
+  ): Promise<BarisPenawaran | null>;
+
+  simpanDaftarBiaya(
+    akses: KonteksAkses,
+    penawaranId: string,
+    daftar: ButirBiayaTerbongkar[],
+  ): Promise<Array<ButirBiayaTerbongkar & { id: string }>>;
+
+  catatPersetujuan(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      pihak_id: string;
+      versi: number;
+      objek: ObjekSetuju;
+      objek_id: string | null;
+      keputusan: Keputusan;
+      catatan: string;
+    },
+  ): Promise<{ id: string }>;
+
+  kunciRencanaAtomik(
+    akses: KonteksAkses,
+    rencanaId: string,
+    versi: number,
+  ): Promise<{ status: 'TERKUNCI'; versi: number }>;
+
+  resetRencanaKeDemo(
+    akses: KonteksAkses,
+    rencanaId: string,
+    dataDemo: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
+  ): Promise<RencanaLengkapInternal>;
+
+  catatRiwayatAgen(data: {
+    rencana_id: string;
+    langkah_ke: number;
+    sub_tugas: string;
+    alat: string;
+    masukan: unknown;
+    hasil: unknown;
+    durasi_ms: number;
+    galat?: string | null;
+    mode_cadangan?: boolean;
+  }): Promise<BarisRiwayatAgen>;
+
+  ambilRiwayatAgen(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<BarisRiwayatAgen[]>;
+
+  tandaiPesanDitolak(akses: KonteksAkses, pesanId: string): Promise<void>;
+
+  cekKuotaHarian(
+    pemilik: string,
+    jenis: JenisKuota,
+    batasMaksimal: number,
+  ): Promise<{ terpakai: number; batas: number }>;
+
+  pakaiKuotaHarian(
+    pemilik: string,
+    jenis: JenisKuota,
+    batasMaksimal: number,
+  ): Promise<{ terpakai: number; batas: number }>;
+
+  buatPihakTautanKeluarga(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      nama: string;
+      kode_hash: string;
+      berlaku_sampai: string;
+    },
+  ): Promise<{ pihak_id: string }>;
+
+  simpanMasukanTautanKeluarga(
+    kodeHash: string,
+    wajib: string[],
+    bisaDitawar: string[],
+  ): Promise<{ rencana_id: string; pihak_id: string; nama: string }>;
+}
+
+export type StatusAturanData = StatusData;

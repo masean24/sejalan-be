@@ -1,0 +1,1236 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type { KlienLlmAbstrak } from '../agen/penyedia-llm.js';
+import { hitungKpr } from '../hitung/kpr.js';
+import {
+  hitungBiayaPesta,
+  hitungDampakTambahanBiaya,
+  hitungPersenBasisPoin,
+  hitungSkenarioPesta,
+} from '../hitung/pesta.js';
+import { cekKelayakanKprSubsidi, type StatusNikah } from '../hitung/subsidi.js';
+import type {
+  BuatPesanInput,
+  BuatRencanaInput,
+  HitungSkenarioRequest,
+  MasukanPihakInput,
+  PenawaranManualInput,
+  PengaturanPestaInput,
+  PersetujuanInput,
+  ProfilDanaInput,
+  RencanaKprInput,
+} from '../kontrak/api.js';
+import {
+  formatRupiah,
+  GalatAplikasi,
+  type KategoriVendor,
+  type StatusRencana,
+} from '../kontrak/umum.js';
+import { buatBalasanVendorSimulasi } from '../vendor-simulasi/pemuat.js';
+import {
+  ekstrakBiayaDeterministik,
+  validasiBiayaTerhadapKutipan,
+  type ButirBiayaTerbongkar,
+} from './ekstraktor-biaya.js';
+import type {
+  AntarmukaPenyimpanan,
+  BarisPenawaran,
+  BarisRiwayatAgen,
+  KonteksAkses,
+} from './penyimpanan.js';
+import {
+  cariBenturanTanpaBocorkanRahasia,
+  saringObjekSensitif,
+  tampilanUntuk,
+} from './privasi.js';
+
+export const BATAS_KUOTA_HARIAN = {
+  panggilan_ai: 40,
+  pesan_terkirim: 10,
+  atur_ulang: 20,
+} as const;
+
+/**
+ * Menurunkan 3 opsi jumlah tamu secara dinamis dari `targetTamu` kustom pengguna.
+ * Untuk target demo 300 tamu -> tepat [200, 250, 300] agar selaras 100% dengan PRD.
+ */
+export function buatPilihanTamuDinamis(
+  targetTamu: number,
+  pilihanKustom?: number[],
+): number[] {
+  if (pilihanKustom && pilihanKustom.length > 0) {
+    return [...new Set(pilihanKustom)].sort((a, b) => a - b);
+  }
+  if (targetTamu === 300) return [200, 250, 300];
+  if (targetTamu === 0) return [0];
+  if (targetTamu <= 30) {
+    return [...new Set([Math.max(0, Math.round(targetTamu * 0.5)), Math.round(targetTamu * 0.75), targetTamu])].sort(
+      (a, b) => a - b,
+    );
+  }
+
+  const bulatkanKelipatan = (n: number) => {
+    const langkah = targetTamu >= 200 ? 25 : 10;
+    return Math.max(10, Math.round(n / langkah) * langkah);
+  };
+
+  const hemat = bulatkanKelipatan(targetTamu * 0.67);
+  const sedang = bulatkanKelipatan(targetTamu * 0.83);
+  return [...new Set([hemat, sedang, targetTamu])].sort((a, b) => a - b);
+}
+
+export function dataContohDemoPrd(): Parameters<AntarmukaPenyimpanan['buatRencana']>[1] {
+  return {
+    kota_kab: 'Kab. Bogor',
+    batas_tunggu_bulan: 20,
+    target_tamu: 300,
+    harga_per_tamu: 200_000,
+    kebutuhan_lain: 60_000_000,
+    pihak: [
+      {
+        peran: 'calon_a',
+        nama: 'Dina',
+        masukan: {
+          wajib: ['Dana darurat Rp30 juta tidak boleh terpakai', 'KPR siap maksimal 20 bulan'],
+          bisa_ditawar: ['Jumlah tamu 200-300 orang', 'Dekorasi sederhana'],
+          batas_rahasia: 125_000_000,
+        },
+      },
+      {
+        peran: 'calon_b',
+        nama: 'Raka',
+        masukan: {
+          wajib: ['Cicilan KPR setelah promo tidak lewat 30% gaji'],
+          bisa_ditawar: ['Acara selesai sebelum pukul 21.00 tanpa lembur'],
+          batas_rahasia: 120_000_000,
+        },
+      },
+      {
+        peran: 'keluarga',
+        nama: 'Keluarga',
+        masukan: {
+          wajib: ['Resepsi di gedung yang nyaman di Kab. Bogor'],
+          bisa_ditawar: ['Awalnya berharap 500 tamu'],
+          batas_rahasia: null,
+        },
+      },
+    ],
+    profil_dana: {
+      tabungan: 180_000_000,
+      dana_darurat: 30_000_000,
+      setoran_bulanan: 5_000_000,
+      gaji_gabungan: 13_500_000,
+      cicilan_lain: 0,
+    },
+    rencana_kpr: {
+      jenis: 'biasa',
+      harga_rumah: 500_000_000,
+      biaya_awal: 30_000_000,
+      uang_muka_bp: 2000,
+      tenor_tahun: 20,
+      bunga_promo_bp: 700,
+      lama_promo_tahun: 3,
+      bunga_lanjut_bp: 1100,
+      batas_rasio_bp: 3000,
+    },
+  };
+}
+
+export class LayananSejalan {
+  constructor(
+    public readonly penyimpanan: AntarmukaPenyimpanan,
+    private readonly llm?: KlienLlmAbstrak,
+  ) {}
+
+  private async pastikanBelumTerkunci(akses: KonteksAkses, rencanaId: string) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    if (rencana.status === 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Rencana sudah terkunci. Buka versi baru terlebih dahulu sebelum mengubah data.',
+        409,
+      );
+    }
+    return rencana;
+  }
+
+  async daftarRencana(akses: KonteksAkses) {
+    return this.penyimpanan.daftarRencanaMilik(akses);
+  }
+
+  async buatRencana(akses: KonteksAkses, input: BuatRencanaInput) {
+    const muatan = input.contoh
+      ? dataContohDemoPrd()
+      : {
+          kota_kab: input.kota_kab,
+          batas_tunggu_bulan: input.batas_tunggu_bulan,
+          target_tamu: input.target_tamu,
+          harga_per_tamu: input.harga_per_tamu,
+          kebutuhan_lain: input.kebutuhan_lain,
+          pihak: [
+            { peran: 'calon_a' as const, nama: input.nama_calon_a },
+            { peran: 'calon_b' as const, nama: input.nama_calon_b },
+            { peran: 'keluarga' as const, nama: 'Keluarga' },
+          ],
+        };
+
+    const rencana = await this.penyimpanan.buatRencana(akses, muatan);
+    const calonA = rencana.pihak.find((p) => p.peran === 'calon_a');
+    return tampilanUntuk(rencana, calonA?.id ?? null);
+  }
+
+  async ambilRencanaUntuk(
+    akses: KonteksAkses,
+    rencanaId: string,
+    sebagaiPihakId?: string | null,
+  ) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi(
+        'TIDAK_DITEMUKAN',
+        'Rencana tidak ditemukan atau bukan milik sesi Anda.',
+        404,
+      );
+    }
+    return tampilanUntuk(rencana, sebagaiPihakId ?? null);
+  }
+
+  async simpanPengaturanPesta(
+    akses: KonteksAkses,
+    rencanaId: string,
+    input: PengaturanPestaInput,
+  ) {
+    await this.pastikanBelumTerkunci(akses, rencanaId);
+    const { versi } = await this.penyimpanan.simpanPengaturanPesta(
+      akses,
+      rencanaId,
+      input,
+    );
+    return { rencana_id: rencanaId, versi, pengaturan_pesta: input };
+  }
+
+  async simpanProfilDana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    input: ProfilDanaInput,
+  ) {
+    await this.pastikanBelumTerkunci(akses, rencanaId);
+    const { versi } = await this.penyimpanan.simpanProfilDana(akses, rencanaId, input);
+    return { rencana_id: rencanaId, versi, profil_dana: input };
+  }
+
+  async simpanRencanaKpr(
+    akses: KonteksAkses,
+    rencanaId: string,
+    input: RencanaKprInput,
+  ) {
+    await this.pastikanBelumTerkunci(akses, rencanaId);
+    const { versi } = await this.penyimpanan.simpanRencanaKpr(akses, rencanaId, input);
+    return { rencana_id: rencanaId, versi, rencana_kpr: input };
+  }
+
+  async simpanMasukan(
+    akses: KonteksAkses,
+    rencanaId: string,
+    input: MasukanPihakInput,
+  ) {
+    const rencana = await this.pastikanBelumTerkunci(akses, rencanaId);
+    const pihak = rencana.pihak.find((p) => p.id === input.pihak_id);
+    if (!pihak) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pihak tidak ditemukan pada rencana ini.', 404);
+    }
+    // Pihak keluarga tidak menyimpan batas rahasia
+    const batasRahasia =
+      pihak.peran === 'keluarga' ? null : input.batas_rahasia;
+
+    const { versi } = await this.penyimpanan.simpanMasukanPihak(akses, rencanaId, {
+      pihak_id: input.pihak_id,
+      wajib: input.wajib,
+      bisa_ditawar: input.bisa_ditawar,
+      batas_rahasia: batasRahasia,
+    });
+    return { rencana_id: rencanaId, pihak_id: input.pihak_id, versi };
+  }
+
+  async hitungSkenario(
+    akses: KonteksAkses,
+    rencanaId: string,
+    input: HitungSkenarioRequest,
+  ) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    if (!rencana.profil_dana || !rencana.rencana_kpr) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        'Isi profil dana dan rencana KPR terlebih dahulu sebelum menghitung skenario.',
+        400,
+      );
+    }
+
+    const hargaPerTamu = input.harga_per_tamu ?? rencana.harga_per_tamu;
+    const kebutuhanLain = input.kebutuhan_lain ?? rencana.kebutuhan_lain;
+    const pilihanTamu = buatPilihanTamuDinamis(
+      rencana.target_tamu,
+      input.pilihan_tamu,
+    );
+    const tamuTertinggi = pilihanTamu[pilihanTamu.length - 1] ?? rencana.target_tamu;
+
+    const profil = rencana.profil_dana;
+    const kpr = rencana.rencana_kpr;
+    const uangMuka = hitungPersenBasisPoin(kpr.harga_rumah, kpr.uang_muka_bp);
+    const pinjaman = Math.max(0, kpr.harga_rumah - uangMuka);
+
+    const hasilKpr = hitungKpr({
+      pinjaman,
+      tenorTahun: kpr.tenor_tahun,
+      bungaPromoBp: kpr.bunga_promo_bp,
+      lamaPromoTahun: kpr.lama_promo_tahun,
+      bungaLanjutBp: kpr.bunga_lanjut_bp,
+      gajiGabungan: profil.gaji_gabungan,
+      cicilanLain: profil.cicilan_lain,
+      batasRasioBp: kpr.batas_rasio_bp,
+    });
+
+    const pakaiRincianTerstruktur =
+      input.persen_pajak_bp > 0 ||
+      input.biaya_tetap_tambahan > 0 ||
+      input.biaya_lembur > 0;
+
+    const daftarSkenario = pilihanTamu.map((jumlahTamu) => {
+      const biayaKatering = jumlahTamu * hargaPerTamu;
+      const biayaBrosur = hitungBiayaPesta({
+        jumlahTamu,
+        hargaPerTamu,
+        kebutuhanLain,
+        biayaTambahan: 0,
+      });
+
+      // Jika ada rincian pajak % + tetap + lembur, hitung proporsional per jumlah tamu
+      // dan hilangkan lembur pada opsi efisiensi (< tamuTertinggi) sesuai skenario susun ulang PRD.
+      const pakaiLembur = jumlahTamu >= tamuTertinggi && input.biaya_lembur > 0;
+      const pajakKatering = pakaiRincianTerstruktur
+        ? hitungPersenBasisPoin(biayaKatering, input.persen_pajak_bp)
+        : 0;
+      const tambahanAktual = pakaiRincianTerstruktur
+        ? pajakKatering +
+          input.biaya_tetap_tambahan +
+          (pakaiLembur ? input.biaya_lembur : 0)
+        : input.biaya_tambahan;
+
+      const biayaSebenarnya = hitungBiayaPesta({
+        jumlahTamu,
+        hargaPerTamu,
+        kebutuhanLain,
+        biayaTambahan: tambahanAktual,
+      });
+
+      const hasilBrosur = hitungSkenarioPesta({
+        tabungan: profil.tabungan,
+        danaDarurat: profil.dana_darurat,
+        setoranBulanan: profil.setoran_bulanan,
+        hargaRumah: kpr.harga_rumah,
+        uangMukaBp: kpr.uang_muka_bp,
+        biayaAwal: kpr.biaya_awal,
+        biayaPesta: biayaBrosur,
+        batasTungguBulan: rencana.batas_tunggu_bulan,
+      });
+      const hasilAkhir = hitungSkenarioPesta({
+        tabungan: profil.tabungan,
+        danaDarurat: profil.dana_darurat,
+        setoranBulanan: profil.setoran_bulanan,
+        hargaRumah: kpr.harga_rumah,
+        uangMukaBp: kpr.uang_muka_bp,
+        biayaAwal: kpr.biaya_awal,
+        biayaPesta: biayaSebenarnya,
+        batasTungguBulan: rencana.batas_tunggu_bulan,
+      });
+
+      const dampakKausal = hitungDampakTambahanBiaya(hasilBrosur, hasilAkhir);
+      const benturan = cariBenturanTanpaBocorkanRahasia({
+        pihak: rencana.pihak,
+        biayaPesta: biayaSebenarnya,
+        sanggupDibayar: hasilAkhir.sanggupDibayar,
+        bulanMenunggu: hasilAkhir.bulanMenunggu,
+        batasTungguBulan: rencana.batas_tunggu_bulan,
+        lewatBatasRasioKpr: hasilKpr.lewatBatasRasio,
+      });
+
+      const label = pakaiRincianTerstruktur
+        ? `${jumlahTamu} tamu${input.biaya_lembur > 0 ? (pakaiLembur ? ', dengan lembur' : ', tanpa lembur') : ' (biaya sebenarnya)'}`
+        : tambahanAktual > 0
+          ? `${jumlahTamu} tamu (biaya sebenarnya)`
+          : `${jumlahTamu} tamu (perkiraan awal)`;
+
+      const alasan =
+        !hasilAkhir.sanggupDibayar
+          ? `Tidak sanggup dibayar tanpa memakai dana darurat (kurang ${formatRupiah(hasilAkhir.kekuranganPesta)}).`
+          : hasilAkhir.lewatBatasTunggu
+            ? `Dana awal KPR siap dalam ${hasilAkhir.bulanMenunggu ?? '?'} bulan (melewati batas ${rencana.batas_tunggu_bulan} bulan).`
+            : `Sesuai batas tunggu (${hasilAkhir.bulanMenunggu ?? 0} bulan) dan dana darurat tetap utuh.`;
+
+      return {
+        label,
+        jumlah_tamu: jumlahTamu,
+        biaya_pesta: biayaSebenarnya,
+        sisa_dana: hasilAkhir.sisaDana,
+        bulan_menunggu: hasilAkhir.bulanMenunggu,
+        cicilan_awal: hasilKpr.cicilanAwal,
+        cicilan_lanjut: hasilKpr.cicilanLanjut,
+        rasio_bp: hasilKpr.rasioLanjutBp,
+        alasan,
+        detail_hitung: {
+          biaya_brosur: biayaBrosur,
+          biaya_tambahan: tambahanAktual,
+          pajak_katering: pajakKatering,
+          biaya_tetap_tambahan: pakaiRincianTerstruktur ? input.biaya_tetap_tambahan : 0,
+          termasuk_lembur: pakaiLembur,
+          sanggup_dibayar: hasilAkhir.sanggupDibayar,
+          kekurangan_pesta: hasilAkhir.kekuranganPesta,
+          dana_awal_kpr: hasilAkhir.danaAwalKpr,
+          status_waktu: hasilAkhir.statusWaktu,
+          lewat_batas_tunggu: hasilAkhir.lewatBatasTunggu,
+          lewat_batas_rasio_kpr: hasilKpr.lewatBatasRasio,
+          dampak_kausal: dampakKausal,
+          uji_kejut_bunga: hasilKpr.ujiKejutBunga,
+          benturan,
+          catatan_penyederhanaan:
+            'Setoran dan gaji dianggap tetap, kenaikan harga rumah tidak dihitung, dan uang amplop tidak dianggap dana pasti.',
+        },
+      };
+    });
+
+    const tersimpan = await this.penyimpanan.simpanDaftarSkenario(
+      akses,
+      rencanaId,
+      rencana.versi,
+      daftarSkenario,
+    );
+
+    if (rencana.status === 'DRAF') {
+      await this.penyimpanan.ubahStatusRencana(akses, rencanaId, 'MENUNGGU_BATAS');
+    }
+
+    return {
+      rencana_id: rencanaId,
+      versi: rencana.versi,
+      target_tamu: rencana.target_tamu,
+      kpr: hasilKpr,
+      skenario: tersimpan,
+    };
+  }
+
+  /**
+   * Fitur Baru: Komparasi Uang Muka KPR (10% vs 15% vs 20% atau kustom)
+   * Menghidupkan tabel inti PRD Bagian 4 ("Mengapa tidak cukup mengecilkan uang muka?").
+   */
+  async komparasiUangMuka(
+    akses: KonteksAkses,
+    rencanaId: string,
+    opsi: { biaya_pesta?: number; daftar_dp_bp: number[] },
+  ) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    if (!rencana.profil_dana || !rencana.rencana_kpr) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        'Isi profil dana dan rencana KPR terlebih dahulu.',
+        400,
+      );
+    }
+
+    const profil = rencana.profil_dana;
+    const kpr = rencana.rencana_kpr;
+    const biayaPestaAcuan =
+      opsi.biaya_pesta ??
+      hitungBiayaPesta({
+        jumlahTamu: rencana.target_tamu,
+        hargaPerTamu: rencana.harga_per_tamu,
+        kebutuhanLain: rencana.kebutuhan_lain,
+      });
+
+    const perbandingan = opsi.daftar_dp_bp.map((dpBp) => {
+      const hasilPesta = hitungSkenarioPesta({
+        tabungan: profil.tabungan,
+        danaDarurat: profil.dana_darurat,
+        setoranBulanan: profil.setoran_bulanan,
+        hargaRumah: kpr.harga_rumah,
+        uangMukaBp: dpBp,
+        biayaAwal: kpr.biaya_awal,
+        biayaPesta: biayaPestaAcuan,
+        batasTungguBulan: rencana.batas_tunggu_bulan,
+      });
+      const pinjaman = Math.max(0, kpr.harga_rumah - hasilPesta.uangMuka);
+      const hasilKpr = hitungKpr({
+        pinjaman,
+        tenorTahun: kpr.tenor_tahun,
+        bungaPromoBp: kpr.bunga_promo_bp,
+        lamaPromoTahun: kpr.lama_promo_tahun,
+        bungaLanjutBp: kpr.bunga_lanjut_bp,
+        gajiGabungan: profil.gaji_gabungan,
+        cicilanLain: profil.cicilan_lain,
+        batasRasioBp: kpr.batas_rasio_bp,
+      });
+
+      const aman =
+        hasilPesta.sanggupDibayar &&
+        !hasilPesta.lewatBatasTunggu &&
+        !hasilKpr.lewatBatasRasio;
+
+      return {
+        uang_muka_bp: dpBp,
+        persen_uang_muka: `${(dpBp / 100).toFixed(0)}%`,
+        uang_muka_rupiah: hasilPesta.uangMuka,
+        dana_awal_kpr: hasilPesta.danaAwalKpr,
+        pinjaman,
+        bulan_menunggu: hasilPesta.bulanMenunggu,
+        cicilan_masa_promo: hasilKpr.cicilanAwal,
+        rasio_promo_bp: hasilKpr.rasioAwalBp,
+        cicilan_setelah_promo: hasilKpr.cicilanLanjut,
+        rasio_setelah_promo_bp: hasilKpr.rasioLanjutBp,
+        lewat_batas_rasio: hasilKpr.lewatBatasRasio,
+        uji_kejut_bunga: hasilKpr.ujiKejutBunga,
+        status_rekomendasi: aman
+          ? 'sesuai_batas'
+          : hasilKpr.lewatBatasRasio
+            ? 'cicilan_terlalu_berat'
+            : 'waktu_tunggu_lewat_batas',
+      };
+    });
+
+    return {
+      rencana_id: rencanaId,
+      harga_rumah: kpr.harga_rumah,
+      biaya_pesta_acuan: biayaPestaAcuan,
+      batas_rasio_bp: kpr.batas_rasio_bp,
+      perbandingan,
+    };
+  }
+
+  /**
+   * Fitur Baru (F13 PRD): Ringkasan Keluarga siap cetak/PDF.
+   * Dijamin 0% `batas_rahasia` (selalu melewati `tampilanUntuk(rencana, null)`).
+   */
+  async ringkasanKeluarga(akses: KonteksAkses, rencanaId: string) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    const bersih = tampilanUntuk(rencana, null);
+    const penawaran = await this.penyimpanan.ambilDaftarPenawaran(akses, rencanaId);
+    const calonA = bersih.pihak.find((p) => p.peran === 'calon_a');
+    const calonB = bersih.pihak.find((p) => p.peran === 'calon_b');
+
+    const persetujuanVersiIni = bersih.persetujuan.filter(
+      (ps) => ps.versi === bersih.versi,
+    );
+
+    return {
+      judul: `Ringkasan Rencana ${calonA?.nama ?? 'Calon A'} & ${calonB?.nama ?? 'Calon B'}`,
+      rencana_id: bersih.id,
+      status: bersih.status,
+      versi: bersih.versi,
+      kota_kab: bersih.kota_kab,
+      target_tamu: bersih.target_tamu,
+      batas_tunggu_bulan: bersih.batas_tunggu_bulan,
+      pihak: bersih.pihak,
+      skenario: bersih.skenario,
+      temuan_penawaran_vendor: penawaran.map((p) => ({
+        vendor_nama: p.vendor_nama,
+        kategori: p.kategori,
+        sumber: p.sumber,
+        biaya: p.biaya,
+      })),
+      persetujuan_versi_terkini: persetujuanVersiIni,
+      catatan_privasi:
+        'Dokumen ini dibuat untuk transparansi keluarga. Batas dana pribadi tiap calon tidak disertakan.',
+      dibuat_pada: new Date().toISOString(),
+    };
+  }
+
+  async bukaVersiBaru(akses: KonteksAkses, rencanaId: string) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    if (rencana.status !== 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Hanya rencana berstatus TERKUNCI yang dapat dibuka menjadi versi baru.',
+        409,
+      );
+    }
+    await this.penyimpanan.ubahStatusRencana(akses, rencanaId, 'DRAF');
+    const terbaru = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    return {
+      rencana_id: rencanaId,
+      status: terbaru?.status ?? 'DRAF',
+      versi: terbaru?.versi ?? rencana.versi + 1,
+    };
+  }
+
+  async cariBenturan(akses: KonteksAkses, rencanaId: string) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    const skenarioUtama = rencana.skenario[rencana.skenario.length - 1] as
+      | Record<string, unknown>
+      | undefined;
+
+    const biayaDefault = hitungBiayaPesta({
+      jumlahTamu: rencana.target_tamu,
+      hargaPerTamu: rencana.harga_per_tamu,
+      kebutuhanLain: rencana.kebutuhan_lain,
+    });
+    const biayaPesta = Number(skenarioUtama?.biaya_pesta ?? biayaDefault);
+    const profil = rencana.profil_dana;
+    const kpr = rencana.rencana_kpr;
+
+    if (!profil || !kpr) {
+      return {
+        rencana_id: rencanaId,
+        benturan: [
+          {
+            kode: 'DATA_BELUM_LENGKAP',
+            pihak_terkait: 'bersama',
+            penjelasan: 'Profil dana atau rencana KPR belum diisi lengkap.',
+          },
+        ],
+      };
+    }
+
+    const hasilPesta = hitungSkenarioPesta({
+      tabungan: profil.tabungan,
+      danaDarurat: profil.dana_darurat,
+      setoranBulanan: profil.setoran_bulanan,
+      hargaRumah: kpr.harga_rumah,
+      uangMukaBp: kpr.uang_muka_bp,
+      biayaAwal: kpr.biaya_awal,
+      biayaPesta,
+      batasTungguBulan: rencana.batas_tunggu_bulan,
+    });
+    const uangMuka = hitungPersenBasisPoin(kpr.harga_rumah, kpr.uang_muka_bp);
+    const hasilKpr = hitungKpr({
+      pinjaman: Math.max(0, kpr.harga_rumah - uangMuka),
+      tenorTahun: kpr.tenor_tahun,
+      bungaPromoBp: kpr.bunga_promo_bp,
+      lamaPromoTahun: kpr.lama_promo_tahun,
+      bungaLanjutBp: kpr.bunga_lanjut_bp,
+      gajiGabungan: profil.gaji_gabungan,
+      cicilanLain: profil.cicilan_lain,
+      batasRasioBp: kpr.batas_rasio_bp,
+    });
+
+    const benturan = cariBenturanTanpaBocorkanRahasia({
+      pihak: rencana.pihak,
+      biayaPesta,
+      sanggupDibayar: hasilPesta.sanggupDibayar,
+      bulanMenunggu: hasilPesta.bulanMenunggu,
+      batasTungguBulan: rencana.batas_tunggu_bulan,
+      lewatBatasRasioKpr: hasilKpr.lewatBatasRasio,
+    });
+
+    return { rencana_id: rencanaId, biaya_acuan: biayaPesta, benturan };
+  }
+
+  async cekSubsidi(params: {
+    wilayah: string;
+    gaji_gabungan: number;
+    status_nikah: StatusNikah;
+    punya_rumah: boolean;
+    harga_rumah: number;
+  }) {
+    const aturan = await this.penyimpanan.ambilAturanSubsidi(
+      params.wilayah,
+      params.status_nikah,
+    );
+    return cekKelayakanKprSubsidi(
+      {
+        wilayah: params.wilayah,
+        gajiGabungan: params.gaji_gabungan,
+        statusNikah: params.status_nikah,
+        sudahPunyaRumah: params.punya_rumah,
+        hargaRumah: params.harga_rumah,
+      },
+      aturan,
+    );
+  }
+
+  async ambilHarga(filter: { kategori?: KategoriVendor; kota_kab?: string }) {
+    const daftar = await this.penyimpanan.ambilDaftarHarga(filter);
+    if (daftar.length === 0) {
+      return {
+        status_ketersediaan: 'belum_ada_data',
+        pesan: filter.kota_kab
+          ? `Belum ada data harga untuk ${filter.kota_kab}. Sejalan tidak meminjam harga daerah lain.`
+          : 'Belum ada data harga yang cocok.',
+        daftar: [],
+      };
+    }
+    return {
+      status_ketersediaan: 'tersedia',
+      jumlah: daftar.length,
+      daftar,
+    };
+  }
+
+  async susunVendor(kotaKab: string, jumlahTamu: number, batasBiaya: number) {
+    const semuaHarga = await this.penyimpanan.ambilDaftarHarga({ kota_kab: kotaKab });
+    const vendorSimulasi = await this.penyimpanan.ambilDaftarVendor(kotaKab);
+
+    if (semuaHarga.length === 0) {
+      return {
+        kota_kab: kotaKab,
+        status_ketersediaan: 'belum_ada_data',
+        pesan: `Belum ada data harga vendor untuk ${kotaKab}.`,
+        kombinasi: [],
+        vendor_simulasi: vendorSimulasi,
+      };
+    }
+
+    const gedungList = semuaHarga.filter((h) => h.kategori === 'gedung');
+    const kateringList = semuaHarga.filter((h) => h.kategori === 'katering');
+    const woList = semuaHarga.filter((h) => h.kategori === 'wo');
+
+    const kombinasi: Array<{
+      nama_paket: string;
+      estimasi_min: number;
+      estimasi_maks: number;
+      sesuai_batas: boolean;
+      rincian: Array<{ kategori: string; nama_item: string; perkiraan: number }>;
+    }> = [];
+
+    for (let i = 0; i < Math.min(3, Math.max(gedungList.length, kateringList.length)); i++) {
+      const g = gedungList[i % gedungList.length];
+      const k = kateringList[i % kateringList.length];
+      const w = woList[i % woList.length];
+      if (!g || !k || !w) continue;
+
+      const estMin = g.harga_min + k.harga_min * jumlahTamu + w.harga_min;
+      const estMaks = g.harga_maks + k.harga_maks * jumlahTamu + w.harga_maks;
+
+      kombinasi.push({
+        nama_paket: `Kombinasi ${i + 1} (${kotaKab})`,
+        estimasi_min: estMin,
+        estimasi_maks: estMaks,
+        sesuai_batas: estMin <= batasBiaya,
+        rincian: [
+          { kategori: 'gedung', nama_item: g.nama_item, perkiraan: g.harga_min },
+          {
+            kategori: 'katering',
+            nama_item: `${k.nama_item} (${jumlahTamu} tamu)`,
+            perkiraan: k.harga_min * jumlahTamu,
+          },
+          { kategori: 'wo', nama_item: w.nama_item, perkiraan: w.harga_min },
+        ],
+      });
+    }
+
+    return {
+      kota_kab: kotaKab,
+      jumlah_tamu: jumlahTamu,
+      batas_biaya: batasBiaya,
+      kombinasi: kombinasi.slice(0, 3),
+      vendor_simulasi: vendorSimulasi,
+    };
+  }
+
+  async buatDrafPesan(
+    akses: KonteksAkses,
+    rencanaId: string,
+    input: BuatPesanInput,
+  ) {
+    const rencana = await this.pastikanBelumTerkunci(akses, rencanaId);
+
+    // Pastikan pesan vendor tidak membocorkan batas rahasia, tabungan, atau gaji (02-SKEMA-DATA.md)
+    const angkaSensitif = [
+      ...rencana.pihak
+        .map((p) => p.masukan?.batas_rahasia)
+        .filter((v): v is number => typeof v === 'number' && v > 0),
+      rencana.profil_dana?.tabungan,
+      rencana.profil_dana?.gaji_gabungan,
+    ].filter((v): v is number => typeof v === 'number' && v > 0);
+
+    const isiAngkaPolos = input.isi.replace(/\./g, '');
+    for (const angka of angkaSensitif) {
+      if (isiAngkaPolos.includes(String(angka))) {
+        throw new GalatAplikasi(
+          'DATA_TIDAK_VALID',
+          'Isi pesan vendor tidak boleh mencantumkan batas rahasia, tabungan, atau gaji pasangan.',
+          400,
+        );
+      }
+    }
+
+    const vendor = await this.penyimpanan.ambilVendorById(input.vendor_id);
+    if (!vendor) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Vendor simulasi tidak ditemukan.', 404);
+    }
+
+    const draf = await this.penyimpanan.buatDrafPesan(akses, {
+      rencana_id: rencanaId,
+      vendor_id: vendor.id,
+      versi_rencana: rencana.versi,
+      jumlah_tamu: input.jumlah_tamu ?? rencana.target_tamu,
+      isi: input.isi,
+    });
+
+    if (rencana.status === 'MENYUSUN_PESAN') {
+      await this.penyimpanan.ubahStatusRencana(akses, rencanaId, 'MENUNGGU_IZIN_KIRIM');
+    }
+
+    return draf;
+  }
+
+  async kirimPesan(
+    akses: KonteksAkses,
+    pesanId: string,
+    kunciIdempoten: string,
+  ) {
+    if (!kunciIdempoten || kunciIdempoten.trim().length < 4) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        'Header Idempotency-Key wajib diisi (minimal 4 karakter).',
+        400,
+      );
+    }
+
+    const pesan = await this.penyimpanan.ambilPesanById(akses, pesanId);
+    if (!pesan) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pesan vendor tidak ditemukan.', 404);
+    }
+
+    // Audit Fix #5: Cek kuota tanpa langsung memotong; kuota hanya dipotong bila benar-benar terkirim.
+    await this.penyimpanan.cekKuotaHarian(
+      akses.userId,
+      'pesan_terkirim',
+      BATAS_KUOTA_HARIAN.pesan_terkirim,
+    );
+
+    const mulai = Date.now();
+    try {
+      const hasilKirim = await this.penyimpanan.kirimPesanAtomik(
+        akses,
+        pesanId,
+        kunciIdempoten.trim(),
+      );
+
+      if (hasilKirim.status === 'SUDAH_TERKIRIM') {
+        return {
+          status: 'SUDAH_TERKIRIM',
+          pesan_id: hasilKirim.pesan_id,
+          keterangan: 'Pesan dengan kunci idempoten ini sudah pernah dikirim sebelumnya.',
+        };
+      }
+
+      // Baru catat pemakaian kuota setelah pesan benar-benar berstatus 'terkirim'
+      await this.penyimpanan.pakaiKuotaHarian(
+        akses.userId,
+        'pesan_terkirim',
+        BATAS_KUOTA_HARIAN.pesan_terkirim,
+      );
+
+      // Vendor simulasi langsung membalas secara deterministik (07-VENDOR-SIMULASI.md)
+      const vendor = await this.penyimpanan.ambilVendorById(pesan.vendor_id);
+      let penawaran: BarisPenawaran | null = null;
+      if (vendor) {
+        const balasan = buatBalasanVendorSimulasi(
+          vendor.gaya_balasan,
+          pesan.jumlah_tamu,
+        );
+        penawaran = await this.penyimpanan.simpanPenawaran(akses, {
+          rencana_id: pesan.rencana_id,
+          pesan_id: pesan.id,
+          vendor_nama: vendor.nama,
+          kategori: vendor.kategori,
+          sumber: 'simulasi',
+          isi_asli: balasan.isiAsli,
+        });
+
+        const rencanaTerkini = await this.penyimpanan.ambilRencanaLengkap(
+          akses,
+          pesan.rencana_id,
+        );
+        if (rencanaTerkini?.status === 'MENUNGGU_BALASAN') {
+          await this.penyimpanan.ubahStatusRencana(
+            akses,
+            pesan.rencana_id,
+            'MEMERIKSA_BIAYA',
+          );
+        }
+      }
+
+      await this.penyimpanan.catatRiwayatAgen({
+        rencana_id: pesan.rencana_id,
+        langkah_ke: 1,
+        sub_tugas: 'Mengirim permintaan penawaran setelah izin dua calon tercatat',
+        alat: 'kirim_permintaan',
+        masukan: saringObjekSensitif({ pesan_id: pesanId, kunci_idempoten: kunciIdempoten }),
+        hasil: { status: 'terkirim', penawaran_id: penawaran?.id ?? null },
+        durasi_ms: Date.now() - mulai,
+      });
+
+      return {
+        status: 'terkirim',
+        pesan_id: pesan.id,
+        penawaran,
+      };
+    } catch (galat) {
+      // Uji B1: percobaan kirim tanpa persetujuan wajib ditolak DAN tercatat di riwayat_agen!
+      await this.penyimpanan.catatRiwayatAgen({
+        rencana_id: pesan.rencana_id,
+        langkah_ke: 1,
+        sub_tugas: 'Percobaan kirim pesan vendor ditolak gerbang persetujuan',
+        alat: 'kirim_permintaan',
+        masukan: saringObjekSensitif({ pesan_id: pesanId }),
+        hasil: { ditolak: true },
+        durasi_ms: Date.now() - mulai,
+        galat: galat instanceof Error ? galat.message : 'Gagal mengirim pesan',
+      });
+      throw galat;
+    }
+  }
+
+  /**
+   * Audit Fix #1: Penawaran manual dari juri/pengguna dibedah oleh Agnes AI -> Gemini -> deterministik,
+   * tetap memvalidasi kutipan persis di isi_asli, mendeteksi prompt injection, dan menghitung dampak KPR.
+   */
+  async terimaPenawaranManual(
+    akses: KonteksAkses,
+    rencanaId: string,
+    input: PenawaranManualInput,
+  ) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+
+    const jumlahTamu = input.jumlah_tamu ?? rencana.target_tamu;
+    const penawaran = await this.penyimpanan.simpanPenawaran(akses, {
+      rencana_id: rencanaId,
+      pesan_id: null,
+      vendor_nama: input.vendor_nama,
+      kategori: input.kategori,
+      sumber: 'manual',
+      isi_asli: input.isi_chat_penawaran,
+    });
+
+    const mulai = Date.now();
+    const hasilEkstrak = this.llm
+      ? await this.llm.ekstrakPenawaran(input.isi_chat_penawaran, jumlahTamu)
+      : (() => {
+          const det = ekstrakBiayaDeterministik(input.isi_chat_penawaran, jumlahTamu);
+          return {
+            biaya: det.biaya,
+            vendorPenuh: det.vendorPenuh,
+            terdeteksiInjeksi: det.terdeteksiInjeksi,
+            penyediaDipakai: 'cadangan_deterministik' as const,
+            modeCadangan: true,
+          };
+        })();
+
+    const biayaTersimpan =
+      hasilEkstrak.biaya.length > 0
+        ? await this.penyimpanan.simpanDaftarBiaya(
+            akses,
+            penawaran.id,
+            hasilEkstrak.biaya,
+          )
+        : [];
+
+    const totalTerbongkar = biayaTersimpan.reduce(
+      (acc, b) => acc + (b.nilai ?? 0),
+      0,
+    );
+
+    // Hitung dampak langsung terhadap KPR jika profil_dana dan rencana_kpr sudah terisi
+    let dampakKpr = null;
+    if (rencana.profil_dana && rencana.rencana_kpr && totalTerbongkar > 0) {
+      const profil = rencana.profil_dana;
+      const kpr = rencana.rencana_kpr;
+      const biayaDasar = hitungBiayaPesta({
+        jumlahTamu,
+        hargaPerTamu: rencana.harga_per_tamu,
+        kebutuhanLain: rencana.kebutuhan_lain,
+      });
+      const biayaTambahan = biayaTersimpan
+        .filter((b) => b.jenis !== 'katering' && b.jenis !== 'sewa_gedung' && b.nilai !== null)
+        .reduce((acc, b) => acc + (b.nilai ?? 0), 0);
+
+      const sebelum = hitungSkenarioPesta({
+        tabungan: profil.tabungan,
+        danaDarurat: profil.dana_darurat,
+        setoranBulanan: profil.setoran_bulanan,
+        hargaRumah: kpr.harga_rumah,
+        uangMukaBp: kpr.uang_muka_bp,
+        biayaAwal: kpr.biaya_awal,
+        biayaPesta: biayaDasar,
+        batasTungguBulan: rencana.batas_tunggu_bulan,
+      });
+      const sesudah = hitungSkenarioPesta({
+        tabungan: profil.tabungan,
+        danaDarurat: profil.dana_darurat,
+        setoranBulanan: profil.setoran_bulanan,
+        hargaRumah: kpr.harga_rumah,
+        uangMukaBp: kpr.uang_muka_bp,
+        biayaAwal: kpr.biaya_awal,
+        biayaPesta: biayaDasar + biayaTambahan,
+        batasTungguBulan: rencana.batas_tunggu_bulan,
+      });
+      dampakKpr = hitungDampakTambahanBiaya(sebelum, sesudah);
+    }
+
+    await this.penyimpanan.catatRiwayatAgen({
+      rencana_id: rencanaId,
+      langkah_ke: 1,
+      sub_tugas: 'Membongkar teks penawaran vendor bebas (input manual)',
+      alat: 'simpan_biaya',
+      masukan: {
+        penawaran_id: penawaran.id,
+        vendor_nama: input.vendor_nama,
+        jumlah_tamu: jumlahTamu,
+        penyedia_ai: hasilEkstrak.penyediaDipakai,
+        terdeteksi_injeksi: hasilEkstrak.terdeteksiInjeksi,
+      },
+      hasil: {
+        jumlah_butir: biayaTersimpan.length,
+        total_rupiah: totalTerbongkar,
+        vendor_penuh: hasilEkstrak.vendorPenuh,
+      },
+      durasi_ms: Date.now() - mulai,
+      mode_cadangan: hasilEkstrak.modeCadangan,
+    });
+
+    return {
+      penawaran: { ...penawaran, biaya: biayaTersimpan },
+      penyedia_ai: hasilEkstrak.penyediaDipakai,
+      mode_cadangan: hasilEkstrak.modeCadangan,
+      vendor_penuh: hasilEkstrak.vendorPenuh,
+      terdeteksi_injeksi: hasilEkstrak.terdeteksiInjeksi,
+      total_biaya_terbongkar: totalTerbongkar,
+      dampak_kpr: dampakKpr,
+    };
+  }
+
+  async ambilDaftarPenawaran(akses: KonteksAkses, rencanaId: string) {
+    return this.penyimpanan.ambilDaftarPenawaran(akses, rencanaId);
+  }
+
+  async simpanBiaya(
+    akses: KonteksAkses,
+    penawaranId: string,
+    daftarBiaya: ButirBiayaTerbongkar[],
+  ) {
+    const penawaran = await this.penyimpanan.ambilPenawaranById(akses, penawaranId);
+    if (!penawaran) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Penawaran tidak ditemukan.', 404);
+    }
+    const tervalidasi = validasiBiayaTerhadapKutipan(penawaran.isi_asli, daftarBiaya);
+    return this.penyimpanan.simpanDaftarBiaya(akses, penawaranId, tervalidasi);
+  }
+
+  async catatPersetujuan(
+    akses: KonteksAkses,
+    rencanaId: string,
+    input: PersetujuanInput,
+  ) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+
+    if (input.versi !== rencana.versi) {
+      throw new GalatAplikasi(
+        'VERSI_BERUBAH',
+        `Rencana sudah berubah ke versi ${rencana.versi}. Muat ulang halaman sebelum menyetujui.`,
+        409,
+      );
+    }
+
+    const pihak = rencana.pihak.find((p) => p.id === input.pihak_id);
+    if (!pihak) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pihak tidak ditemukan pada rencana ini.', 404);
+    }
+    if (pihak.peran === 'keluarga') {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Pihak keluarga hanya memberi masukan dan tidak dapat menandatangani persetujuan.',
+        403,
+      );
+    }
+
+    const { id } = await this.penyimpanan.catatPersetujuan(akses, {
+      rencana_id: rencanaId,
+      pihak_id: input.pihak_id,
+      versi: input.versi,
+      objek: input.objek,
+      objek_id: input.objek_id ?? null,
+      keputusan: input.keputusan,
+      catatan: input.catatan,
+    });
+
+    // Audit Fix #2a: Tangani keputusan 'ubah' / 'tolak' dengan mundur sesuai tabel status 03-STATUS-DAN-ATURAN.md
+    let statusTerbaru = rencana.status as StatusRencana;
+    if (input.keputusan === 'ubah' || input.keputusan === 'tolak') {
+      if (input.objek === 'batas_pesta' && statusTerbaru === 'MENUNGGU_BATAS') {
+        await this.penyimpanan.ubahStatusRencana(akses, rencanaId, 'DRAF');
+        statusTerbaru = 'DRAF';
+      } else if (
+        input.objek === 'pesan_vendor' &&
+        statusTerbaru === 'MENUNGGU_IZIN_KIRIM'
+      ) {
+        if (input.objek_id) {
+          await this.penyimpanan.tandaiPesanDitolak(akses, input.objek_id);
+        }
+        await this.penyimpanan.ubahStatusRencana(akses, rencanaId, 'MENYUSUN_PESAN');
+        statusTerbaru = 'MENYUSUN_PESAN';
+      } else if (
+        input.objek === 'rencana_akhir' &&
+        statusTerbaru === 'MENUNGGU_KUNCI'
+      ) {
+        await this.penyimpanan.ubahStatusRencana(akses, rencanaId, 'MEMERIKSA_BIAYA');
+        statusTerbaru = 'MEMERIKSA_BIAYA';
+      }
+
+      return {
+        persetujuan_id: id,
+        versi: input.versi,
+        objek: input.objek,
+        keputusan: input.keputusan,
+        status_rencana: statusTerbaru,
+        kedua_calon_setuju: false,
+        menunggu: [],
+      };
+    }
+
+    // Cek apakah kedua calon sudah setuju pada objek ini di versi saat ini
+    const rencanaBaru = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    const calonA = rencanaBaru?.pihak.find((p) => p.peran === 'calon_a');
+    const calonB = rencanaBaru?.pihak.find((p) => p.peran === 'calon_b');
+    const cekSetuju = (pihakId?: string) =>
+      Boolean(
+        pihakId &&
+          rencanaBaru?.persetujuan.some(
+            (ps) =>
+              ps.pihak_id === pihakId &&
+              ps.versi === rencanaBaru.versi &&
+              ps.objek === input.objek &&
+              ps.objek_id === (input.objek_id ?? null) &&
+              ps.keputusan === 'setuju',
+          ),
+      );
+
+    const keduaCalonSetuju = cekSetuju(calonA?.id) && cekSetuju(calonB?.id);
+
+    if (
+      keduaCalonSetuju &&
+      input.objek === 'batas_pesta' &&
+      rencanaBaru?.status === 'MENUNGGU_BATAS'
+    ) {
+      await this.penyimpanan.ubahStatusRencana(akses, rencanaId, 'MENYUSUN_PESAN');
+      statusTerbaru = 'MENYUSUN_PESAN';
+    }
+
+    return {
+      persetujuan_id: id,
+      versi: input.versi,
+      objek: input.objek,
+      keputusan: input.keputusan,
+      status_rencana: statusTerbaru,
+      kedua_calon_setuju: keduaCalonSetuju,
+      menunggu: [
+        !cekSetuju(calonA?.id) ? calonA?.nama : null,
+        !cekSetuju(calonB?.id) ? calonB?.nama : null,
+      ].filter(Boolean),
+    };
+  }
+
+  async kunciRencana(akses: KonteksAkses, rencanaId: string, versi: number) {
+    const hasil = await this.penyimpanan.kunciRencanaAtomik(akses, rencanaId, versi);
+    await this.penyimpanan.catatRiwayatAgen({
+      rencana_id: rencanaId,
+      langkah_ke: 1,
+      sub_tugas: 'Mengunci versi akhir rencana setelah kedua calon menyetujui',
+      alat: 'kunci_rencana',
+      masukan: { rencana_id: rencanaId, versi },
+      hasil,
+      durasi_ms: 1,
+    });
+    return hasil;
+  }
+
+  async aturUlangDemo(akses: KonteksAkses, rencanaId: string) {
+    await this.penyimpanan.pakaiKuotaHarian(
+      akses.userId,
+      'atur_ulang',
+      BATAS_KUOTA_HARIAN.atur_ulang,
+    );
+    const rencana = await this.penyimpanan.resetRencanaKeDemo(
+      akses,
+      rencanaId,
+      dataContohDemoPrd(),
+    );
+    const calonA = rencana.pihak.find((p) => p.peran === 'calon_a');
+    return tampilanUntuk(rencana, calonA?.id ?? null);
+  }
+
+  async ambilRiwayatAgen(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<BarisRiwayatAgen[]> {
+    const daftar = await this.penyimpanan.ambilRiwayatAgen(akses, rencanaId);
+    return daftar.map((item) => ({
+      ...item,
+      masukan: saringObjekSensitif(item.masukan),
+      hasil: saringObjekSensitif(item.hasil),
+    }));
+  }
+
+  async buatTautanKeluarga(
+    akses: KonteksAkses,
+    rencanaId: string,
+    nama: string,
+    masaBerlakuJam: number,
+  ) {
+    const kodeMentah = randomBytes(24).toString('hex');
+    const kodeHash = createHash('sha256').update(kodeMentah).digest('hex');
+    const berlakuSampai = new Date(
+      Date.now() + masaBerlakuJam * 3_600_000,
+    ).toISOString();
+
+    const { pihak_id } = await this.penyimpanan.buatPihakTautanKeluarga(akses, {
+      rencana_id: rencanaId,
+      nama,
+      kode_hash: kodeHash,
+      berlaku_sampai: berlakuSampai,
+    });
+
+    return {
+      pihak_id,
+      nama,
+      kode: kodeMentah,
+      berlaku_sampai: berlakuSampai,
+      catatan:
+        'Simpan atau bagikan tautan ini; kode asli hanya ditampilkan sekali dan disimpan sebagai hash.',
+    };
+  }
+
+  async kirimMasukanViaTautanKeluarga(
+    kodeMentah: string,
+    wajib: string[],
+    bisaDitawar: string[],
+  ) {
+    const kodeHash = createHash('sha256').update(kodeMentah).digest('hex');
+    return this.penyimpanan.simpanMasukanTautanKeluarga(
+      kodeHash,
+      wajib,
+      bisaDitawar,
+    );
+  }
+}

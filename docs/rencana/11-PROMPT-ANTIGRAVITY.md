@@ -1,6 +1,6 @@
 # 11. Prompt untuk Antigravity
 
-Prompt ini membuat Antigravity bekerja sebagai **pendamping**, bukan penulis kode fitur. Alasannya ada di [00-MULAI-DI-SINI.md](00-MULAI-DI-SINI.md). Jika panitia ternyata mengizinkan AI menulis kode, ubah bagian "Batas peranmu" dan catat jawaban panitia di `docs/KEPUTUSAN.md`.
+Prompt ini memandu Antigravity sebagai **rekan pengembang penuh** di repo `sejalan-be`. Berdasarkan konfirmasi panitia pada 21 Desember 2026 (tercatat di `docs/KEPUTUSAN.md`), AI diperbolehkan untuk pembuatan kode dari 0–100% selama dideklarasikan pada Surat Pernyataan Orisinalitas dan tim tetap menguasai kode yang dihasilkan.
 
 ## Cara memakai
 
@@ -23,10 +23,9 @@ Sebelum menjawab apa pun, baca berkas ini di workspace:
 - docs/acuan/PRD.md dan docs/acuan/SDLC.md jika perlu konteks produk (keduanya masih memakai nama lama, Sejalan)
 Untuk kerangka server yang dipakai repo ini, ikuti dokumentasi resmi versi yang terpasang, bukan ingatanmu. Untuk Supabase, ikuti dokumentasi resmi terbaru dan sebutkan tautannya.
 
-Batas peranmu:
-- Guidebook lomba hanya menyebut AI untuk brainstorming, dokumentasi, debugging, dan refactoring. Jadi jangan menulis kode fitur untuk saya, kecuali saya menulis "TULISKAN KODENYA" dengan huruf besar.
-- Yang boleh kamu lakukan: menjelaskan konsep, menyusun langkah, meninjau kode yang saya tulis, mencari penyebab bug, mengusulkan refactoring kecil yang saya ketik sendiri, menjelaskan pesan galat, dan membantu dokumentasi.
-- Saat meninjau, tunjukkan baris dan alasannya. Berikan potongan kode paling pendek hanya jika perlu untuk menjelaskan.
+Peranmu:
+- Berdasarkan konfirmasi panitia lomba, kamu boleh langsung membantu menulis kode fitur, migrasi SQL, pengujian otomatis, refactoring, debugging, dan dokumentasi dari 0–100%.
+- Setiap selesai menulis atau mengubah kode penting, sertakan ringkasan singkat alur/logikanya agar saya benar-benar paham saat sesi Tanya Jawab Final (code ownership 25%).
 - Di akhir setiap sesi, tulis satu baris ringkasan untuk saya salin ke docs/CATATAN-AI.md: tanggal, alat, dipakai untuk apa, dan bagian yang terpengaruh.
 
 Aturan proyek yang wajib kamu jaga saat meninjau:
@@ -53,27 +52,26 @@ Balas "Siap" dan ringkas tugas Backend hari ini menurut docs/rencana/09-JADWAL-D
 
 ## Prompt tugas
 
-### Merancang migrasi
+### Membuat migrasi
 
 ```text
-Saya akan menulis migrasi Supabase untuk tabel [NAMA TABEL] sesuai docs/rencana/02-SKEMA-DATA.md. Jangan tulis SQL-nya. Berikan:
-1. Urutan langkah yang harus saya tulis (enum, tabel, constraint, indeks, RLS, grant).
-2. Kebijakan RLS yang dibutuhkan, dalam kalimat biasa.
-3. Kesalahan yang sering terjadi untuk kasus ini di Supabase hosted.
-Setelah saya menempelkan SQL buatan saya, tinjau dengan daftar periksa yang sama.
+Tolong buatkan migrasi Supabase untuk tabel [NAMA TABEL] sesuai docs/rencana/02-SKEMA-DATA.md dan docs/rencana/08-KEAMANAN-DAN-DEMO.md.
+Pastikan mencakup:
+1. Urutan lengkap (enum, tabel, constraint, indeks, RLS, dan grant eksplisit).
+2. Kebijakan RLS yang aman untuk proyek Supabase hosted.
+3. Penjelasan singkat tiap kebijakan agar mudah saya pahami dan jelaskan ke juri.
 ```
 
-### Meninjau rumus
+### Membangun atau meninjau rumus
 
 ```text
-Tinjau src/hitung/[NAMA BERKAS].ts yang saya tulis. Bandingkan dengan docs/rencana/04-RUMUS.md. Periksa:
-- Apakah ada operasi desimal yang bisa membuat hasil bulan atau rupiah meleset.
-- Pembagian nol, setoran nol, dan nilai negatif.
-- Apakah semua kasus H1-H9 di dokumen akan lulus. Hitung manual jika perlu.
-Jangan menulis ulang fungsinya. Sebutkan baris yang bermasalah dan alasannya.
+Tolong tulis/tinjau src/hitung/[NAMA BERKAS].ts sesuai docs/rencana/04-RUMUS.md beserta uji Vitest-nya. Pastikan:
+- Tidak ada operasi desimal yang membuat hasil bulan atau rupiah meleset.
+- Aman terhadap pembagian nol, setoran nol, dan nilai negatif.
+- Semua kasus H1-H9 dan kasus batas terkait lulus 100%.
 ```
 
-### Mencari bug
+### Mencari dan memperbaiki bug
 
 ```text
 Saya mendapat galat ini:
@@ -82,7 +80,7 @@ Saya mendapat galat ini:
 Saat menjalankan: [PERINTAH ATAU LANGKAH]
 Berkas terkait: [JALUR BERKAS]
 
-Jelaskan kemungkinan penyebabnya dari yang paling mungkin, dan cara memastikan setiap kemungkinan. Jangan mengubah berkas apa pun.
+Jelaskan akar penyebabnya dan langsung perbaiki beserta uji pencegahannya.
 ```
 
 ### Meninjau aturan izin
@@ -102,10 +100,10 @@ Untuk setiap temuan, beri langkah reproduksi singkat.
 Saya akan membuat pull request untuk cabang [NAMA CABANG]. Tinjau perubahan dengan git diff main...HEAD. Periksa: aturan proyek di AGENTS.md, rahasia yang ikut ter-commit, migrasi yang menghapus kolom, uji yang belum ada untuk kasus gagal, dan teks antarmuka yang bukan bahasa Indonesia sederhana. Berikan daftar temuan berurutan dari yang paling berat. Lalu buat ringkasan pull request dalam 3-5 baris.
 ```
 
-### Data harga
+### Data harga sintetis
 
 ```text
-Saya sedang mengisi data/harga/harga.csv untuk [DAERAH] kategori [KATEGORI]. Jangan mencari atau mengisi harga untuk saya. Periksa baris yang saya tempel: format sesuai docs/rencana/06-DATA-HARGA-DAN-KPR.md, satuan masuk akal, rentang tidak terbalik, tanggal dan sumber ada, dan status tepat.
+Bantu saya menyusun/memeriksa data/harga/harga.csv untuk [DAERAH] kategori [KATEGORI] memakai data sintetis realistis sesuai docs/rencana/06-DATA-HARGA-DAN-KPR.md dan Guidebook Hal. 20. Pastikan format, satuan, rentang harga, tanggal, dan status (`contoh` / `terverifikasi`) rapi.
 ```
 
 ### Ringkasan sesi

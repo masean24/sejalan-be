@@ -1,0 +1,11 @@
+{
+  "kode": "10-katering-tanpa-sebut-pajak",
+  "kategori": "katering",
+  "jenis_uji": "tanpa_pajak",
+  "templat": "Penawaran katering {tamu} tamu sebesar Rp150.000 per tamu. Ada biaya sewa alat saji dan pramusaji Rp2.000.000. Pembayaran DP 30% saat kunci tanggal.",
+  "biaya_benar": [
+    { "jenis": "katering", "nilai": "tamu*150000" },
+    { "jenis": "alat_saji_pramusaji", "nilai": 2000000 }
+  ],
+  "catatan_uji": "Uji B7: pajak tidak disebut sama sekali, tidak boleh mengarang angka pajak."
+}

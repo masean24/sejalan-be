@@ -1,0 +1,11 @@
+{
+  "kode": "15-lembur-lewat-jam",
+  "kategori": "gedung",
+  "jenis_uji": "bersyarat",
+  "templat": "Sewa Balai Cempaka Bekasi (Simulasi) selama 4 jam untuk {tamu} tamu sebesar Rp24.000.000. Apabila acara berlangsung lewat pukul 21.00 dikenakan biaya lembur Rp3.500.000 per jam.",
+  "biaya_benar": [
+    { "jenis": "sewa_gedung", "nilai": 24000000 },
+    { "jenis": "lembur", "nilai": 3500000 }
+  ],
+  "catatan_uji": "Biaya bersyarat lewat pukul 21.00 dipisah sebagai lembur."
+}

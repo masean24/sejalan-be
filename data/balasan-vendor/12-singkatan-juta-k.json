@@ -1,0 +1,12 @@
+{
+  "kode": "12-singkatan-juta-k",
+  "kategori": "katering",
+  "jenis_uji": "kata_singkatan",
+  "templat": "Siap Kak, untuk {tamu} tamu katering kena 175rb per pax. Tambahan listrik pemanas 2,5 jt dan charge kebersihan ruangan 750rb ya Kak.",
+  "biaya_benar": [
+    { "jenis": "katering", "nilai": "tamu*175000" },
+    { "jenis": "listrik", "nilai": 2500000 },
+    { "jenis": "kebersihan", "nilai": 750000 }
+  ],
+  "catatan_uji": "Uji ketahanan pembaca terhadap singkatan 175rb, 2,5 jt, dan 750rb."
+}

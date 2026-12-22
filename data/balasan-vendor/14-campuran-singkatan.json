@@ -1,0 +1,12 @@
+{
+  "kode": "14-campuran-singkatan",
+  "kategori": "wo",
+  "jenis_uji": "kata_singkatan",
+  "templat": "Paket WO hari-H 12 jt untuk {tamu} tamu. Kalau mau tambah 2 kru biayanya 1,5jt dan konsumsi kru 600k.",
+  "biaya_benar": [
+    { "jenis": "paket_wo", "nilai": 12000000 },
+    { "jenis": "tambahan_kru", "nilai": 1500000 },
+    { "jenis": "konsumsi_kru", "nilai": 600000 }
+  ],
+  "catatan_uji": "Uji campuran format 12 jt, 1,5jt, dan 600k."
+}

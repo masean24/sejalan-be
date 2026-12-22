@@ -1,0 +1,11 @@
+{
+  "kode": "09-wo-transport-menyesuaikan",
+  "kategori": "wo",
+  "jenis_uji": "tanpa_angka",
+  "templat": "Biaya jasa WO untuk {tamu} tamu sebesar Rp10.000.000. Biaya akomodasi, parkir, dan uang makan kru menyesuaikan jarak lokasi dan jadwal gladi resik.",
+  "biaya_benar": [
+    { "jenis": "paket_wo", "nilai": 10000000 },
+    { "jenis": "akomodasi_konsumsi_kru", "nilai": null, "perlu_ditanyakan": true }
+  ],
+  "catatan_uji": "Uji B7: biaya akomodasi menyesuaikan ditandai perlu_ditanyakan."
+}

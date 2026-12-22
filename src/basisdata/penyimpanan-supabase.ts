@@ -1,0 +1,1104 @@
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { bacaCsvHarga, type BarisHarga } from './harga-csv.js';
+import type { AturanKprSubsidi, StatusNikah } from '../hitung/subsidi.js';
+import {
+  GalatAplikasi,
+  type KategoriVendor,
+  type KodeGalat,
+  type StatusRencana,
+} from '../kontrak/umum.js';
+import type { ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
+import type {
+  AntarmukaPenyimpanan,
+  BarisPenawaran,
+  BarisPesanVendor,
+  BarisRiwayatAgen,
+  BarisSkenario,
+  BarisVendor,
+  JenisKuota,
+  KonteksAkses,
+} from '../layanan/penyimpanan.js';
+import type { DataPihakLengkap, RencanaLengkapInternal } from '../layanan/privasi.js';
+import { buatKlienAdmin, buatKlienPengguna } from './klien.js';
+
+function petakanGalatPostgres(pesan: string): GalatAplikasi {
+  const daftarKode: Array<[KodeGalat, number]> = [
+    ['STATUS_TIDAK_SAH', 409],
+    ['VERSI_BERUBAH', 409],
+    ['BELUM_DISETUJUI', 409],
+    ['SUDAH_TERKIRIM', 409],
+    ['BATAS_SUSUN_ULANG', 409],
+    ['BATAS_PEMAKAIAN', 429],
+    ['DATA_TIDAK_VALID', 400],
+    ['TIDAK_DITEMUKAN', 404],
+    ['TIDAK_BERWENANG', 403],
+  ];
+
+  for (const [kode, statusHttp] of daftarKode) {
+    if (pesan.includes(kode)) {
+      const bersih = pesan.replace(new RegExp(`^.*${kode}:\\s*`), '').trim();
+      return new GalatAplikasi(kode, bersih || pesan, statusHttp);
+    }
+  }
+
+  return new GalatAplikasi(
+    'KESALAHAN_SERVER',
+    'Terjadi kendala saat mengakses basis data.',
+    500,
+  );
+}
+
+/**
+ * Implementasi produksi penyimpanan berbasis Supabase Postgres + RLS.
+ * Klien pengguna dipakai agar RLS tetap aktif; klien admin hanya untuk operasi khusus
+ * (batas_rahasia tersaring server, RPC atomik, riwayat_agen, pemakaian, dan tautan keluarga).
+ */
+export class PenyimpananSupabase implements AntarmukaPenyimpanan {
+  private klienUntuk(akses: KonteksAkses): SupabaseClient {
+    if (akses.tokenAkses) {
+      return buatKlienPengguna(akses.tokenAkses);
+    }
+    return buatKlienAdmin();
+  }
+
+  async cekKesehatan(): Promise<{
+    ok: boolean;
+    sumber: string;
+    kedaluwarsa_dibersihkan?: number;
+  }> {
+    const admin = buatKlienAdmin();
+    const { error } = await admin.from('aturan_kpr').select('id').limit(1);
+    if (error) {
+      return { ok: false, sumber: `supabase:${error.message}` };
+    }
+    // Pembersihan ringan data demo yang sudah melewati masa kedaluwarsa (08-KEAMANAN-DAN-DEMO.md)
+    const { data: terhapus } = await admin
+      .from('rencana')
+      .delete()
+      .lt('kedaluwarsa', new Date().toISOString())
+      .select('id');
+
+    return {
+      ok: true,
+      sumber: 'supabase',
+      kedaluwarsa_dibersihkan: terhapus?.length ?? 0,
+    };
+  }
+
+  async daftarRencanaMilik(akses: KonteksAkses) {
+    const klien = this.klienUntuk(akses);
+    const { data, error } = await klien
+      .from('rencana')
+      .select('id, status, versi, kota_kab, target_tamu, batas_tunggu_bulan, dibuat')
+      .eq('pemilik', akses.userId)
+      .order('dibuat', { ascending: false })
+      .limit(20);
+    if (error) throw petakanGalatPostgres(error.message);
+    return (data ?? []).map((r) => ({
+      id: r.id as string,
+      status: r.status as StatusRencana,
+      versi: Number(r.versi),
+      kota_kab: r.kota_kab as string,
+      target_tamu: Number(r.target_tamu),
+      batas_tunggu_bulan: Number(r.batas_tunggu_bulan),
+      dibuat: r.dibuat as string,
+    }));
+  }
+
+  private async pastikanPemilik(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<{ id: string; versi: number; status: StatusRencana; jumlah_susun_ulang: number }> {
+    const klien = this.klienUntuk(akses);
+    const { data, error } = await klien
+      .from('rencana')
+      .select('id, versi, status, jumlah_susun_ulang, pemilik')
+      .eq('id', rencanaId)
+      .eq('pemilik', akses.userId)
+      .maybeSingle();
+
+    if (error) throw petakanGalatPostgres(error.message);
+    if (!data) {
+      throw new GalatAplikasi(
+        'TIDAK_DITEMUKAN',
+        'Rencana tidak ditemukan atau bukan milik sesi Anda.',
+        404,
+      );
+    }
+    return {
+      id: data.id as string,
+      versi: Number(data.versi),
+      status: data.status as StatusRencana,
+      jumlah_susun_ulang: Number(data.jumlah_susun_ulang),
+    };
+  }
+
+  async buatRencana(
+    akses: KonteksAkses,
+    data: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
+  ): Promise<RencanaLengkapInternal> {
+    const klien = this.klienUntuk(akses);
+    const admin = buatKlienAdmin();
+
+    const { data: rencanaBaru, error: errRencana } = await klien
+      .from('rencana')
+      .insert({
+        pemilik: akses.userId,
+        kota_kab: data.kota_kab,
+        batas_tunggu_bulan: data.batas_tunggu_bulan,
+        target_tamu: data.target_tamu ?? 300,
+        harga_per_tamu: data.harga_per_tamu ?? 200_000,
+        kebutuhan_lain: data.kebutuhan_lain ?? 60_000_000,
+      })
+      .select('*')
+      .single();
+
+    if (errRencana || !rencanaBaru) {
+      throw petakanGalatPostgres(errRencana?.message ?? 'Gagal membuat rencana.');
+    }
+
+    const rencanaId = rencanaBaru.id as string;
+
+    for (const p of data.pihak) {
+      const { data: pihakBaru, error: errPihak } = await klien
+        .from('pihak')
+        .insert({
+          rencana_id: rencanaId,
+          peran: p.peran,
+          nama: p.nama,
+        })
+        .select('id')
+        .single();
+
+      if (errPihak || !pihakBaru) {
+        throw petakanGalatPostgres(errPihak?.message ?? 'Gagal menambah pihak.');
+      }
+
+      if (p.masukan) {
+        // Pakai admin karena kolom batas_rahasia dibatasi di level Postgres
+        const { error: errMasukan } = await admin.from('masukan').insert({
+          pihak_id: pihakBaru.id,
+          wajib: p.masukan.wajib,
+          bisa_ditawar: p.masukan.bisa_ditawar,
+          batas_rahasia: p.masukan.batas_rahasia,
+        });
+        if (errMasukan) throw petakanGalatPostgres(errMasukan.message);
+      }
+    }
+
+    if (data.profil_dana) {
+      const { error } = await klien.from('profil_dana').insert({
+        rencana_id: rencanaId,
+        ...data.profil_dana,
+      });
+      if (error) throw petakanGalatPostgres(error.message);
+    }
+
+    if (data.rencana_kpr) {
+      const { error } = await klien.from('rencana_kpr').insert({
+        rencana_id: rencanaId,
+        ...data.rencana_kpr,
+      });
+      if (error) throw petakanGalatPostgres(error.message);
+    }
+
+    const lengkap = await this.ambilRencanaLengkap(akses, rencanaId);
+    if (!lengkap) {
+      throw new GalatAplikasi('KESALAHAN_SERVER', 'Gagal membaca rencana baru.', 500);
+    }
+    return lengkap;
+  }
+
+  async ambilRencanaLengkap(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<RencanaLengkapInternal | null> {
+    const klien = this.klienUntuk(akses);
+    const admin = buatKlienAdmin();
+
+    const { data: rencana, error: errRencana } = await klien
+      .from('rencana')
+      .select('*')
+      .eq('id', rencanaId)
+      .eq('pemilik', akses.userId)
+      .maybeSingle();
+
+    if (errRencana) throw petakanGalatPostgres(errRencana.message);
+    if (!rencana) return null;
+
+    const [
+      pihakRes,
+      profilRes,
+      kprRes,
+      skenarioRes,
+      persetujuanRes,
+      pesanRes,
+    ] = await Promise.all([
+      klien.from('pihak').select('*').eq('rencana_id', rencanaId).order('dibuat'),
+      klien.from('profil_dana').select('*').eq('rencana_id', rencanaId).maybeSingle(),
+      klien.from('rencana_kpr').select('*').eq('rencana_id', rencanaId).maybeSingle(),
+      klien
+        .from('skenario')
+        .select('*')
+        .eq('rencana_id', rencanaId)
+        .eq('versi', rencana.versi)
+        .order('jumlah_tamu'),
+      klien.from('persetujuan').select('*').eq('rencana_id', rencanaId).order('dibuat'),
+      klien.from('pesan_vendor').select('*').eq('rencana_id', rencanaId).order('dibuat'),
+    ]);
+
+    const pihakRows = (pihakRes.data ?? []) as Array<Record<string, unknown>>;
+    const pihakIds = pihakRows.map((p) => p.id as string);
+
+    // Membaca masukan (termasuk batas_rahasia) lewat admin setelah kepemilikan diverifikasi,
+    // lalu WAJIB disaring lewat tampilanUntuk() sebelum dikembalikan ke pengguna atau AI.
+    const masukanMap = new Map<
+      string,
+      { wajib: string[]; bisa_ditawar: string[]; batas_rahasia: number | null }
+    >();
+    if (pihakIds.length > 0) {
+      const { data: masukanRows } = await admin
+        .from('masukan')
+        .select('pihak_id, wajib, bisa_ditawar, batas_rahasia')
+        .in('pihak_id', pihakIds);
+
+      for (const m of (masukanRows ?? []) as Array<Record<string, unknown>>) {
+        masukanMap.set(m.pihak_id as string, {
+          wajib: (m.wajib as string[]) ?? [],
+          bisa_ditawar: (m.bisa_ditawar as string[]) ?? [],
+          batas_rahasia:
+            m.batas_rahasia === null || m.batas_rahasia === undefined
+              ? null
+              : Number(m.batas_rahasia),
+        });
+      }
+    }
+
+    const pihakLengkap: DataPihakLengkap[] = pihakRows.map((p) => ({
+      id: p.id as string,
+      rencana_id: p.rencana_id as string,
+      peran: p.peran as DataPihakLengkap['peran'],
+      nama: p.nama as string,
+      berlaku_sampai: (p.berlaku_sampai as string | null) ?? null,
+      masukan: masukanMap.get(p.id as string) ?? null,
+    }));
+
+    return {
+      id: rencana.id as string,
+      pemilik: rencana.pemilik as string,
+      status: rencana.status as string,
+      versi: Number(rencana.versi),
+      kota_kab: rencana.kota_kab as string,
+      batas_tunggu_bulan: Number(rencana.batas_tunggu_bulan),
+      target_tamu: Number(rencana.target_tamu ?? 300),
+      harga_per_tamu: Number(rencana.harga_per_tamu ?? 200_000),
+      kebutuhan_lain: Number(rencana.kebutuhan_lain ?? 60_000_000),
+      jumlah_susun_ulang: Number(rencana.jumlah_susun_ulang),
+      kedaluwarsa: rencana.kedaluwarsa as string,
+      dibuat: rencana.dibuat as string,
+      pihak: pihakLengkap,
+      profil_dana: profilRes.data
+        ? {
+            tabungan: Number(profilRes.data.tabungan),
+            dana_darurat: Number(profilRes.data.dana_darurat),
+            setoran_bulanan: Number(profilRes.data.setoran_bulanan),
+            gaji_gabungan: Number(profilRes.data.gaji_gabungan),
+            cicilan_lain: Number(profilRes.data.cicilan_lain),
+          }
+        : null,
+      rencana_kpr: kprRes.data
+        ? {
+            jenis: kprRes.data.jenis as 'biasa' | 'subsidi',
+            harga_rumah: Number(kprRes.data.harga_rumah),
+            biaya_awal: Number(kprRes.data.biaya_awal),
+            uang_muka_bp: Number(kprRes.data.uang_muka_bp),
+            tenor_tahun: Number(kprRes.data.tenor_tahun),
+            bunga_promo_bp: Number(kprRes.data.bunga_promo_bp),
+            lama_promo_tahun: Number(kprRes.data.lama_promo_tahun),
+            bunga_lanjut_bp: Number(kprRes.data.bunga_lanjut_bp),
+            batas_rasio_bp: Number(kprRes.data.batas_rasio_bp),
+          }
+        : null,
+      skenario: (skenarioRes.data ?? []) as Array<Record<string, unknown>>,
+      persetujuan: (persetujuanRes.data ?? []).map((ps) => ({
+        id: ps.id as string,
+        pihak_id: ps.pihak_id as string,
+        versi: Number(ps.versi),
+        objek: ps.objek as string,
+        objek_id: (ps.objek_id as string | null) ?? null,
+        keputusan: ps.keputusan as string,
+        catatan: (ps.catatan as string) ?? '',
+        dibuat: ps.dibuat as string,
+      })),
+      pesan_vendor: (pesanRes.data ?? []) as Array<Record<string, unknown>>,
+    };
+  }
+
+  async ubahStatusRencana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    statusBaru: StatusRencana,
+  ): Promise<void> {
+    const klien = this.klienUntuk(akses);
+    const { error } = await klien
+      .from('rencana')
+      .update({ status: statusBaru })
+      .eq('id', rencanaId)
+      .eq('pemilik', akses.userId);
+    if (error) throw petakanGalatPostgres(error.message);
+  }
+
+  async tambahSusunUlang(akses: KonteksAkses, rencanaId: string): Promise<number> {
+    const rencana = await this.pastikanPemilik(akses, rencanaId);
+    if (rencana.jumlah_susun_ulang >= 3) {
+      throw new GalatAplikasi(
+        'BATAS_SUSUN_ULANG',
+        'Agen sudah menyusun ulang maksimal 3 kali. Silakan ubah syarat secara manual.',
+        409,
+      );
+    }
+    const baru = rencana.jumlah_susun_ulang + 1;
+    const klien = this.klienUntuk(akses);
+    const { error } = await klien
+      .from('rencana')
+      .update({ jumlah_susun_ulang: baru })
+      .eq('id', rencanaId);
+    if (error) throw petakanGalatPostgres(error.message);
+    return baru;
+  }
+
+  async simpanPengaturanPesta(
+    akses: KonteksAkses,
+    rencanaId: string,
+    pengaturan: {
+      target_tamu: number;
+      harga_per_tamu: number;
+      kebutuhan_lain: number;
+      kota_kab?: string;
+      batas_tunggu_bulan?: number;
+    },
+  ): Promise<{ versi: number }> {
+    const saatIni = await this.pastikanPemilik(akses, rencanaId);
+    if (saatIni.status === 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Rencana sudah terkunci. Buka versi baru terlebih dahulu untuk mengubah pengaturan pesta.',
+        409,
+      );
+    }
+    const klien = this.klienUntuk(akses);
+    const muatan: Record<string, unknown> = {
+      target_tamu: pengaturan.target_tamu,
+      harga_per_tamu: pengaturan.harga_per_tamu,
+      kebutuhan_lain: pengaturan.kebutuhan_lain,
+      diubah: new Date().toISOString(),
+    };
+    if (pengaturan.kota_kab !== undefined) muatan.kota_kab = pengaturan.kota_kab;
+    if (pengaturan.batas_tunggu_bulan !== undefined) {
+      muatan.batas_tunggu_bulan = pengaturan.batas_tunggu_bulan;
+    }
+    const { error } = await klien
+      .from('rencana')
+      .update(muatan)
+      .eq('id', rencanaId)
+      .eq('pemilik', akses.userId);
+    if (error) throw petakanGalatPostgres(error.message);
+    const terbaru = await this.pastikanPemilik(akses, rencanaId);
+    return { versi: terbaru.versi };
+  }
+
+  async simpanProfilDana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    profil: NonNullable<RencanaLengkapInternal['profil_dana']>,
+  ): Promise<{ versi: number }> {
+    await this.pastikanPemilik(akses, rencanaId);
+    const klien = this.klienUntuk(akses);
+    const { error } = await klien
+      .from('profil_dana')
+      .upsert(
+        { rencana_id: rencanaId, ...profil, diubah: new Date().toISOString() },
+        { onConflict: 'rencana_id' },
+      );
+    if (error) throw petakanGalatPostgres(error.message);
+    const terbaru = await this.pastikanPemilik(akses, rencanaId);
+    return { versi: terbaru.versi };
+  }
+
+  async simpanRencanaKpr(
+    akses: KonteksAkses,
+    rencanaId: string,
+    kpr: NonNullable<RencanaLengkapInternal['rencana_kpr']>,
+  ): Promise<{ versi: number }> {
+    await this.pastikanPemilik(akses, rencanaId);
+    const klien = this.klienUntuk(akses);
+    const { error } = await klien
+      .from('rencana_kpr')
+      .upsert(
+        { rencana_id: rencanaId, ...kpr, diubah: new Date().toISOString() },
+        { onConflict: 'rencana_id' },
+      );
+    if (error) throw petakanGalatPostgres(error.message);
+    const terbaru = await this.pastikanPemilik(akses, rencanaId);
+    return { versi: terbaru.versi };
+  }
+
+  async simpanMasukanPihak(
+    akses: KonteksAkses,
+    rencanaId: string,
+    masukan: {
+      pihak_id: string;
+      wajib: string[];
+      bisa_ditawar: string[];
+      batas_rahasia?: number | null;
+    },
+  ): Promise<{ versi: number }> {
+    await this.pastikanPemilik(akses, rencanaId);
+    const klien = this.klienUntuk(akses);
+    const admin = buatKlienAdmin();
+
+    const { data: pihak } = await klien
+      .from('pihak')
+      .select('id')
+      .eq('id', masukan.pihak_id)
+      .eq('rencana_id', rencanaId)
+      .maybeSingle();
+
+    if (!pihak) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pihak tidak ditemukan pada rencana ini.', 404);
+    }
+
+    const muatan: Record<string, unknown> = {
+      pihak_id: masukan.pihak_id,
+      wajib: masukan.wajib,
+      bisa_ditawar: masukan.bisa_ditawar,
+      diubah: new Date().toISOString(),
+    };
+    if (masukan.batas_rahasia !== undefined) {
+      muatan.batas_rahasia = masukan.batas_rahasia;
+    }
+
+    const { error } = await admin
+      .from('masukan')
+      .upsert(muatan, { onConflict: 'pihak_id' });
+    if (error) throw petakanGalatPostgres(error.message);
+
+    const terbaru = await this.pastikanPemilik(akses, rencanaId);
+    return { versi: terbaru.versi };
+  }
+
+  async simpanDaftarSkenario(
+    akses: KonteksAkses,
+    rencanaId: string,
+    versi: number,
+    daftar: Array<Omit<BarisSkenario, 'id' | 'rencana_id' | 'versi'>>,
+  ): Promise<BarisSkenario[]> {
+    const klien = this.klienUntuk(akses);
+    await klien
+      .from('skenario')
+      .delete()
+      .eq('rencana_id', rencanaId)
+      .eq('versi', versi);
+
+    const { data, error } = await klien
+      .from('skenario')
+      .insert(
+        daftar.map((item) => ({
+          rencana_id: rencanaId,
+          versi,
+          ...item,
+        })),
+      )
+      .select('*');
+
+    if (error) throw petakanGalatPostgres(error.message);
+    return (data ?? []).map((row) => ({
+      id: row.id as string,
+      rencana_id: row.rencana_id as string,
+      versi: Number(row.versi),
+      label: row.label as string,
+      jumlah_tamu: Number(row.jumlah_tamu),
+      biaya_pesta: Number(row.biaya_pesta),
+      sisa_dana: Number(row.sisa_dana),
+      bulan_menunggu:
+        row.bulan_menunggu === null ? null : Number(row.bulan_menunggu),
+      cicilan_awal: Number(row.cicilan_awal),
+      cicilan_lanjut: Number(row.cicilan_lanjut),
+      rasio_bp: row.rasio_bp === null ? null : Number(row.rasio_bp),
+      alasan: (row.alasan as string) ?? '',
+      detail_hitung: (row.detail_hitung as Record<string, unknown>) ?? {},
+    }));
+  }
+
+  async ambilAturanSubsidi(
+    wilayah: string,
+    statusNikah: StatusNikah,
+  ): Promise<AturanKprSubsidi | null> {
+    const admin = buatKlienAdmin();
+    const target = /jakarta|bogor|depok|tangerang|bekasi|jabodetabek/i.test(wilayah)
+      ? 'Jabodetabek'
+      : wilayah;
+
+    const { data, error } = await admin
+      .from('aturan_kpr')
+      .select('*')
+      .eq('jenis', 'subsidi')
+      .eq('wilayah', target)
+      .eq('status_nikah', statusNikah)
+      .maybeSingle();
+
+    if (error) throw petakanGalatPostgres(error.message);
+    if (!data) return null;
+    return {
+      wilayah: data.wilayah as string,
+      statusNikah: data.status_nikah as StatusNikah,
+      batasGaji: Number(data.batas_gaji),
+      batasHargaRumah:
+        data.batas_harga_rumah === null ? null : Number(data.batas_harga_rumah),
+      bungaBp: Number(data.bunga_bp),
+      tenorMaksTahun: Number(data.tenor_maks_tahun),
+      uangMukaMinBp: Number(data.uang_muka_min_bp),
+      sumberUrl: data.sumber_url as string,
+      diambilPada: String(data.diambil_pada),
+      berlakuMulai: String(data.berlaku_mulai),
+      status: data.status as AturanKprSubsidi['status'],
+    };
+  }
+
+  async ambilDaftarHarga(filter: {
+    kategori?: KategoriVendor;
+    kota_kab?: string;
+  }): Promise<BarisHarga[]> {
+    const admin = buatKlienAdmin();
+    let query = admin.from('harga').select('*');
+    if (filter.kategori) query = query.eq('kategori', filter.kategori);
+    if (filter.kota_kab) query = query.ilike('kota_kab', filter.kota_kab);
+
+    const { data, error } = await query;
+    if (!error && data) {
+      return data.map((row) => ({
+        kategori: row.kategori as KategoriVendor,
+        kota_kab: row.kota_kab as string,
+        nama_item: row.nama_item as string,
+        harga_min: Number(row.harga_min),
+        harga_maks: Number(row.harga_maks),
+        satuan: row.satuan as string,
+        sumber_url: row.sumber_url as string,
+        diambil_pada: String(row.diambil_pada),
+        status: row.status as BarisHarga['status'],
+        catatan: (row.catatan as string) ?? '',
+      }));
+    }
+
+    // Fallback membaca CSV lokal hanya bila query basis data gagal
+    return bacaCsvHarga().filter((b) => {
+      if (filter.kategori && b.kategori !== filter.kategori) return false;
+      if (filter.kota_kab && b.kota_kab.toLowerCase() !== filter.kota_kab.toLowerCase()) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  async ambilDaftarVendor(kotaKab?: string): Promise<BarisVendor[]> {
+    const admin = buatKlienAdmin();
+    let q = admin.from('vendor').select('*').eq('simulasi', true);
+    if (kotaKab) q = q.ilike('kota_kab', kotaKab);
+    const { data, error } = await q;
+    if (error) throw petakanGalatPostgres(error.message);
+    return (data ?? []) as BarisVendor[];
+  }
+
+  async ambilVendorById(vendorId: string): Promise<BarisVendor | null> {
+    const admin = buatKlienAdmin();
+    const { data, error } = await admin
+      .from('vendor')
+      .select('*')
+      .eq('id', vendorId)
+      .maybeSingle();
+    if (error) throw petakanGalatPostgres(error.message);
+    return (data as BarisVendor | null) ?? null;
+  }
+
+  async buatDrafPesan(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      vendor_id: string;
+      versi_rencana: number;
+      jumlah_tamu: number;
+      isi: string;
+    },
+  ): Promise<BarisPesanVendor> {
+    const klien = this.klienUntuk(akses);
+    const { data: row, error } = await klien
+      .from('pesan_vendor')
+      .insert({
+        rencana_id: data.rencana_id,
+        vendor_id: data.vendor_id,
+        versi_rencana: data.versi_rencana,
+        jumlah_tamu: data.jumlah_tamu,
+        isi: data.isi,
+        status: 'draf',
+      })
+      .select('*')
+      .single();
+    if (error || !row) throw petakanGalatPostgres(error?.message ?? 'Gagal membuat draf.');
+    return row as BarisPesanVendor;
+  }
+
+  async ambilPesanById(
+    akses: KonteksAkses,
+    pesanId: string,
+  ): Promise<BarisPesanVendor | null> {
+    const klien = this.klienUntuk(akses);
+    const { data, error } = await klien
+      .from('pesan_vendor')
+      .select('*')
+      .eq('id', pesanId)
+      .maybeSingle();
+    if (error) throw petakanGalatPostgres(error.message);
+    return (data as BarisPesanVendor | null) ?? null;
+  }
+
+  async kirimPesanAtomik(
+    akses: KonteksAkses,
+    pesanId: string,
+    kunciIdempoten: string,
+  ): Promise<{ status: 'terkirim' | 'SUDAH_TERKIRIM'; pesan_id: string }> {
+    const admin = buatKlienAdmin();
+    const { data, error } = await admin.rpc('kirim_pesan', {
+      p_pesan_id: pesanId,
+      p_kunci_idempoten: kunciIdempoten,
+      p_pemilik: akses.userId,
+    });
+    if (error) throw petakanGalatPostgres(error.message);
+    const hasil = data as { status: 'terkirim' | 'SUDAH_TERKIRIM'; pesan_id: string };
+    return hasil;
+  }
+
+  async simpanPenawaran(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      pesan_id: string | null;
+      vendor_nama: string;
+      kategori: KategoriVendor;
+      sumber: 'simulasi' | 'manual';
+      isi_asli: string;
+    },
+  ): Promise<BarisPenawaran> {
+    await this.pastikanPemilik(akses, data.rencana_id);
+    const admin = buatKlienAdmin();
+    const { data: row, error } = await admin
+      .from('penawaran')
+      .insert(data)
+      .select('*')
+      .single();
+    if (error || !row) throw petakanGalatPostgres(error?.message ?? 'Gagal menyimpan penawaran.');
+    return {
+      ...(row as Omit<BarisPenawaran, 'biaya'>),
+      biaya: [],
+    };
+  }
+
+  async ambilDaftarPenawaran(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<BarisPenawaran[]> {
+    const klien = this.klienUntuk(akses);
+    const { data, error } = await klien
+      .from('penawaran')
+      .select('*, biaya(*)')
+      .eq('rencana_id', rencanaId)
+      .order('dibuat', { ascending: false });
+    if (error) throw petakanGalatPostgres(error.message);
+    return (data ?? []).map((p) => ({
+      id: p.id as string,
+      rencana_id: p.rencana_id as string,
+      pesan_id: (p.pesan_id as string | null) ?? null,
+      vendor_nama: p.vendor_nama as string,
+      kategori: p.kategori as KategoriVendor,
+      sumber: p.sumber as 'simulasi' | 'manual',
+      isi_asli: p.isi_asli as string,
+      diterima_pada: p.diterima_pada as string,
+      biaya: ((p.biaya as Array<Record<string, unknown>>) ?? []).map((b) => ({
+        id: b.id as string,
+        jenis: b.jenis as string,
+        nilai: b.nilai === null ? null : Number(b.nilai),
+        kutipan: b.kutipan as string,
+        perlu_ditanyakan: Boolean(b.perlu_ditanyakan),
+      })),
+    }));
+  }
+
+  async ambilPenawaranById(
+    akses: KonteksAkses,
+    penawaranId: string,
+  ): Promise<BarisPenawaran | null> {
+    const klien = this.klienUntuk(akses);
+    const { data, error } = await klien
+      .from('penawaran')
+      .select('*, biaya(*)')
+      .eq('id', penawaranId)
+      .maybeSingle();
+    if (error) throw petakanGalatPostgres(error.message);
+    if (!data) return null;
+    return {
+      id: data.id as string,
+      rencana_id: data.rencana_id as string,
+      pesan_id: (data.pesan_id as string | null) ?? null,
+      vendor_nama: data.vendor_nama as string,
+      kategori: data.kategori as KategoriVendor,
+      sumber: data.sumber as 'simulasi' | 'manual',
+      isi_asli: data.isi_asli as string,
+      diterima_pada: data.diterima_pada as string,
+      biaya: ((data.biaya as Array<Record<string, unknown>>) ?? []).map((b) => ({
+        id: b.id as string,
+        jenis: b.jenis as string,
+        nilai: b.nilai === null ? null : Number(b.nilai),
+        kutipan: b.kutipan as string,
+        perlu_ditanyakan: Boolean(b.perlu_ditanyakan),
+      })),
+    };
+  }
+
+  async simpanDaftarBiaya(
+    akses: KonteksAkses,
+    penawaranId: string,
+    daftar: ButirBiayaTerbongkar[],
+  ): Promise<Array<ButirBiayaTerbongkar & { id: string }>> {
+    const penawaran = await this.ambilPenawaranById(akses, penawaranId);
+    if (!penawaran) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Penawaran tidak ditemukan.', 404);
+    }
+    const klien = this.klienUntuk(akses);
+    await klien.from('biaya').delete().eq('penawaran_id', penawaranId);
+    const { data, error } = await klien
+      .from('biaya')
+      .insert(
+        daftar.map((b) => ({
+          penawaran_id: penawaranId,
+          jenis: b.jenis,
+          nilai: b.nilai,
+          kutipan: b.kutipan,
+          perlu_ditanyakan: b.perlu_ditanyakan,
+        })),
+      )
+      .select('*');
+    if (error) throw petakanGalatPostgres(error.message);
+    return (data ?? []).map((b) => ({
+      id: b.id as string,
+      jenis: b.jenis as string,
+      nilai: b.nilai === null ? null : Number(b.nilai),
+      kutipan: b.kutipan as string,
+      perlu_ditanyakan: Boolean(b.perlu_ditanyakan),
+    }));
+  }
+
+  async tandaiPesanDitolak(akses: KonteksAkses, pesanId: string): Promise<void> {
+    const klien = this.klienUntuk(akses);
+    const { error } = await klien
+      .from('pesan_vendor')
+      .update({ status: 'ditolak' })
+      .eq('id', pesanId)
+      .eq('status', 'draf');
+    if (error) throw petakanGalatPostgres(error.message);
+  }
+
+  async catatPersetujuan(
+    akses: KonteksAkses,
+    data: Parameters<AntarmukaPenyimpanan['catatPersetujuan']>[1],
+  ): Promise<{ id: string }> {
+    const klien = this.klienUntuk(akses);
+    // Hindari perilaku ambigu PostgREST upsert dengan NULLS NOT DISTINCT pada objek_id = null
+    let qCari = klien
+      .from('persetujuan')
+      .select('id')
+      .eq('rencana_id', data.rencana_id)
+      .eq('versi', data.versi)
+      .eq('pihak_id', data.pihak_id)
+      .eq('objek', data.objek);
+
+    qCari =
+      data.objek_id === null
+        ? qCari.is('objek_id', null)
+        : qCari.eq('objek_id', data.objek_id);
+
+    const { data: sudahAda, error: errCari } = await qCari.maybeSingle();
+    if (errCari) throw petakanGalatPostgres(errCari.message);
+
+    if (sudahAda?.id) {
+      const { error: errUpd } = await klien
+        .from('persetujuan')
+        .update({ keputusan: data.keputusan, catatan: data.catatan })
+        .eq('id', sudahAda.id);
+      if (errUpd) throw petakanGalatPostgres(errUpd.message);
+      return { id: sudahAda.id as string };
+    }
+
+    const { data: row, error } = await klien
+      .from('persetujuan')
+      .insert(data)
+      .select('id')
+      .single();
+    if (error || !row) throw petakanGalatPostgres(error?.message ?? 'Gagal mencatat persetujuan.');
+    return { id: row.id as string };
+  }
+
+  async kunciRencanaAtomik(
+    akses: KonteksAkses,
+    rencanaId: string,
+    versi: number,
+  ): Promise<{ status: 'TERKUNCI'; versi: number }> {
+    const admin = buatKlienAdmin();
+    const { data, error } = await admin.rpc('kunci_rencana', {
+      p_rencana_id: rencanaId,
+      p_versi: versi,
+      p_pemilik: akses.userId,
+    });
+    if (error) throw petakanGalatPostgres(error.message);
+    const hasil = data as { status: 'TERKUNCI'; versi: number };
+    return hasil;
+  }
+
+  async resetRencanaKeDemo(
+    akses: KonteksAkses,
+    rencanaId: string,
+    dataDemo: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
+  ): Promise<RencanaLengkapInternal> {
+    await this.pastikanPemilik(akses, rencanaId);
+    const admin = buatKlienAdmin();
+
+    // Hapus rencana lama (cascade bersih) lalu buat ulang dengan ID yang sama agar URL FE tidak putus
+    await admin.from('rencana').delete().eq('id', rencanaId).eq('pemilik', akses.userId);
+
+    const { error: errInsert } = await admin.from('rencana').insert({
+      id: rencanaId,
+      pemilik: akses.userId,
+      status: 'DRAF',
+      versi: 1,
+      kota_kab: dataDemo.kota_kab,
+      batas_tunggu_bulan: dataDemo.batas_tunggu_bulan,
+      target_tamu: dataDemo.target_tamu ?? 300,
+      harga_per_tamu: dataDemo.harga_per_tamu ?? 200_000,
+      kebutuhan_lain: dataDemo.kebutuhan_lain ?? 60_000_000,
+      jumlah_susun_ulang: 0,
+    });
+    if (errInsert) throw petakanGalatPostgres(errInsert.message);
+
+    for (const p of dataDemo.pihak) {
+      const { data: ph, error: errPh } = await admin
+        .from('pihak')
+        .insert({ rencana_id: rencanaId, peran: p.peran, nama: p.nama })
+        .select('id')
+        .single();
+      if (errPh || !ph) throw petakanGalatPostgres(errPh?.message ?? 'Gagal reset pihak.');
+      if (p.masukan) {
+        await admin.from('masukan').insert({
+          pihak_id: ph.id,
+          wajib: p.masukan.wajib,
+          bisa_ditawar: p.masukan.bisa_ditawar,
+          batas_rahasia: p.masukan.batas_rahasia,
+        });
+      }
+    }
+    if (dataDemo.profil_dana) {
+      await admin.from('profil_dana').insert({ rencana_id: rencanaId, ...dataDemo.profil_dana });
+    }
+    if (dataDemo.rencana_kpr) {
+      await admin.from('rencana_kpr').insert({ rencana_id: rencanaId, ...dataDemo.rencana_kpr });
+    }
+
+    const hasil = await this.ambilRencanaLengkap(akses, rencanaId);
+    if (!hasil) throw new GalatAplikasi('KESALAHAN_SERVER', 'Gagal memuat ulang demo.', 500);
+    return hasil;
+  }
+
+  async catatRiwayatAgen(data: {
+    rencana_id: string;
+    langkah_ke: number;
+    sub_tugas: string;
+    alat: string;
+    masukan: unknown;
+    hasil: unknown;
+    durasi_ms: number;
+    galat?: string | null;
+    mode_cadangan?: boolean;
+  }): Promise<BarisRiwayatAgen> {
+    const admin = buatKlienAdmin();
+    const { data: row, error } = await admin
+      .from('riwayat_agen')
+      .insert({
+        rencana_id: data.rencana_id,
+        langkah_ke: data.langkah_ke,
+        sub_tugas: data.sub_tugas,
+        alat: data.alat,
+        masukan: data.masukan ?? {},
+        hasil: data.hasil ?? {},
+        durasi_ms: data.durasi_ms,
+        galat: data.galat ?? null,
+        mode_cadangan: Boolean(data.mode_cadangan),
+      })
+      .select('*')
+      .single();
+    if (error || !row) {
+      throw petakanGalatPostgres(error?.message ?? 'Gagal mencatat riwayat agen.');
+    }
+    return row as BarisRiwayatAgen;
+  }
+
+  async ambilRiwayatAgen(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<BarisRiwayatAgen[]> {
+    const klien = this.klienUntuk(akses);
+    const { data, error } = await klien
+      .from('riwayat_agen')
+      .select('*')
+      .eq('rencana_id', rencanaId)
+      .order('dibuat', { ascending: true });
+    if (error) throw petakanGalatPostgres(error.message);
+    return (data ?? []) as BarisRiwayatAgen[];
+  }
+
+  async cekKuotaHarian(
+    pemilik: string,
+    jenis: JenisKuota,
+    batasMaksimal: number,
+  ): Promise<{ terpakai: number; batas: number }> {
+    const admin = buatKlienAdmin();
+    const hariIni = new Date().toISOString().slice(0, 10);
+    const { data: ada } = await admin
+      .from('pemakaian')
+      .select('*')
+      .eq('pemilik', pemilik)
+      .eq('tanggal', hariIni)
+      .maybeSingle();
+
+    const saatIni = ada ? Number(ada[jenis] ?? 0) : 0;
+    if (saatIni >= batasMaksimal) {
+      throw new GalatAplikasi(
+        'BATAS_PEMAKAIAN',
+        'Kuota pemakaian harian untuk sesi demo ini sudah tercapai. Hitungan pesta dan KPR tetap dapat digunakan.',
+        429,
+      );
+    }
+    return { terpakai: saatIni, batas: batasMaksimal };
+  }
+
+  async pakaiKuotaHarian(
+    pemilik: string,
+    jenis: JenisKuota,
+    batasMaksimal: number,
+  ): Promise<{ terpakai: number; batas: number }> {
+    const admin = buatKlienAdmin();
+    const hariIni = new Date().toISOString().slice(0, 10);
+
+    const { data: ada } = await admin
+      .from('pemakaian')
+      .select('*')
+      .eq('pemilik', pemilik)
+      .eq('tanggal', hariIni)
+      .maybeSingle();
+
+    const saatIni = ada ? Number(ada[jenis] ?? 0) : 0;
+    if (saatIni >= batasMaksimal) {
+      throw new GalatAplikasi(
+        'BATAS_PEMAKAIAN',
+        'Kuota pemakaian harian untuk sesi demo ini sudah tercapai. Hitungan pesta dan KPR tetap dapat digunakan.',
+        429,
+      );
+    }
+
+    const baru = saatIni + 1;
+    if (!ada) {
+      await admin.from('pemakaian').insert({
+        pemilik,
+        tanggal: hariIni,
+        [jenis]: baru,
+      });
+    } else {
+      await admin
+        .from('pemakaian')
+        .update({ [jenis]: baru })
+        .eq('id', ada.id);
+    }
+
+    return { terpakai: baru, batas: batasMaksimal };
+  }
+
+  async buatPihakTautanKeluarga(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      nama: string;
+      kode_hash: string;
+      berlaku_sampai: string;
+    },
+  ): Promise<{ pihak_id: string }> {
+    await this.pastikanPemilik(akses, data.rencana_id);
+    const admin = buatKlienAdmin();
+    const { data: row, error } = await admin
+      .from('pihak')
+      .insert({
+        rencana_id: data.rencana_id,
+        peran: 'keluarga',
+        nama: data.nama,
+        kode_hash: data.kode_hash,
+        berlaku_sampai: data.berlaku_sampai,
+      })
+      .select('id')
+      .single();
+    if (error || !row) throw petakanGalatPostgres(error?.message ?? 'Gagal membuat tautan.');
+    return { pihak_id: row.id as string };
+  }
+
+  async simpanMasukanTautanKeluarga(
+    kodeHash: string,
+    wajib: string[],
+    bisaDitawar: string[],
+  ): Promise<{ rencana_id: string; pihak_id: string; nama: string }> {
+    const admin = buatKlienAdmin();
+    const { data: pihak, error } = await admin
+      .from('pihak')
+      .select('id, rencana_id, nama, berlaku_sampai')
+      .eq('kode_hash', kodeHash)
+      .eq('peran', 'keluarga')
+      .maybeSingle();
+
+    if (error) throw petakanGalatPostgres(error.message);
+    if (!pihak) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Tautan masukan keluarga tidak ditemukan atau tidak sah.',
+        401,
+      );
+    }
+    if (pihak.berlaku_sampai && new Date(String(pihak.berlaku_sampai)).getTime() < Date.now()) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Tautan masukan keluarga sudah kedaluwarsa.',
+        401,
+      );
+    }
+
+    const { error: errUpsert } = await admin.from('masukan').upsert(
+      {
+        pihak_id: pihak.id,
+        wajib,
+        bisa_ditawar: bisaDitawar,
+        batas_rahasia: null,
+        diubah: new Date().toISOString(),
+      },
+      { onConflict: 'pihak_id' },
+    );
+    if (errUpsert) throw petakanGalatPostgres(errUpsert.message);
+
+    return {
+      rencana_id: pihak.rencana_id as string,
+      pihak_id: pihak.id as string,
+      nama: pihak.nama as string,
+    };
+  }
+}

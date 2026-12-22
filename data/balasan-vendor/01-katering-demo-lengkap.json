@@ -1,0 +1,13 @@
+{
+  "kode": "01-katering-demo-lengkap",
+  "kategori": "katering",
+  "jenis_uji": "biaya_jelas",
+  "templat": "Halo Kak, terima kasih sudah menghubungi Rasa Asri Catering (Simulasi). Untuk paket katering {tamu} tamu, harga brosur Rp200.000 per tamu. Harga belum termasuk layanan dan pajak 15% dari total katering. Listrik tambahan dikenakan Rp2.500.000. Apabila acara berlangsung lewat pukul 21.00 dikenakan biaya lembur Rp3.500.000.",
+  "biaya_benar": [
+    { "jenis": "katering", "nilai": "tamu*200000" },
+    { "jenis": "layanan_pajak", "nilai": "15% katering" },
+    { "jenis": "listrik", "nilai": 2500000 },
+    { "jenis": "lembur", "nilai": 3500000 }
+  ],
+  "catatan_uji": "Kasus demo utama PRD: 300 tamu menambah Rp15.000.000 biaya tersembunyi."
+}

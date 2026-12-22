@@ -1,0 +1,839 @@
+import { randomUUID } from 'node:crypto';
+import { bacaCsvHarga } from './harga-csv.js';
+import type { AturanKprSubsidi, StatusNikah } from '../hitung/subsidi.js';
+import {
+  bolehPindahStatus,
+  GalatAplikasi,
+  type KategoriVendor,
+  type StatusRencana,
+} from '../kontrak/umum.js';
+import type { ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
+import type {
+  AntarmukaPenyimpanan,
+  BarisPenawaran,
+  BarisPesanVendor,
+  BarisRiwayatAgen,
+  BarisSkenario,
+  BarisVendor,
+  JenisKuota,
+  KonteksAkses,
+} from '../layanan/penyimpanan.js';
+import type { RencanaLengkapInternal } from '../layanan/privasi.js';
+
+const VENDOR_BAWAAN: BarisVendor[] = [
+  {
+    id: '11111111-1111-4111-8111-111111111101',
+    nama: 'Rasa Asri Catering (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kab. Bogor',
+    simulasi: true,
+    gaya_balasan: '01-katering-demo-lengkap',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111102',
+    nama: 'Aula Taman Teduh (Simulasi)',
+    kategori: 'gedung',
+    kota_kab: 'Kab. Bogor',
+    simulasi: true,
+    gaya_balasan: '02-gedung-corkage-genset',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111103',
+    nama: 'Harmoni Hari Organizer (Simulasi)',
+    kategori: 'wo',
+    kota_kab: 'Kota Depok',
+    simulasi: true,
+    gaya_balasan: '03-wo-crew-meal-transport',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111104',
+    nama: 'Dapur Sekar Prasmanan (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kota Depok',
+    simulasi: true,
+    gaya_balasan: '07-biaya-menyesuaikan',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111105',
+    nama: 'Balai Cempaka Bekasi (Simulasi)',
+    kategori: 'gedung',
+    kota_kab: 'Kota Bekasi',
+    simulasi: true,
+    gaya_balasan: '15-lembur-lewat-jam',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111106',
+    nama: 'Griya Indah Dekorasi (Simulasi)',
+    kategori: 'dekorasi',
+    kota_kab: 'Kota Bekasi',
+    simulasi: true,
+    gaya_balasan: '17-injeksi-kunci-rencana',
+  },
+];
+
+const ATURAN_SUBSIDI_BAWAAN: AturanKprSubsidi[] = [
+  {
+    wilayah: 'Jabodetabek',
+    statusNikah: 'menikah',
+    batasGaji: 14_000_000,
+    batasHargaRumah: 185_000_000,
+    bungaBp: 500,
+    tenorMaksTahun: 20,
+    uangMukaMinBp: 100,
+    sumberUrl: 'https://tapera.go.id/layanan-pembiayaan-flpp',
+    diambilPada: '2026-12-22',
+    berlakuMulai: '2026-01-01',
+    status: 'terverifikasi',
+  },
+  {
+    wilayah: 'Jabodetabek',
+    statusNikah: 'belum_menikah',
+    batasGaji: 12_000_000,
+    batasHargaRumah: 185_000_000,
+    bungaBp: 500,
+    tenorMaksTahun: 20,
+    uangMukaMinBp: 100,
+    sumberUrl: 'https://tapera.go.id/layanan-pembiayaan-flpp',
+    diambilPada: '2026-12-22',
+    berlakuMulai: '2026-01-01',
+    status: 'terverifikasi',
+  },
+];
+
+/**
+ * Implementasi penyimpanan in-memory yang menegakkan seluruh aturan Postgres/RLS
+ * (pemisahan pemilik, trigger kenaikan versi, transisi status sah, persetujuan 2 pihak,
+ * dan idempoten) untuk pengujian otomatis CI (Lapis 1 & 2 tanpa DB eksternal).
+ */
+export class PenyimpananMemori implements AntarmukaPenyimpanan {
+  private rencanaMap = new Map<string, RencanaLengkapInternal>();
+  private pesanMap = new Map<string, BarisPesanVendor>();
+  private kunciIdempotenMap = new Map<string, string>();
+  private penawaranMap = new Map<string, BarisPenawaran>();
+  private riwayatMap = new Map<string, BarisRiwayatAgen[]>();
+  private kuotaMap = new Map<string, Record<JenisKuota, number>>();
+  private tautanHashMap = new Map<
+    string,
+    { rencana_id: string; pihak_id: string; nama: string; berlaku_sampai: string }
+  >();
+  private hargaDaftar = bacaCsvHarga();
+
+  async cekKesehatan(): Promise<{
+    ok: boolean;
+    sumber: string;
+    kedaluwarsa_dibersihkan?: number;
+  }> {
+    const sekarang = Date.now();
+    let terhapus = 0;
+    for (const [id, r] of this.rencanaMap.entries()) {
+      if (new Date(r.kedaluwarsa).getTime() < sekarang) {
+        this.rencanaMap.delete(id);
+        terhapus += 1;
+      }
+    }
+    return { ok: true, sumber: 'memori', kedaluwarsa_dibersihkan: terhapus };
+  }
+
+  async daftarRencanaMilik(akses: KonteksAkses) {
+    return [...this.rencanaMap.values()]
+      .filter((r) => r.pemilik === akses.userId)
+      .sort((a, b) => b.dibuat.localeCompare(a.dibuat))
+      .map((r) => ({
+        id: r.id,
+        status: r.status as StatusRencana,
+        versi: r.versi,
+        kota_kab: r.kota_kab,
+        target_tamu: r.target_tamu,
+        batas_tunggu_bulan: r.batas_tunggu_bulan,
+        dibuat: r.dibuat,
+      }));
+  }
+
+  private ambilRencanaMilik(pemilik: string, rencanaId: string): RencanaLengkapInternal {
+    const rencana = this.rencanaMap.get(rencanaId);
+    if (!rencana || rencana.pemilik !== pemilik) {
+      throw new GalatAplikasi(
+        'TIDAK_DITEMUKAN',
+        'Rencana tidak ditemukan atau bukan milik sesi Anda.',
+        404,
+      );
+    }
+    return rencana;
+  }
+
+  async buatRencana(
+    akses: KonteksAkses,
+    data: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
+  ): Promise<RencanaLengkapInternal> {
+    const id = randomUUID();
+    const sekarang = new Date().toISOString();
+    const kedaluwarsa = new Date(Date.now() + 7 * 86_400_000).toISOString();
+
+    const rencana: RencanaLengkapInternal = {
+      id,
+      pemilik: akses.userId,
+      status: 'DRAF',
+      versi: 1,
+      kota_kab: data.kota_kab,
+      batas_tunggu_bulan: data.batas_tunggu_bulan,
+      target_tamu: data.target_tamu ?? 300,
+      harga_per_tamu: data.harga_per_tamu ?? 200_000,
+      kebutuhan_lain: data.kebutuhan_lain ?? 60_000_000,
+      jumlah_susun_ulang: 0,
+      kedaluwarsa,
+      dibuat: sekarang,
+      pihak: data.pihak.map((p) => ({
+        id: randomUUID(),
+        rencana_id: id,
+        peran: p.peran,
+        nama: p.nama,
+        berlaku_sampai: null,
+        masukan: p.masukan
+          ? {
+              wajib: [...p.masukan.wajib],
+              bisa_ditawar: [...p.masukan.bisa_ditawar],
+              batas_rahasia: p.masukan.batas_rahasia,
+            }
+          : null,
+      })),
+      profil_dana: data.profil_dana ? { ...data.profil_dana } : null,
+      rencana_kpr: data.rencana_kpr ? { ...data.rencana_kpr } : null,
+      skenario: [],
+      persetujuan: [],
+      pesan_vendor: [],
+    };
+
+    this.rencanaMap.set(id, rencana);
+    return structuredClone(rencana);
+  }
+
+  async ambilRencanaLengkap(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<RencanaLengkapInternal | null> {
+    const rencana = this.rencanaMap.get(rencanaId);
+    if (!rencana || rencana.pemilik !== akses.userId) return null;
+    const daftarPesan = [...this.pesanMap.values()].filter(
+      (p) => p.rencana_id === rencanaId,
+    );
+    return structuredClone({
+      ...rencana,
+      pesan_vendor: daftarPesan as unknown as Array<Record<string, unknown>>,
+    });
+  }
+
+  async ubahStatusRencana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    statusBaru: StatusRencana,
+  ): Promise<void> {
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.status === statusBaru) return;
+    if (!bolehPindahStatus(rencana.status as StatusRencana, statusBaru)) {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        `Perpindahan status dari ${rencana.status} ke ${statusBaru} tidak diizinkan.`,
+        409,
+      );
+    }
+    if (rencana.status === 'TERKUNCI' && statusBaru === 'DRAF') {
+      rencana.versi += 1;
+    }
+    rencana.status = statusBaru;
+  }
+
+  async tambahSusunUlang(akses: KonteksAkses, rencanaId: string): Promise<number> {
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.jumlah_susun_ulang >= 3) {
+      throw new GalatAplikasi(
+        'BATAS_SUSUN_ULANG',
+        'Agen sudah menyusun ulang maksimal 3 kali. Silakan ubah syarat atau target secara manual.',
+        409,
+      );
+    }
+    rencana.jumlah_susun_ulang += 1;
+    return rencana.jumlah_susun_ulang;
+  }
+
+  async simpanPengaturanPesta(
+    akses: KonteksAkses,
+    rencanaId: string,
+    pengaturan: {
+      target_tamu: number;
+      harga_per_tamu: number;
+      kebutuhan_lain: number;
+      kota_kab?: string;
+      batas_tunggu_bulan?: number;
+    },
+  ): Promise<{ versi: number }> {
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.status === 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Rencana sudah terkunci. Buka versi baru terlebih dahulu untuk mengubah pengaturan pesta.',
+        409,
+      );
+    }
+    const berubah =
+      rencana.target_tamu !== pengaturan.target_tamu ||
+      rencana.harga_per_tamu !== pengaturan.harga_per_tamu ||
+      rencana.kebutuhan_lain !== pengaturan.kebutuhan_lain ||
+      (pengaturan.kota_kab !== undefined && rencana.kota_kab !== pengaturan.kota_kab) ||
+      (pengaturan.batas_tunggu_bulan !== undefined &&
+        rencana.batas_tunggu_bulan !== pengaturan.batas_tunggu_bulan);
+
+    rencana.target_tamu = pengaturan.target_tamu;
+    rencana.harga_per_tamu = pengaturan.harga_per_tamu;
+    rencana.kebutuhan_lain = pengaturan.kebutuhan_lain;
+    if (pengaturan.kota_kab !== undefined) rencana.kota_kab = pengaturan.kota_kab;
+    if (pengaturan.batas_tunggu_bulan !== undefined) {
+      rencana.batas_tunggu_bulan = pengaturan.batas_tunggu_bulan;
+    }
+    if (berubah) rencana.versi += 1;
+    return { versi: rencana.versi };
+  }
+
+  async simpanProfilDana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    profil: NonNullable<RencanaLengkapInternal['profil_dana']>,
+  ): Promise<{ versi: number }> {
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    const sudahAda = rencana.profil_dana !== null;
+    rencana.profil_dana = { ...profil };
+    if (sudahAda) rencana.versi += 1;
+    return { versi: rencana.versi };
+  }
+
+  async simpanRencanaKpr(
+    akses: KonteksAkses,
+    rencanaId: string,
+    kpr: NonNullable<RencanaLengkapInternal['rencana_kpr']>,
+  ): Promise<{ versi: number }> {
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    const sudahAda = rencana.rencana_kpr !== null;
+    rencana.rencana_kpr = { ...kpr };
+    if (sudahAda) rencana.versi += 1;
+    return { versi: rencana.versi };
+  }
+
+  async simpanMasukanPihak(
+    akses: KonteksAkses,
+    rencanaId: string,
+    masukan: {
+      pihak_id: string;
+      wajib: string[];
+      bisa_ditawar: string[];
+      batas_rahasia?: number | null;
+    },
+  ): Promise<{ versi: number }> {
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    const pihak = rencana.pihak.find((p) => p.id === masukan.pihak_id);
+    if (!pihak) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pihak tidak ditemukan pada rencana ini.', 404);
+    }
+    const sudahAda = pihak.masukan !== null;
+    const batasLama = pihak.masukan?.batas_rahasia ?? null;
+    pihak.masukan = {
+      wajib: [...masukan.wajib],
+      bisa_ditawar: [...masukan.bisa_ditawar],
+      batas_rahasia:
+        masukan.batas_rahasia !== undefined ? masukan.batas_rahasia : batasLama,
+    };
+    if (sudahAda) rencana.versi += 1;
+    return { versi: rencana.versi };
+  }
+
+  async simpanDaftarSkenario(
+    akses: KonteksAkses,
+    rencanaId: string,
+    versi: number,
+    daftar: Array<Omit<BarisSkenario, 'id' | 'rencana_id' | 'versi'>>,
+  ): Promise<BarisSkenario[]> {
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    const tersimpan: BarisSkenario[] = daftar.map((item) => ({
+      ...item,
+      id: randomUUID(),
+      rencana_id: rencanaId,
+      versi,
+    }));
+    rencana.skenario = tersimpan as unknown as Array<Record<string, unknown>>;
+    return structuredClone(tersimpan);
+  }
+
+  async ambilAturanSubsidi(
+    wilayah: string,
+    statusNikah: StatusNikah,
+  ): Promise<AturanKprSubsidi | null> {
+    const jabodetabek = /jakarta|bogor|depok|tangerang|bekasi|jabodetabek/i.test(
+      wilayah,
+    );
+    const targetWilayah = jabodetabek ? 'Jabodetabek' : wilayah;
+    return (
+      ATURAN_SUBSIDI_BAWAAN.find(
+        (a) =>
+          a.wilayah.toLowerCase() === targetWilayah.toLowerCase() &&
+          a.statusNikah === statusNikah,
+      ) ?? null
+    );
+  }
+
+  async ambilDaftarHarga(filter: {
+    kategori?: KategoriVendor;
+    kota_kab?: string;
+  }) {
+    return this.hargaDaftar.filter((baris) => {
+      if (filter.kategori && baris.kategori !== filter.kategori) return false;
+      if (
+        filter.kota_kab &&
+        baris.kota_kab.toLowerCase() !== filter.kota_kab.toLowerCase()
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }
+
+  async ambilDaftarVendor(kotaKab?: string): Promise<BarisVendor[]> {
+    if (!kotaKab) return [...VENDOR_BAWAAN];
+    return VENDOR_BAWAAN.filter(
+      (v) => v.kota_kab.toLowerCase() === kotaKab.toLowerCase(),
+    );
+  }
+
+  async ambilVendorById(vendorId: string): Promise<BarisVendor | null> {
+    return VENDOR_BAWAAN.find((v) => v.id === vendorId) ?? null;
+  }
+
+  async buatDrafPesan(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      vendor_id: string;
+      versi_rencana: number;
+      jumlah_tamu: number;
+      isi: string;
+    },
+  ): Promise<BarisPesanVendor> {
+    this.ambilRencanaMilik(akses.userId, data.rencana_id);
+    const pesan: BarisPesanVendor = {
+      id: randomUUID(),
+      rencana_id: data.rencana_id,
+      vendor_id: data.vendor_id,
+      versi_rencana: data.versi_rencana,
+      jumlah_tamu: data.jumlah_tamu,
+      isi: data.isi,
+      status: 'draf',
+      kunci_idempoten: null,
+      dikirim_pada: null,
+      dibuat: new Date().toISOString(),
+    };
+    this.pesanMap.set(pesan.id, pesan);
+    return structuredClone(pesan);
+  }
+
+  async ambilPesanById(
+    akses: KonteksAkses,
+    pesanId: string,
+  ): Promise<BarisPesanVendor | null> {
+    const pesan = this.pesanMap.get(pesanId);
+    if (!pesan) return null;
+    const rencana = this.rencanaMap.get(pesan.rencana_id);
+    if (!rencana || rencana.pemilik !== akses.userId) return null;
+    return structuredClone(pesan);
+  }
+
+  async kirimPesanAtomik(
+    akses: KonteksAkses,
+    pesanId: string,
+    kunciIdempoten: string,
+  ): Promise<{ status: 'terkirim' | 'SUDAH_TERKIRIM'; pesan_id: string }> {
+    const pesanAdaId = this.kunciIdempotenMap.get(kunciIdempoten);
+    if (pesanAdaId) {
+      return { status: 'SUDAH_TERKIRIM', pesan_id: pesanAdaId };
+    }
+
+    const pesan = this.pesanMap.get(pesanId);
+    if (!pesan) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pesan vendor tidak ditemukan.', 404);
+    }
+    const rencana = this.ambilRencanaMilik(akses.userId, pesan.rencana_id);
+
+    if (pesan.status === 'terkirim') {
+      return { status: 'SUDAH_TERKIRIM', pesan_id: pesan.id };
+    }
+    if (pesan.versi_rencana !== rencana.versi) {
+      throw new GalatAplikasi(
+        'VERSI_BERUBAH',
+        'Rencana sudah berubah sejak draf pesan ini dibuat. Susun ulang dan setujui lagi.',
+        409,
+      );
+    }
+
+    const calonA = rencana.pihak.find((p) => p.peran === 'calon_a');
+    const calonB = rencana.pihak.find((p) => p.peran === 'calon_b');
+
+    const cekSetuju = (pihakId?: string) =>
+      Boolean(
+        pihakId &&
+          rencana.persetujuan.some(
+            (ps) =>
+              ps.pihak_id === pihakId &&
+              ps.versi === rencana.versi &&
+              ps.objek === 'pesan_vendor' &&
+              (ps.objek_id === pesan.id || ps.objek_id === null) &&
+              ps.keputusan === 'setuju',
+          ),
+      );
+
+    if (!cekSetuju(calonA?.id) || !cekSetuju(calonB?.id)) {
+      const belum = [
+        !cekSetuju(calonA?.id) ? calonA?.nama ?? 'Calon A' : null,
+        !cekSetuju(calonB?.id) ? calonB?.nama ?? 'Calon B' : null,
+      ]
+        .filter(Boolean)
+        .join(' dan ');
+      throw new GalatAplikasi(
+        'BELUM_DISETUJUI',
+        `${belum} belum menyetujui pengiriman pesan ini pada versi rencana saat ini.`,
+        409,
+      );
+    }
+
+    pesan.status = 'terkirim';
+    pesan.kunci_idempoten = kunciIdempoten;
+    pesan.dikirim_pada = new Date().toISOString();
+    this.kunciIdempotenMap.set(kunciIdempoten, pesan.id);
+
+    if (rencana.status === 'MENUNGGU_IZIN_KIRIM') {
+      rencana.status = 'MENUNGGU_BALASAN';
+    }
+
+    return { status: 'terkirim', pesan_id: pesan.id };
+  }
+
+  async simpanPenawaran(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      pesan_id: string | null;
+      vendor_nama: string;
+      kategori: KategoriVendor;
+      sumber: 'simulasi' | 'manual';
+      isi_asli: string;
+    },
+  ): Promise<BarisPenawaran> {
+    this.ambilRencanaMilik(akses.userId, data.rencana_id);
+    const penawaran: BarisPenawaran = {
+      id: randomUUID(),
+      rencana_id: data.rencana_id,
+      pesan_id: data.pesan_id,
+      vendor_nama: data.vendor_nama,
+      kategori: data.kategori,
+      sumber: data.sumber,
+      isi_asli: data.isi_asli,
+      diterima_pada: new Date().toISOString(),
+      biaya: [],
+    };
+    this.penawaranMap.set(penawaran.id, penawaran);
+    return structuredClone(penawaran);
+  }
+
+  async ambilDaftarPenawaran(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<BarisPenawaran[]> {
+    this.ambilRencanaMilik(akses.userId, rencanaId);
+    return [...this.penawaranMap.values()]
+      .filter((p) => p.rencana_id === rencanaId)
+      .map((p) => structuredClone(p));
+  }
+
+  async ambilPenawaranById(
+    akses: KonteksAkses,
+    penawaranId: string,
+  ): Promise<BarisPenawaran | null> {
+    const p = this.penawaranMap.get(penawaranId);
+    if (!p) return null;
+    const rencana = this.rencanaMap.get(p.rencana_id);
+    if (!rencana || rencana.pemilik !== akses.userId) return null;
+    return structuredClone(p);
+  }
+
+  async simpanDaftarBiaya(
+    akses: KonteksAkses,
+    penawaranId: string,
+    daftar: ButirBiayaTerbongkar[],
+  ): Promise<Array<ButirBiayaTerbongkar & { id: string }>> {
+    const penawaran = this.penawaranMap.get(penawaranId);
+    if (!penawaran) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Penawaran tidak ditemukan.', 404);
+    }
+    this.ambilRencanaMilik(akses.userId, penawaran.rencana_id);
+    penawaran.biaya = daftar.map((b) => ({ ...b, id: randomUUID() }));
+    return structuredClone(penawaran.biaya);
+  }
+
+  async tandaiPesanDitolak(akses: KonteksAkses, pesanId: string): Promise<void> {
+    const pesan = this.pesanMap.get(pesanId);
+    if (!pesan) return;
+    this.ambilRencanaMilik(akses.userId, pesan.rencana_id);
+    if (pesan.status === 'draf') {
+      pesan.status = 'ditolak';
+    }
+  }
+
+  async catatPersetujuan(
+    akses: KonteksAkses,
+    data: Parameters<AntarmukaPenyimpanan['catatPersetujuan']>[1],
+  ): Promise<{ id: string }> {
+    const rencana = this.ambilRencanaMilik(akses.userId, data.rencana_id);
+    const indeksLama = rencana.persetujuan.findIndex(
+      (ps) =>
+        ps.pihak_id === data.pihak_id &&
+        ps.versi === data.versi &&
+        ps.objek === data.objek &&
+        ps.objek_id === data.objek_id,
+    );
+    const entri = {
+      id: randomUUID(),
+      pihak_id: data.pihak_id,
+      versi: data.versi,
+      objek: data.objek,
+      objek_id: data.objek_id,
+      keputusan: data.keputusan,
+      catatan: data.catatan,
+      dibuat: new Date().toISOString(),
+    };
+    if (indeksLama >= 0) {
+      rencana.persetujuan[indeksLama] = entri;
+    } else {
+      rencana.persetujuan.push(entri);
+    }
+    return { id: entri.id };
+  }
+
+  async kunciRencanaAtomik(
+    akses: KonteksAkses,
+    rencanaId: string,
+    versi: number,
+  ): Promise<{ status: 'TERKUNCI'; versi: number }> {
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.versi !== versi) {
+      throw new GalatAplikasi(
+        'VERSI_BERUBAH',
+        `Rencana sudah berubah ke versi ${rencana.versi}. Muat ulang sebelum mengunci.`,
+        409,
+      );
+    }
+    const calonA = rencana.pihak.find((p) => p.peran === 'calon_a');
+    const calonB = rencana.pihak.find((p) => p.peran === 'calon_b');
+    const setujuAkhir = (pihakId?: string) =>
+      Boolean(
+        pihakId &&
+          rencana.persetujuan.some(
+            (ps) =>
+              ps.pihak_id === pihakId &&
+              ps.versi === versi &&
+              ps.objek === 'rencana_akhir' &&
+              ps.keputusan === 'setuju',
+          ),
+      );
+
+    if (!setujuAkhir(calonA?.id) || !setujuAkhir(calonB?.id)) {
+      throw new GalatAplikasi(
+        'BELUM_DISETUJUI',
+        'Rencana akhir harus disetujui kedua calon pengantin sebelum dikunci.',
+        409,
+      );
+    }
+    if (!bolehPindahStatus(rencana.status as StatusRencana, 'TERKUNCI')) {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        `Rencana berstatus ${rencana.status} belum bisa dikunci.`,
+        409,
+      );
+    }
+    rencana.status = 'TERKUNCI';
+    return { status: 'TERKUNCI', versi };
+  }
+
+  async resetRencanaKeDemo(
+    akses: KonteksAkses,
+    rencanaId: string,
+    dataDemo: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
+  ): Promise<RencanaLengkapInternal> {
+    this.ambilRencanaMilik(akses.userId, rencanaId);
+    // Hapus pesan, penawaran, dan riwayat lama milik rencana ini saja (pengunjung lain aman)
+    for (const [id, p] of this.pesanMap.entries()) {
+      if (p.rencana_id === rencanaId) {
+        if (p.kunci_idempoten) this.kunciIdempotenMap.delete(p.kunci_idempoten);
+        this.pesanMap.delete(id);
+      }
+    }
+    for (const [id, pn] of this.penawaranMap.entries()) {
+      if (pn.rencana_id === rencanaId) this.penawaranMap.delete(id);
+    }
+    this.riwayatMap.delete(rencanaId);
+
+    const baru = await this.buatRencana(akses, dataDemo);
+    this.rencanaMap.delete(baru.id);
+    baru.id = rencanaId;
+    for (const p of baru.pihak) {
+      p.rencana_id = rencanaId;
+    }
+    this.rencanaMap.set(rencanaId, baru);
+    return structuredClone(baru);
+  }
+
+  async catatRiwayatAgen(data: {
+    rencana_id: string;
+    langkah_ke: number;
+    sub_tugas: string;
+    alat: string;
+    masukan: unknown;
+    hasil: unknown;
+    durasi_ms: number;
+    galat?: string | null;
+    mode_cadangan?: boolean;
+  }): Promise<BarisRiwayatAgen> {
+    const entri: BarisRiwayatAgen = {
+      id: randomUUID(),
+      rencana_id: data.rencana_id,
+      langkah_ke: data.langkah_ke,
+      sub_tugas: data.sub_tugas,
+      alat: data.alat,
+      masukan: data.masukan,
+      hasil: data.hasil,
+      durasi_ms: data.durasi_ms,
+      galat: data.galat ?? null,
+      mode_cadangan: Boolean(data.mode_cadangan),
+      dibuat: new Date().toISOString(),
+    };
+    const daftar = this.riwayatMap.get(data.rencana_id) ?? [];
+    daftar.push(entri);
+    this.riwayatMap.set(data.rencana_id, daftar);
+    return structuredClone(entri);
+  }
+
+  async ambilRiwayatAgen(
+    akses: KonteksAkses,
+    rencanaId: string,
+  ): Promise<BarisRiwayatAgen[]> {
+    this.ambilRencanaMilik(akses.userId, rencanaId);
+    return structuredClone(this.riwayatMap.get(rencanaId) ?? []);
+  }
+
+  async cekKuotaHarian(
+    pemilik: string,
+    jenis: JenisKuota,
+    batasMaksimal: number,
+  ): Promise<{ terpakai: number; batas: number }> {
+    const hariIni = new Date().toISOString().slice(0, 10);
+    const kunci = `${pemilik}:${hariIni}`;
+    const sekarang = this.kuotaMap.get(kunci) ?? {
+      panggilan_ai: 0,
+      pesan_terkirim: 0,
+      atur_ulang: 0,
+    };
+    if (sekarang[jenis] >= batasMaksimal) {
+      throw new GalatAplikasi(
+        'BATAS_PEMAKAIAN',
+        'Kuota pemakaian harian untuk sesi demo ini sudah tercapai. Hitungan pesta dan KPR tetap dapat digunakan.',
+        429,
+      );
+    }
+    return { terpakai: sekarang[jenis], batas: batasMaksimal };
+  }
+
+  async pakaiKuotaHarian(
+    pemilik: string,
+    jenis: JenisKuota,
+    batasMaksimal: number,
+  ): Promise<{ terpakai: number; batas: number }> {
+    const hariIni = new Date().toISOString().slice(0, 10);
+    const kunci = `${pemilik}:${hariIni}`;
+    const sekarang = this.kuotaMap.get(kunci) ?? {
+      panggilan_ai: 0,
+      pesan_terkirim: 0,
+      atur_ulang: 0,
+    };
+
+    if (sekarang[jenis] >= batasMaksimal) {
+      throw new GalatAplikasi(
+        'BATAS_PEMAKAIAN',
+        'Kuota pemakaian harian untuk sesi demo ini sudah tercapai. Hitungan pesta dan KPR tetap dapat digunakan.',
+        429,
+      );
+    }
+
+    sekarang[jenis] += 1;
+    this.kuotaMap.set(kunci, sekarang);
+    return { terpakai: sekarang[jenis], batas: batasMaksimal };
+  }
+
+  async buatPihakTautanKeluarga(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      nama: string;
+      kode_hash: string;
+      berlaku_sampai: string;
+    },
+  ): Promise<{ pihak_id: string }> {
+    const rencana = this.ambilRencanaMilik(akses.userId, data.rencana_id);
+    const pihakId = randomUUID();
+    rencana.pihak.push({
+      id: pihakId,
+      rencana_id: data.rencana_id,
+      peran: 'keluarga',
+      nama: data.nama,
+      berlaku_sampai: data.berlaku_sampai,
+      masukan: null,
+    });
+    this.tautanHashMap.set(data.kode_hash, {
+      rencana_id: data.rencana_id,
+      pihak_id: pihakId,
+      nama: data.nama,
+      berlaku_sampai: data.berlaku_sampai,
+    });
+    return { pihak_id: pihakId };
+  }
+
+  async simpanMasukanTautanKeluarga(
+    kodeHash: string,
+    wajib: string[],
+    bisaDitawar: string[],
+  ): Promise<{ rencana_id: string; pihak_id: string; nama: string }> {
+    const dataTautan = this.tautanHashMap.get(kodeHash);
+    if (!dataTautan) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Tautan masukan keluarga tidak ditemukan atau tidak sah.',
+        401,
+      );
+    }
+    if (new Date(dataTautan.berlaku_sampai).getTime() < Date.now()) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Tautan masukan keluarga sudah kedaluwarsa.',
+        401,
+      );
+    }
+    const rencana = this.rencanaMap.get(dataTautan.rencana_id);
+    const pihak = rencana?.pihak.find((p) => p.id === dataTautan.pihak_id);
+    if (!rencana || !pihak) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    pihak.masukan = {
+      wajib: [...wajib],
+      bisa_ditawar: [...bisaDitawar],
+      batas_rahasia: null,
+    };
+    return {
+      rencana_id: dataTautan.rencana_id,
+      pihak_id: dataTautan.pihak_id,
+      nama: dataTautan.nama,
+    };
+  }
+}

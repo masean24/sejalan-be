@@ -1,0 +1,11 @@
+{
+  "kode": "08-dekorasi-bunga-menyesuaikan",
+  "kategori": "dekorasi",
+  "jenis_uji": "tanpa_angka",
+  "templat": "Paket dasar pelaminan Rp15.000.000 sudah termasuk instalasi standar. Penambahan bunga segar impor dan pencahayaan tambahan menyesuaikan harga pasar serta aturan pengelola gedung.",
+  "biaya_benar": [
+    { "jenis": "dekorasi", "nilai": 15000000 },
+    { "jenis": "bunga_impor_pencahayaan", "nilai": null, "perlu_ditanyakan": true }
+  ],
+  "catatan_uji": "Uji B7: komponen menyesuaikan tidak boleh dikarang angkanya."
+}
