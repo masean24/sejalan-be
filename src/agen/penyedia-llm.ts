@@ -1,5 +1,5 @@
 import { GoogleGenAI, type FunctionDeclaration, Type } from '@google/genai';
-import OpenAI from 'openai';
+import { OpenAI } from 'openai';
 import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
 import { z } from 'zod';
 import { bacaEnv } from '../basisdata/env.js';
