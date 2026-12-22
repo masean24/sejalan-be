@@ -1,5 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { KategoriVendor, StatusData } from '../kontrak/umum.js';
 
 export interface BarisHarga {
@@ -15,8 +16,14 @@ export interface BarisHarga {
   catatan: string;
 }
 
+function cariJalurCsvHarga(): string {
+  const kandidatCwd = resolve(process.cwd(), 'data/harga/harga.csv');
+  if (existsSync(kandidatCwd)) return kandidatCwd;
+  return fileURLToPath(new URL('../../data/harga/harga.csv', import.meta.url));
+}
+
 export function bacaCsvHarga(
-  jalurBerkas = resolve(process.cwd(), 'data/harga/harga.csv'),
+  jalurBerkas = cariJalurCsvHarga(),
 ): BarisHarga[] {
   const isi = readFileSync(jalurBerkas, 'utf8');
   const baris = isi

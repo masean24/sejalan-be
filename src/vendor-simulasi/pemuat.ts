@@ -1,5 +1,6 @@
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type { KategoriVendor } from '../kontrak/umum.js';
 
 export interface KunciBiayaUji {
@@ -27,8 +28,14 @@ export interface TemplatBalasanVendor {
 
 let cacheTemplat: TemplatBalasanVendor[] | null = null;
 
+function cariDirektoriTemplat(): string {
+  const kandidatCwd = resolve(process.cwd(), 'data/balasan-vendor');
+  if (existsSync(kandidatCwd)) return kandidatCwd;
+  return fileURLToPath(new URL('../../data/balasan-vendor', import.meta.url));
+}
+
 export function muatSemuaTemplatBalasan(
-  direktori = resolve(process.cwd(), 'data/balasan-vendor'),
+  direktori = cariDirektoriTemplat(),
 ): TemplatBalasanVendor[] {
   if (cacheTemplat) return cacheTemplat;
   const berkas = readdirSync(direktori)

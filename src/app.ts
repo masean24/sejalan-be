@@ -352,3 +352,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
 
   return app;
 }
+
+// Default export untuk runtime Vercel Hono zero-config (entrypoint: src/app.ts)
+const aplikasiDefault = buatAplikasi();
+export default aplikasiDefault;
