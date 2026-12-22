@@ -107,7 +107,7 @@ export function hitungUlangNominalSatuanDanPersen(
   });
 
   // Tahap 2: Hitung komponen persentase (pajak / layanan / service) dari basis katering secara deterministik
-  return tahap1.map((item) => {
+  const tahap2 = tahap1.map((item) => {
     const cocokPersen = item.kutipan.match(/(\d{1,2})\s*%/);
     const adalahPajakLayanan =
       /(pajak|layanan|service)/i.test(item.jenis) ||
@@ -130,6 +130,29 @@ export function hitungUlangNominalSatuanDanPersen(
 
     return { ...item, jenis: seragamkanJenisBiaya(item) };
   });
+  return buangBiayaGanda(tahap2);
+}
+
+/**
+ * LLM kadang memecah satu biaya menjadi dua butir, mis. "layanan dan pajak 15%" menjadi
+ * "Layanan" dan "Pajak" dengan kutipan yang sama. Butir dengan jenis dan nilai sama dari
+ * kalimat yang sama hanya dihitung sekali.
+ */
+function buangBiayaGanda(daftar: ButirBiayaTerbongkar[]): ButirBiayaTerbongkar[] {
+  const hasil: ButirBiayaTerbongkar[] = [];
+  for (const item of daftar) {
+    const kutipan = normalisasiSpasi(item.kutipan);
+    const ganda = hasil.some((lain) => {
+      const kutipanLain = normalisasiSpasi(lain.kutipan);
+      return (
+        lain.jenis === item.jenis &&
+        lain.nilai === item.nilai &&
+        (kutipanLain.includes(kutipan) || kutipan.includes(kutipanLain))
+      );
+    });
+    if (!ganda) hasil.push(item);
+  }
+  return hasil;
 }
 
 /** Harga paket utama vendor. Jenis lain dihitung sebagai biaya tambahan di luar brosur. */

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PengaturAgenSejalan } from '../../src/agen/pengatur.js';
 import { PenyediaLlmGanda } from '../../src/agen/penyedia-llm.js';
 import { PenyimpananMemori } from '../../src/basisdata/penyimpanan-memori.js';
-import { adalahBiayaPokok, seragamkanJenisBiaya } from '../../src/layanan/ekstraktor-biaya.js';
+import { adalahBiayaPokok, hitungUlangNominalSatuanDanPersen, seragamkanJenisBiaya } from '../../src/layanan/ekstraktor-biaya.js';
 import { LayananSejalan } from '../../src/layanan/inti.js';
 
 // Jawaban asli Agnes AI pada 22 Desember 2026 untuk balasan vendor demo.
@@ -63,6 +63,28 @@ describe('Nama jenis biaya bebas dari LLM', () => {
       [200, 108_500_000, 18],
       [250, 120_000_000, 20],
       [300, 135_000_000, 23],
+    ]);
+  });
+
+  it('satu kalimat pajak yang dipecah AI menjadi dua butir hanya dihitung sekali', () => {
+    const butir = (jenis: string, nilai: number | null, kutipan: string) => ({ jenis, nilai, kutipan, perlu_ditanyakan: false });
+    const kalimat = 'Harga belum termasuk layanan dan pajak 15% dari total katering';
+    const hasil = hitungUlangNominalSatuanDanPersen(
+      [
+        butir('Katering per tamu', 200_000, 'harga brosur Rp200.000 per tamu'),
+        butir('Layanan katering', 15, kalimat),
+        butir('Pajak', 15, 'pajak 15% dari total katering'),
+        // dua biaya berbeda dari kalimat berbeda tetap dihitung keduanya
+        butir('Transport', 500_000, 'Transport kru Rp500.000'),
+        butir('Transport', 500_000, 'Transport alat Rp500.000'),
+      ],
+      300,
+    );
+    expect(hasil.map((b) => [b.jenis, b.nilai])).toEqual([
+      ['katering', 60_000_000],
+      ['layanan_pajak', 9_000_000],
+      ['transport', 500_000],
+      ['transport', 500_000],
     ]);
   });
 
