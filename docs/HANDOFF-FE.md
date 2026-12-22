@@ -1,102 +1,286 @@
-# Handoff & Poin Konfirmasi Backend ke Tim Frontend (`sejalan-be` -> `sejalan-fe`)
+# Panduan Integrasi & Handoff Backend → Frontend (`sejalan-be` → `sejalan-fe`)
 
-Tanggal: 21 Desember 2026
-Status: **Siap didiskusikan dengan tim Frontend sebelum mengunci kontrak API v1**
+- **Tanggal Pembaruan:** 22 Desember 2026
+- **Status Backend:** **LIVE & SIAP PAKAI 100%** (Kontrak API **v1.1.0**, 28 endpoint aktif & lolos uji *end-to-end*)
+- **Base URL Produksi (Publik, Region Singapore `sin1`):** `https://sejalan-be.vercel.app`
+  - Cek Kesehatan: `GET https://sejalan-be.vercel.app/api/kesehatan`
+  - JSON Schema Otomatis (Zod): `GET https://sejalan-be.vercel.app/api/kontrak`
+- **Base URL Lokal (opsional):** `http://localhost:8787`
+- **Proyek Supabase Aktif (`sejalan`, Singapore):** `https://chsbukpwomjynfmhomge.supabase.co` *(minta `SUPABASE_PUBLISHABLE_KEY` secara privat ke Raihan — jangan pernah memakai `SUPABASE_SECRET_KEY` di Frontend)*
 
-Dokumen ini merangkum keputusan teknis Backend & Agen AI beserta perubahan/tambahan endpoint hasil penyesuaian dengan **Guidebook resmi Tech League 2026 (Software Development)** agar tampilan Frontend, Video Demo, dan Live Demo selaras sejak awal.
-
----
-
-## 1. Dua Hal yang Perlu Disepakati Bersama Tim (Penting!)
-
-1. **Aturan 1 Link Repositori di Guidebook (Hal. 17):**
-   - Di Guidebook Hal. 17 tertulis pengumpulan meminta satu `Tautan repositori kode` publik dengan `README.md` 9 bagian wajib (masuk bobot penilaian 20% Preliminary).
-   - **Usul ke Tim:** Selama *coding* 21 Des – 3 Jan kita tetap jalan lincah di 2 repo masing-masing (`sejalan-fe` & `sejalan-be`), sambil Ketua Tim menanyakan ke CP lomba (Cetta Ananta Maulana). Jika wajib 1 link repo, pada 3–4 Januari kita gabungkan menjadi 1 monorepo rapi (`apps/web` untuk Next.js FE dan `apps/api` untuk Hono BE).
-2. **Alur Sesi Tanpa Login (Wajib untuk Smoke Test Juri & QR Poster Hal. 9, 17, 18):**
-   - Website **tidak memakai form registrasi email/password** untuk mode demo.
-   - Proyek Supabase aktif (`sejalan`, region Singapore): `SUPABASE_URL=https://chsbukpwomjynfmhomge.supabase.co` (salin `SUPABASE_PUBLISHABLE_KEY` secara privat dari dasbor Supabase).
-   - Saat pengunjung pertama kali membuka aplikasi, Frontend cukup memanggil `supabase.auth.signInAnonymously()` menggunakan `SUPABASE_URL` dan `SUPABASE_PUBLISHABLE_KEY`, lalu mengirimkan `access_token`-nya pada header `Authorization: Bearer <token>` di setiap request ke Backend.
+> Dokumen ini **sudah lengkap dari A–Z** untuk tim Frontend (`Next.js`) mulai integrasi dari nol: setup `.env.local`, autentikasi tanpa login, pembungkus `fetch`, aturan format angka, diagram status (*state machine*), daftar seluruh **28 endpoint** beserta payload & responsnya, kode galat, hingga pemetaan ke 5 layar UI + rubrik Guidebook.
 
 ---
 
-## 2. Standar Komunikasi API
+## 1. Quickstart Setup di Next.js Frontend (5 Menit Jalan)
 
-- **Kerangka & URL Backend:** Hono (TypeScript).
-  - **URL Produksi Vercel (aktif & publik, region Singapore `sin1`):** `https://sejalan-be.vercel.app`
-    - Kesehatan: `GET https://sejalan-be.vercel.app/api/kesehatan`
-    - Kontrak JSON Schema v1.1.0: `GET https://sejalan-be.vercel.app/api/kontrak`
-  - **URL Lokal:** `http://localhost:8787` (agar tidak bentrok dengan Next.js `localhost:3000`).
-  - **Catatan CORS:** Saat Frontend sudah punya URL preview/produksi Vercel, beri tahu tim BE untuk menambahkannya ke env `ASAL_WEBSITE` di Vercel (dipisah koma).
-- **Format Respons Seragam (Selalu HTTP JSON):**
-  ```json
-  // Jika berhasil:
-  { "ok": true, "data": { ... } }
+### 1.1 Environment Variables FE (`.env.local`)
+```env
+NEXT_PUBLIC_API_URL=https://sejalan-be.vercel.app
+NEXT_PUBLIC_SUPABASE_URL=https://chsbukpwomjynfmhomge.supabase.co
+NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<minta secara privat ke Raihan>
+```
 
-  // Jika gagal / ditolak aturan bisnis:
-  {
-    "ok": false,
-    "kode": "BELUM_DISETUJUI",
-    "pesan": "Raka belum menyetujui pesan ini."
+> **Penting soal CORS:** `http://localhost:3000` sudah langsung diizinkan oleh Backend produksi. Begitu Frontend sudah di-deploy ke Vercel (misal `https://sejalan.vercel.app`), **kirim URL Frontend ke Raihan** untuk ditambahkan ke `ASAL_WEBSITE` di Vercel BE agar browser tidak kena blokir CORS.
+
+### 1.2 Sesi Tanpa Login (`Supabase Anonymous Sign-In`)
+Sesuai Guidebook Hal. 9, 17, 18, aplikasi **tidak memakai form daftar/login email & kata sandi**. Saat pengunjung membuka website, panggil `signInAnonymously()` sekali, lalu kirim `access_token` di header `Authorization: Bearer <token>`:
+
+```ts
+// lib/api.ts
+import { createClient } from '@supabase/supabase-js';
+
+export const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY!,
+);
+
+const API_URL = process.env.NEXT_PUBLIC_API_URL!;
+
+export async function ambilTokenSesi(): Promise<string> {
+  const { data: sesiSaatIni } = await supabase.auth.getSession();
+  if (sesiSaatIni.session?.access_token) {
+    return sesiSaatIni.session.access_token;
   }
-  ```
-  *Catatan untuk FE:* Field `pesan` selalu memakai bahasa Indonesia sederhana sehingga aman langsung ditampilkan pada *toast* atau *alert* UI.
-- **Parameter Sudut Pandang Pihak (`sebagai`):**
-  - Pada mode demo, pengunjung bisa berpindah sudut pandang peran (`calon_a` = Dina, `calon_b` = Raka, `keluarga` = Keluarga).
-  - Saat memanggil `GET /api/rencana/:id?sebagai=<pihak_id>`, Backend **menghapus** `batas_rahasia` milik pihak lain langsung dari JSON server (bukan sekadar disembunyikan di CSS/state FE).
+  const { data, error } = await supabase.auth.signInAnonymously();
+  if (error || !data.session) {
+    throw new Error('Gagal membuat sesi tamu otomatis.');
+  }
+  return data.session.access_token;
+}
+
+export async function panggilApi<T>(
+  jalur: string,
+  opsi: {
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    body?: unknown;
+    publik?: boolean;
+    idempotencyKey?: string;
+  } = {},
+): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (!opsi.publik) {
+    headers.Authorization = `Bearer ${await ambilTokenSesi()}`;
+  }
+  if (opsi.body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (opsi.idempotencyKey) {
+    headers['Idempotency-Key'] = opsi.idempotencyKey;
+  }
+
+  const res = await fetch(`${API_URL}${jalur}`, {
+    method: opsi.method ?? 'GET',
+    headers,
+    body: opsi.body !== undefined ? JSON.stringify(opsi.body) : undefined,
+  });
+
+  const json = await res.json();
+  if (!res.ok || !json.ok) {
+    const err = new Error(json.pesan ?? 'Terjadi kesalahan pada server.') as Error & {
+      kode?: string;
+      status?: number;
+    };
+    err.kode = json.kode;
+    err.status = res.status;
+    throw err;
+  }
+  return json.data as T;
+}
+```
+
+### 1.3 Format Respons Seragam
+- **Sukses:** `{ "ok": true, "data": { ... } }`
+- **Gagal:** `{ "ok": false, "kode": "BELUM_DISETUJUI", "pesan": "Raka belum menyetujui pesan ini." }`
+  - Field `pesan` **selalu berbahasa Indonesia sederhana** — langsung aman ditampilkan di toast / alert UI.
 
 ---
 
-## 3. Tambahan Fitur/Endpoint Baru untuk Mendongkrak Nilai Rubrik Juri
+## 2. Aturan Emas Data & Privasi yang Wajib Dipatuhi FE
 
-Selain endpoint dasar di `docs/rencana/05-API-DAN-ALAT.md`, Backend menambahkan **4 kapabilitas baru** yang membutuhkan dukungan komponen UI di Frontend:
-
-### A. Panel Live "Jejak Eksekusi & Sub-Tugas Agen AI" (Wajib untuk Video Demo Hal. 18 & Bobot 25%)
-- **Alasan Guidebook:** Hal. 18 mewajibkan video demo memperlihatkan *"eksekusi agen AI secara nyata (tool calling, pemanggilan API, atau kueri basis data yang terlihat), serta titik kendali manusia (human-in-the-loop)"*.
-- **Endpoint Baru:**
-  - `POST /api/rencana/:id/agen/jalankan` — Memicu langkah agen berikutnya sesuai status rencana saat ini (berhenti otomatis ketika masuk status menunggu persetujuan manusia).
-  - `GET /api/rencana/:id/riwayat-agen?sebagai=<pihak_id>` — Mengembalikan daftar sub-tugas & pemanggilan alat (`alat`, `langkah_ke`, `ringkasan_masukan`, `ringkasan_hasil`, `durasi_ms`, `status_gerbang`, `mode_cadangan`).
-- **Kebutuhan di UI FE:** Sediakan *drawer* / panel samping atau *timeline* **"Aktivitas Agen AI"** yang menampilkan *tool calling* yang sedang/sudah dieksekusi agen beserta lencana **"Menunggu Persetujuan Dina & Raka"** saat tertahan di gerbang *Human-in-the-Loop*.
-
-### B. Tab / Input "Tempel Teks Penawaran Vendor Sendiri" (Untuk Smoke Test & Live Demo Juri)
-- **Alasan Guidebook:** Saat juri menguji mandiri aplikasi (Hal. 17 & 23) atau saat tanya-jawab Live Demo Final (Hal. 24), juri bisa menguji apakah AI benar-benar membedah teks penawaran atau sekadar membaca template.
-- **Endpoint Baru:**
-  - `POST /api/rencana/:id/penawaran-manual` — Menerima `{ vendor_nama, kategori, isi_chat_penawaran }`, menyimpannya ke `penawaran.isi_asli`, lalu memicu agen pembongkar biaya untuk mengekstrak biaya tersembunyi beserta kalimat kutipan aslinya dan menghitung ulang dampak KPR.
-- **Kebutuhan di UI FE:** Di layar Penawaran Vendor (Layar 4), selain tombol **"Simulasikan Balasan Vendor"**, tambahkan opsi/tab **"Uji dengan Teks Chat/Penawaran Sendiri"** (*textarea* sederhana + tombol *"Bedah Biaya Tersembunyi"*).
-
-### C. Kartu "Jejak Angka (Delta Pesta -> KPR)" & "Uji Kejut Bunga Floating (+1% / +2%)"
-- **Perubahan Respons `POST /api/rencana/:id/skenario`:**
-  - Setiap objek skenario kini menyertakan:
-    1. `dampak_kausal`: objek angka deterministik (misal selisih biaya tambahan terhadap tambahan bulan menunda DP KPR).
-    2. `uji_kejut_bunga`: simulasi cicilan dan rasio gaji apabila bunga *floating* pasca-promo naik `+100 bp` (+1%) dan `+200 bp` (+2%).
-- **Kebutuhan di UI FE:** Bisa ditampilkan sebagai *badge* peringatan atau *tooltip/accordion* ringkas di kartu perbandingan 3 skenario (Layar 3).
-
-### D. Pengaturan Jumlah Tamu Kustom & 3 Fitur Baru Hasil Audit (Kontrak v1.1.0)
-- **`PUT /api/rencana/:id/pesta`:** Pengguna bebas menentukan jumlah tamu kustom (`target_tamu`: 0–5000), `harga_per_tamu`, `kebutuhan_lain`, `kota_kab`, dan `batas_tunggu_bulan`. Opsi perbandingan 3 skenario di `POST /api/rencana/:id/skenario` otomatis menyesuaikan `target_tamu` pengguna (tidak *hardcode* 300 tamu), dan mengubah pengaturan ini otomatis menaikkan `versi` rencana.
-- **`GET /api/rencana`:** Mengambil daftar rencana milik sesi tamu aktif (agar FE tetap bisa memulihkan sesi tanpa hanya mengandalkan `localStorage`).
-- **`GET /api/rencana/:id/komparasi-dp`:** Mengembalikan tabel perbandingan *real-time* DP **10% vs 15% vs 20%** (atau kustom lewat `?daftar_dp_bp=1000,1500,2000`) beserta cicilan promo, pasca-promo, dan *stress test* bunga *floating* (+1%/+2%) — langsung menghidupkan tabel inti PRD Bagian 4.
-- **`GET /api/rencana/:id/ringkasan-keluarga` (Fitur F13 PRD):** Mengembalikan objek ringkasan siap cetak/PDF untuk keluarga (pilihan skenario, biaya brosur vs biaya sebenarnya, kutipan vendor, dan tanda tangan kedua calon) yang **dijamin 0% `batas_rahasia`**.
-- **`POST /api/rencana/:id/buka-versi-baru`:** Membuka kembali rencana berstatus `TERKUNCI` menjadi `DRAF` (`versi + 1`) bila pasangan ingin merevisi kesepakatan.
-- **Keputusan `ubah` / `tolak` pada `POST /api/rencana/:id/persetujuan`:** Sekarang otomatis mengembalikan status rencana ke tahap revisi sebelumnya (`MENUNGGU_BATAS → DRAF`, `MENUNGGU_IZIN_KIRIM → MENYUSUN_PESAN`, `MENUNGGU_KUNCI → MEMERIKSA_BIAYA`).
-
-### E. Indikator Mode Cadangan AI (`mode_cadangan`), Native Tool Calling, & Tautan Keluarga
-- Setiap eksekusi di `GET /api/rencana/:id/riwayat-agen` kini menyertakan `sumber_pemicu: "tool_call_llm" | "orkestrator_deterministik"` agar UI dapat menonjolkan bahwa **Agnes AI (`agnes-3.0-flash`) / Gemini (`gemini-3.8-flash`)** benar-benar memanggil alat (*native function calling*) secara otonom.
-- Jika kuota penyedia LLM sedang penuh saat masa penjurian (7–19 Januari), respons agen akan membawa flag `"mode_cadangan": true` supaya UI dapat menampilkan lencana kecil yang jujur (*"Mode Simulasi Cadangan Aktif"*), menjaga aplikasi tidak pernah *crash* di depan juri.
-- `POST /api/rencana/:id/tautan-keluarga` & `POST /api/keluarga/masukan` (via kode tautan tanpa login) sudah aktif untuk mendemonstrasikan pihak keluarga memberi masukan tanpa bisa mengintip `batas_rahasia` pasangan.
+1. **Uang selalu bilangan bulat Rupiah (integer, tanpa desimal/titik):**
+   - Contoh: Rp180.000.000 dikirim sebagai `180000000`.
+2. **Persentase & bunga selalu bilangan bulat Basis Poin (`bp`) — 1% = `100`:**
+   - Uang muka `15%` → `1500`
+   - Bunga promo `5%` → `500`
+   - Bunga floating `11%` → `1100`
+   - Batas rasio cicilan `30%` → `3000`
+   - Helper FE:
+     ```ts
+     export const persenKeBp = (persen: number) => Math.round(persen * 100);
+     export const bpKePersen = (bp: number) => +(bp / 100).toFixed(2);
+     ```
+3. **Privasi `batas_rahasia` (Aturan Uji B6):**
+   - Selalu panggil `GET /api/rencana/:id?sebagai=<pihak_id_aktif>` ketika pengguna berganti peran di switcher demo (`Dina` / `Raka` / `Keluarga`).
+   - Backend **menghapus properti `batas_rahasia` milik pihak lain** langsung dari JSON. FE tidak perlu menyimpan `batas_rahasia` pihak lain di `localStorage` atau global state.
+4. **Penanganan `versi` Rencana (Penting!):**
+   - Setiap kali FE mengubah data inti (`PUT /pesta`, `PUT /profil`, `PUT /kpr`, `PUT /masukan`), Backend otomatis menaikkan `versi = versi + 1`, sehingga persetujuan versi lama tidak berlaku lagi.
+   - Setelah setiap `PUT`, **perbarui state `rencana` dari respons / panggil ulang `GET /api/rencana/:id?sebagai=...`** supaya `versi` yang dikirim ke `POST /persetujuan` dan `POST /kunci` selalu terbaru.
+   - Saat rencana berstatus `TERKUNCI`, semua `PUT` perubahan akan ditolak (`409 STATUS_TIDAK_SAH`) sampai pengguna menekan tombol revisi (`POST /buka-versi-baru`).
+5. **Pengiriman Pesan Vendor Wajib `Idempotency-Key`:**
+   - Saat memanggil `POST /api/pesan/:id/kirim`, sertakan header unik per pengiriman, misal `Idempotency-Key: kirim-${pesanId}` (atau `crypto.randomUUID()` yang di-cache di tombol saat klik) untuk mencegah pengiriman ganda.
 
 ---
 
-## 4. Jadwal Serah-Terima Endpoint dari Backend ke Frontend
+## 3. Diagram Status Rencana (*State Machine* & 3 Gerbang Manusia)
 
-| Tanggal Target | Yang Siap Dipakai Frontend |
-| --- | --- |
-| **22–23 Des** | URL `GET /api/kesehatan`, proyek Supabase `sejalan-dev` (`SUPABASE_URL` + `SUPABASE_PUBLISHABLE_KEY`), dan `GET /api/kontrak` (skema JSON). |
-| **24–25 Des** | `POST /api/rencana` (termasuk `{ "contoh": true }` data Dina & Raka siap pakai), `GET /api/rencana/:id`, `PUT .../profil`, `PUT .../kpr`, `PUT .../masukan`, `POST .../skenario`, `GET /api/kpr/subsidi`, `GET /api/harga`. |
-| **26–27 Des** | `POST .../pesan`, `POST /api/pesan/:id/kirim` (wajib header `Idempotency-Key`), `GET .../penawaran`, `POST .../penawaran-manual`. |
-| **28–30 Des** | `POST .../agen/jalankan`, `GET .../riwayat-agen`, `POST .../persetujuan`, `POST .../kunci`, `POST .../atur-ulang`. |
+```mermaid
+stateDiagram-v2
+    [*] --> DRAF : POST /api/rencana
+    DRAF --> MENUNGGU_BATAS : POST /skenario atau /agen/jalankan
+    MENUNGGU_BATAS --> DRAF : persetujuan ubah/tolak (batas_pesta)
+    MENUNGGU_BATAS --> MENYUSUN_PESAN : 2 calon setuju (batas_pesta)
+    MENYUSUN_PESAN --> MENUNGGU_IZIN_KIRIM : POST /pesan atau /agen/jalankan
+    MENUNGGU_IZIN_KIRIM --> MENYUSUN_PESAN : persetujuan ubah/tolak (pesan_vendor)
+    MENUNGGU_IZIN_KIRIM --> MENUNGGU_BALASAN : POST /api/pesan/:id/kirim (2 calon setuju + Idempotency-Key)
+    MENUNGGU_BALASAN --> MEMERIKSA_BIAYA : otomatis setelah balasan vendor simulasi masuk
+    MEMERIKSA_BIAYA --> MENUNGGU_KUNCI : POST /agen/jalankan (bongkar biaya + susun ulang maks 3x)
+    MENUNGGU_KUNCI --> MEMERIKSA_BIAYA : persetujuan ubah/tolak (rencana_akhir)
+    MENUNGGU_KUNCI --> TERKUNCI : POST /kunci (2 calon setuju rencana_akhir)
+    TERKUNCI --> DRAF : POST /buka-versi-baru (versi + 1)
+```
 
 ---
 
-## 5. Pertanyaan Singkat untuk Tim Frontend
-1. Apakah port lokal Backend di `http://localhost:8787` aman untuk konfigurasi `.env.local` Next.js kalian?
-2. Untuk berbagi tipe TypeScript/Zod, apakah kalian lebih suka menyalin file `src/kontrak/api.ts` setiap ada pembaruan, atau membaca dari `GET /api/kontrak`?
-3. Apakah tim FE setuju menambahkan *drawer/panel* **"Aktivitas Agen AI"** dan tab **"Tempel Teks Penawaran Sendiri"** pada desain 5 layar?
+## 4. Daftar Lengkap Seluruh 28 Endpoint API (v1.1.0)
+
+### A. Endpoint Publik (Tanpa Header `Authorization`)
+
+| Method | Path | Kegunaan | Request / Query | Contoh Data Respons (`data`) |
+| --- | --- | --- | --- | --- |
+| `GET` | `/` | Info layanan | — | `{ layanan, versi_aplikasi, kesehatan, kontrak }` |
+| `GET` | `/api/kesehatan` | Cek server & DB Supabase | — | `{ status: "sehat", versi_aplikasi, basisdata: { ok, sumber }, waktu }` |
+| `GET` | `/api/kontrak` | JSON Schema otomatis (Zod) | — | `{ versi_kontrak: "1.1.0", endpoint: { ... } }` |
+| `POST` | `/api/keluarga/masukan` | Keluarga isi masukan via kode tautan tanpa login | `{ kode, wajib: string[], bisa_ditawar: string[] }` | `{ pihak_id, nama, tersimpan: true }` |
+
+---
+
+### B. Rencana, Pengaturan Pesta Kustom, Dana, KPR & Masukan (Wajib `Bearer`)
+
+| Method | Path | Kegunaan | Body / Query | Catatan & Respons Penting |
+| --- | --- | --- | --- | --- |
+| `GET` | `/api/rencana` | Daftar rencana milik sesi aktif | — | `{ daftar: [{ id, status, versi, kota_kab, target_tamu, batas_tunggu_bulan, dibuat }] }`. Pakai saat reload untuk memulihkan rencana terakhir! |
+| `POST` | `/api/rencana` | Buat rencana baru atau muat demo **Dina & Raka** | `{ contoh?: boolean, kota_kab?, batas_tunggu_bulan?, target_tamu?, harga_per_tamu?, kebutuhan_lain?, nama_calon_a?, nama_calon_b? }` | Kirim `{ "contoh": true }` untuk 1-klik demo Dina & Raka (300 tamu, Kab. Bogor, tabungan 180jt, darurat 30jt, rumah 600jt). Mengembalikan objek `rencana` lengkap (`201`). |
+| `GET` | `/api/rencana/:id` | Ambil detail rencana (tersaring privasi) | Query: `?sebagai=<pihak_id>` | Mengembalikan `id, status, versi, kota_kab, target_tamu, harga_per_tamu, kebutuhan_lain, batas_tunggu_bulan, jumlah_susun_ulang, sebagai_pihak_id, pihak[], profil_dana, rencana_kpr, skenario[], persetujuan[], pesan_vendor[]`. `batas_rahasia` hanya muncul untuk `sebagai`. |
+| `PUT` | `/api/rencana/:id/pesta` | Ubah **jumlah tamu kustom (0–5000)** & parameter pesta | `{ target_tamu: int, harga_per_tamu: int, kebutuhan_lain: int, kota_kab?: string, batas_tunggu_bulan?: int }` | Otomatis naikkan `versi`. Mengembalikan objek rencana terbaru. |
+| `PUT` | `/api/rencana/:id/profil` | Simpan profil keuangan pasangan | `{ tabungan, dana_darurat, setoran_bulanan, gaji_gabungan, cicilan_lain }` *(semua integer rupiah)* | Otomatis naikkan `versi`. |
+| `PUT` | `/api/rencana/:id/kpr` | Simpan rencana KPR rumah pertama | `{ jenis: "biasa"|"subsidi", harga_rumah, biaya_awal, uang_muka_bp, tenor_tahun, bunga_promo_bp, lama_promo_tahun, bunga_lanjut_bp, batas_rasio_bp? }` | Otomatis naikkan `versi`. Default `batas_rasio_bp = 3000` (30%). |
+| `PUT` | `/api/rencana/:id/masukan` | Simpan keinginan wajib, bisa ditawar & batas rahasia 1 pihak | `{ pihak_id, wajib: string[], bisa_ditawar: string[], batas_rahasia?: int|null }` | `keluarga` otomatis diabaikan/null `batas_rahasia`-nya. Otomatis naikkan `versi`. |
+| `POST` | `/api/rencana/:id/tautan-keluarga` | Buat kode tautan masukan keluarga | `{ nama?: string, masa_berlaku_jam?: 1..168 }` | `201`: `{ pihak_id, nama, kode, berlaku_sampai, catatan }`. FE dapat membuat URL misal `${origin}/keluarga?kode=${kode}` (kode mentah hanya dikirim 1x). |
+| `POST` | `/api/rencana/:id/atur-ulang` | Reset demo ke kondisi awal Dina & Raka | `{}` | Mengembalikan rencana demo baru (tersaring untuk `calon_a`). Kuota: 10x/hari. |
+
+---
+
+### C. Perhitungan Deterministik, Komparasi DP, Subsidi & Dataset (Wajib `Bearer`)
+
+| Method | Path | Kegunaan | Body / Query | Respons (`data`) |
+| --- | --- | --- | --- | --- |
+| `POST` | `/api/rencana/:id/skenario` | Hitung 3 skenario pesta + dampak KPR + uji kejut bunga | `{ harga_per_tamu?, kebutuhan_lain?, biaya_tambahan?, persen_pajak_bp?, biaya_tetap_tambahan?, biaya_lembur?, pilihan_tamu?: int[] }` *(bisa kirim `{}` kosong, otomatis pakai `target_tamu` rencana!)* | `{ rencana_id, versi, target_tamu, kpr, skenario: [{ id, label, jumlah_tamu, biaya_pesta, sisa_dana, bulan_menunggu, cicilan_awal, cicilan_lanjut, rasio_bp, alasan, detail_hitung: { biaya_brosur, biaya_tambahan, sanggup_dibayar, kekurangan_pesta, dana_awal_kpr, lewat_batas_tunggu, lewat_batas_rasio_kpr, dampak_kausal, uji_kejut_bunga, benturan } }] }`. Jika status `DRAF`, otomatis pindah ke `MENUNGGU_BATAS`. |
+| `GET` | `/api/rencana/:id/komparasi-dp` | Tabel perbandingan DP **10% vs 15% vs 20%** (atau kustom) | Query opsional: `?biaya_pesta=120000000&daftar_dp_bp=1000,1500,2000` | `{ rencana_id, harga_rumah, biaya_pesta_acuan, batas_rasio_bp, perbandingan: [{ uang_muka_bp, persen_uang_muka, uang_muka_rupiah, dana_awal_kpr, pinjaman, bulan_menunggu, cicilan_masa_promo, rasio_promo_bp, cicilan_setelah_promo, rasio_setelah_promo_bp, lewat_batas_rasio, uji_kejut_bunga, status_rekomendasi }] }` |
+| `GET` | `/api/rencana/:id/ringkasan-keluarga` | Data siap cetak/PDF untuk keluarga (**0% `batas_rahasia`**) | — | `{ judul, rencana_id, status, versi, kota_kab, target_tamu, batas_tunggu_bulan, pihak[], skenario[], temuan_penawaran_vendor[], persetujuan_versi_terkini[], catatan_privasi, dibuat_pada }` |
+| `GET` | `/api/kpr/subsidi` | Cek kelayakan KPR Subsidi FLPP | Query: `?wilayah=Kab.%20Bogor&gaji_gabungan=14000000&status_nikah=menikah&punya_rumah=false&harga_rumah=185000000` | `{ hasil: "mungkin_memenuhi"|"tidak_memenuhi"|"perlu_dicek", alasan[], rujukan_aturan }` |
+| `GET` | `/api/harga` | Dataset harga pasar sintetis Jabodetabek (60 baris) | Query opsional: `?kota_kab=Kab.%20Bogor&kategori=katering` | `{ status_ketersediaan: "tersedia"|"belum_ada_data", jumlah, daftar: [{ kategori, kota_kab, nama_item, harga_min, harga_maks, satuan, status, catatan }] }`. Kota tersedia: `Kab. Bogor`, `Kota Depok`, `Kota Bekasi`. |
+| `GET` | `/api/vendor` | Daftar 6 vendor simulasi | Query opsional: `?kota_kab=Kab.%20Bogor` | `{ daftar: [{ id, nama, kategori, kota_kab, gaya_balasan }] }` |
+
+---
+
+### D. Pesan Vendor, Penawaran Simulasi & Pembongkar Teks Bebas (Wajib `Bearer`)
+
+| Method | Path | Kegunaan | Body / Header | Respons (`data`) |
+| --- | --- | --- | --- | --- |
+| `POST` | `/api/rencana/:id/pesan` | Buat draf pesan permintaan penawaran ke vendor | `{ vendor_id, isi, jumlah_tamu? }` | `201`: `{ id, rencana_id, vendor_id, versi, isi, status: "draf" }`. Menolak otomatis jika `isi` mengandung angka `batas_rahasia`. |
+| `POST` | `/api/pesan/:id/kirim` | Kirim draf pesan setelah 2 calon setuju | Header **wajib**: `Idempotency-Key: <kunci-unik>`, Body: `{}` | `{ status: "terkirim", pesan_id, penawaran: { id, vendor_nama, kategori, sumber, isi_asli } }`. Menolak `409 BELUM_DISETUJUI` jika salah satu calon belum menyetujui `pesan_vendor` pada `versi` saat ini. |
+| `GET` | `/api/rencana/:id/penawaran` | Daftar penawaran vendor + biaya terbongkar + kutipan | — | `{ daftar: [{ id, vendor_nama, kategori, sumber, isi_asli, dibuat, biaya: [{ id, jenis, nilai, kutipan, perlu_ditanyakan }] }] }` |
+| `POST` | `/api/rencana/:id/penawaran-manual` | **Uji Teks Chat Vendor Sendiri** (Agnes AI / Gemini + validasi kutipan + hitung deterministik) | `{ vendor_nama, kategori, isi_chat_penawaran, jumlah_tamu? }` | `201`: `{ penawaran: { ..., biaya[] }, penyedia_ai, mode_cadangan, vendor_penuh, terdeteksi_injeksi, total_biaya_terbongkar, dampak_kpr }` |
+
+---
+
+### E. Persetujuan Dua Pihak, Kunci Rencana & Buka Versi Baru (Wajib `Bearer`)
+
+| Method | Path | Kegunaan | Body | Respons (`data`) |
+| --- | --- | --- | --- | --- |
+| `POST` | `/api/rencana/:id/persetujuan` | Catat keputusan Dina / Raka di salah satu dari 3 gerbang | `{ pihak_id, versi, objek: "batas_pesta"|"pesan_vendor"|"rencana_akhir", objek_id?: uuid|null, keputusan: "setuju"|"ubah"|"tolak", catatan? }` | `201`: `{ persetujuan_id, versi, objek, keputusan, status_rencana, kedua_calon_setuju, menunggu: string[] }`. **Penting:** Untuk `objek: "pesan_vendor"`, sertakan `objek_id: <pesan_id>`. Jika `keputusan: "ubah"|"tolak"`, status otomatis mundur ke tahap revisi. |
+| `POST` | `/api/rencana/:id/kunci` | Kunci rencana akhir (atomik di DB) | `{ versi }` | `{ status: "TERKUNCI", versi }`. Wajib kedua calon sudah `setuju` `objek: "rencana_akhir"` pada `versi` ini. |
+| `POST` | `/api/rencana/:id/buka-versi-baru` | Buka kembali rencana `TERKUNCI` untuk revisi | `{}` | `{ rencana_id, status: "DRAF", versi }` (`versi` naik +1). |
+
+---
+
+### F. Agen AI (Native Tool Calling) & Panel Live Jejak Otonomi (Wajib `Bearer`)
+
+| Method | Path | Kegunaan | Body | Respons (`data`) |
+| --- | --- | --- | --- | --- |
+| `POST` | `/api/rencana/:id/agen/jalankan` | Jalankan langkah agen berikutnya sesuai `status` rencana | `{ instruksi?: string, jumlah_tamu?: int }` *(bisa `{}`)* | `{ rencana_id, status_awal, status_akhir, versi, berhenti_di_gerbang_manusia, gerbang_menunggu?, sub_tugas_dijalankan: [{ langkah_ke, sub_tugas, alat, durasi_ms, sumber_pemicu: "tool_call_llm"|"orkestrator_deterministik", mode_cadangan }], ringkasan, penyedia_ai: "agnes"|"gemini"|"cadangan_deterministik", mode_cadangan, data? }` |
+| `GET` | `/api/rencana/:id/riwayat-agen` | Ambil seluruh jejak *tool calling* untuk Panel Live UI | — | `{ daftar: [{ id, langkah_ke, sub_tugas, alat, masukan, hasil, durasi_ms, mode_cadangan, galat, dibuat }] }`. Tampilkan `hasil.sumber_pemicu` (`tool_call_llm` vs `orkestrator_deterministik`) sebagai lencana transparansi AI! |
+
+---
+
+## 5. Daftar Enum & Kode Galat (`kode`) untuk UI
+
+### Nilai Enum Valid
+- **`status` rencana:** `DRAF` | `MENUNGGU_BATAS` | `MENYUSUN_PESAN` | `MENUNGGU_IZIN_KIRIM` | `MENUNGGU_BALASAN` | `MEMERIKSA_BIAYA` | `MENUNGGU_KUNCI` | `TERKUNCI`
+- **`peran` pihak:** `calon_a` | `calon_b` | `keluarga`
+- **`jenis` KPR:** `biasa` | `subsidi`
+- **`kategori` vendor:** `gedung` | `katering` | `wo` | `dekorasi` | `dokumentasi` | `rias` | `lain`
+- **`objek` persetujuan:** `batas_pesta` | `pesan_vendor` | `rencana_akhir`
+- **`keputusan`:** `setuju` | `ubah` | `tolak`
+- **`kota_kab` dengan dataset harga siap pakai:** `Kab. Bogor`, `Kota Depok`, `Kota Bekasi` *(wilayah Jabodetabek lain valid diterima, dan `/api/harga` akan jujur mengembalikan `belum_ada_data`)*
+
+### Kode Galat (`kode` & HTTP Status)
+| Kode | HTTP | Makna & Saran Penanganan di UI |
+| --- | --- | --- |
+| `DATA_TIDAK_VALID` | 400 | Input tidak valid (mis. bukan integer, teks terlalu singkat). Tampilkan `pesan`. |
+| `TIDAK_BERWENANG` | 401 / 403 | Token hilang/kedaluwarsa (panggil ulang `signInAnonymously()`), atau pihak `keluarga` mencoba menyetujui. |
+| `TIDAK_DITEMUKAN` | 404 | Rencana / pesan / tautan keluarga tidak ditemukan atau kedaluwarsa. |
+| `VERSI_BERUBAH` | 409 | Data diubah setelah dimuat; muat ulang `GET /api/rencana/:id` lalu minta persetujuan ulang. |
+| `BELUM_DISETUJUI` | 409 | Salah satu calon belum menyetujui; sorot nama di `menunggu` / `pesan`. |
+| `SUDAH_TERKIRIM` | 409 | Pesan sudah pernah terkirim (proteksi idempoten). |
+| `STATUS_TIDAK_SAH` | 409 | Aksi tidak sesuai tahap status saat ini (mis. mencoba edit saat `TERKUNCI`). |
+| `BATAS_SUSUN_ULANG` | 409 | Agen sudah menyusun ulang 3 kali — tampilkan pilihan penyesuaian manual ke pasangan. |
+| `BATAS_PEMAKAIAN` | 429 | Kuota harian tercapai (`panggilan_ai`: 50/hari, `kirim_pesan`: 20/hari, `atur_ulang`: 10/hari). |
+
+---
+
+## 6. Pemetaan 5 Layar Frontend ↔ Endpoint (Checklist Implementasi FE)
+
+Gunakan alur ini supaya **UI, Video Demo, dan Live Demo Final** menonjolkan seluruh keunggulan rubrik Guidebook:
+
+1. **Layar 1 — Mulai & Demo 1-Klik (Tanpa Login)**
+   - Saat mount: `ambilTokenSesi()` → `GET /api/rencana` (pulihkan sesi jika sudah ada).
+   - Tombol utama **"Coba Demo Dina & Raka"** → `POST /api/rencana` `{ "contoh": true }` → simpan `rencana.id`, lalu arahkan ke Layar 2/3.
+   - Tombol **"Mulai Rencana Sendiri"** → form singkat (`nama_calon_a`, `nama_calon_b`, `kota_kab`, `target_tamu`) → `POST /api/rencana` `{ "contoh": false, ... }`.
+   - Sediakan **Role Switcher** di topbar (`Dina` / `Raka` / `Keluarga`) yang selalu memanggil ulang `GET /api/rencana/:id?sebagai=<pihak_id>` untuk memperlihatkan pembuktian privasi `batas_rahasia` secara langsung!
+
+2. **Layar 2 — Profil Dana, Target KPR & Ruang Masukan Rahasia**
+   - Form Profil Dana (`PUT /profil`), Form KPR (`PUT /kpr`), Form Pengaturan Pesta & **Tamu Kustom** (`PUT /pesta`), dan Form Masukan Pihak Aktif (`PUT /masukan` — `batas_rahasia` hanya tampil saat peran `calon_a` atau `calon_b`, dengan lencana gembok *"Hanya terlihat oleh kamu & mesin hitung"*).
+   - Tombol **"Cek Kelayakan KPR Subsidi"** → `GET /api/kpr/subsidi`.
+   - Tombol **"Buat Tautan Masukan Keluarga"** → `POST /tautan-keluarga` → halaman publik `/keluarga?kode=...` yang memanggil `POST /api/keluarga/masukan`.
+
+3. **Layar 3 — Analisis Agen, 3 Skenario, Komparasi DP & Gerbang Persetujuan #1**
+   - Tombol **"Jalankan Analisis Agen AI"** → `POST /agen/jalankan` (memicu Agnes AI Native Tool Calling `cari_benturan`, `cek_kpr_subsidi`, `hitung_skenario` lalu berhenti di `MENUNGGU_BATAS`) — atau hitung manual lewat `POST /skenario`.
+   - Tampilkan **3 Kartu Skenario** (otomatis menyesuaikan `target_tamu` kustom!) lengkap dengan:
+     - `detail_hitung.dampak_kausal` (*delta* biaya pesta → tambahan bulan menunda DP KPR),
+     - `detail_hitung.uji_kejut_bunga` (+1% & +2% bunga *floating*),
+     - `detail_hitung.benturan` (tanpa pernah membocorkan angka `batas_rahasia`).
+   - Tampilkan **Tab/Tabel "Mengapa Tidak Cukup Mengecilkan DP?"** → `GET /komparasi-dp` (10% vs 15% vs 20%).
+   - **Gerbang Persetujuan #1 (`batas_pesta`):** Dina & Raka masing-masing klik `Setuju` / `Ubah` (`POST /persetujuan` dengan `objek: "batas_pesta"`, `versi`). Begitu keduanya setuju, status otomatis menjadi `MENYUSUN_PESAN`.
+
+4. **Layar 4 — Vendor Simulasi, Gerbang Persetujuan #2 & Pembongkar Chat Manual**
+   - Tombol **"Minta Agen Susun Draf ke Vendor"** → `POST /agen/jalankan` (berhenti di `MENUNGGU_IZIN_KIRIM`, mengembalikan `draf_pesan` & `kombinasi` vendor). Bisa juga lihat daftar vendor lewat `GET /api/vendor` & buat draf manual via `POST /pesan`.
+   - **Gerbang Persetujuan #2 (`pesan_vendor`):** Tampilkan pratinjau pesan + lencana *"0 data rahasia terkandung"*. Dina & Raka klik `Setuju` (`POST /persetujuan`, `objek: "pesan_vendor"`, `objek_id: pesan.id`, `versi`).
+   - Begitu keduanya setuju, aktifkan tombol **"Kirim ke Vendor Simulasi"** → `POST /api/pesan/:id/kirim` (dengan `Idempotency-Key`). Balasan vendor langsung masuk dan status pindah ke `MEMERIKSA_BIAYA`.
+   - **Tab "Uji dengan Teks Chat Penawaran Sendiri"** (wajib untuk *smoke test* juri!): textarea bebas + pilih kategori & tamu → `POST /penawaran-manual` → langsung tampilkan rincian biaya terbongkar, kutipan verbatim, status anti-*prompt injection* (`terdeteksi_injeksi`), dan `dampak_kpr`!
+
+5. **Layar 5 — Bongkar Biaya Tersembunyi, Susun Ulang, Kunci & Ringkasan Keluarga**
+   - Tombol **"Bongkar Biaya & Susun Ulang Rencana"** → `POST /agen/jalankan` (saat status `MEMERIKSA_BIAYA` → ekstrak kutipan, hitung ulang dampak biaya sebenarnya, pindah ke `MENUNGGU_KUNCI`). Ambil daftar detail penawaran dari `GET /penawaran`.
+   - **Gerbang Persetujuan #3 (`rencana_akhir`):** Dina & Raka klik `Setuju` (`POST /persetujuan`, `objek: "rencana_akhir"`, `versi`), lalu klik **"Kunci Kesepakatan"** (`POST /kunci` `{ versi }`) → status menjadi `TERKUNCI`.
+   - Sediakan tombol **"Buka Versi Baru (Revisi)"** (`POST /buka-versi-baru`), **"Cetak / Lihat Ringkasan Keluarga"** (`GET /ringkasan-keluarga` — siap `window.print()` dengan jaminan 0% `batas_rahasia`), dan **"Atur Ulang Demo"** (`POST /atur-ulang`).
+
+6. **Panel Samping / Drawer Permanen — "Aktivitas Agen AI (Live Tool Calling)"** *(Wajib terlihat di Video Demo Hal. 18!)*
+   - Ambil dari `GET /api/rencana/:id/riwayat-agen` setiap selesai `POST /agen/jalankan`, `POST /kirim`, `POST /penawaran-manual`, atau `POST /kunci`.
+   - Tampilkan `alat`, `sub_tugas`, `durasi_ms`, lencana penyedia (`Agnes AI` / `Gemini` / `Mode Cadangan`), dan status gerbang manusia (*"Berhenti — Menunggu Persetujuan Dina & Raka"*).
+
+---
+
+## 7. Catatan Koordinasi Repo (Aturan Guidebook Hal. 17)
+- Selama pengembangan, `sejalan-fe` dan `sejalan-be` tetap bisa dikembangkan paralel di repo masing-masing.
+- Jika panitia lomba mewajibkan **1 tautan repositori publik** saat pengumpulan 6 Januari 2027, pada 3–4 Januari kita satukan keduanya ke 1 monorepo (`apps/web` & `apps/api`) dengan `README.md` gabungan 9 bagian wajib.
