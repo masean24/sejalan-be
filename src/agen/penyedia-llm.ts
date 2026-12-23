@@ -52,6 +52,18 @@ export interface KlienLlmAbstrak {
     penyediaDipakai: 'agnes' | 'gemini' | 'cadangan_deterministik';
     modeCadangan: boolean;
   }>;
+  susunPesanPersonal?(konteks: {
+    vendorNama: string;
+    kategori: string;
+    kotaKab: string;
+    jumlahTamu: number;
+    syaratWajib: string[];
+    fallback: string;
+  }): Promise<{
+    isi: string;
+    penyediaDipakai: 'agnes' | 'gemini' | 'cadangan_deterministik';
+    modeCadangan: boolean;
+  }>;
   jalankanLoopAlat(opsi: {
     promptSistem: string;
     promptPengguna: string;
@@ -283,6 +295,59 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
         };
       }
     }
+  }
+
+  async susunPesanPersonal(konteks: {
+    vendorNama: string;
+    kategori: string;
+    kotaKab: string;
+    jumlahTamu: number;
+    syaratWajib: string[];
+    fallback: string;
+  }): Promise<{
+    isi: string;
+    penyediaDipakai: 'agnes' | 'gemini' | 'cadangan_deterministik';
+    modeCadangan: boolean;
+  }> {
+    if (!this.aktifkanLoopNative) {
+      return {
+        isi: konteks.fallback,
+        penyediaDipakai: 'cadangan_deterministik',
+        modeCadangan: true,
+      };
+    }
+
+    const promptSistem = `Kamu adalah negosiator pernikahan Sejalan. Tulis 1 pesan WhatsApp singkat (3-5 kalimat, bahasa Indonesia sopan dan jelas) untuk meminta penawaran rinci ke vendor.
+ATURAN MUTLAK:
+1. WAJIB tanyakan rincian biaya tambahan tertulis (pajak, jasa layanan, listrik/genset, lembur, charge vendor luar).
+2. JANGAN PERNAH menyebut nominal anggaran/tabungan/batas dana pasangan!
+3. Kembalikan HANYA teks pesannya saja tanpa pembuka seperti "Berikut pesannya".`;
+
+    const promptPengguna = `Vendor: ${konteks.vendorNama} (${konteks.kategori}, ${konteks.kotaKab})
+Perkiraan tamu: ${konteks.jumlahTamu} tamu
+Hal wajib yang ingin dijaga pasangan/keluarga: ${konteks.syaratWajib.join('; ') || 'tidak ada catatan khusus'}`;
+
+    try {
+      const teks = (await this.pengujiAgnes(promptSistem, promptPengguna, 10_000)).trim();
+      if (teks.length >= 20 && teks.length <= 1800) {
+        return { isi: teks, penyediaDipakai: 'agnes', modeCadangan: false };
+      }
+    } catch {
+      try {
+        const teks = (await this.pengujiGemini(promptSistem, promptPengguna, 10_000)).trim();
+        if (teks.length >= 20 && teks.length <= 1800) {
+          return { isi: teks, penyediaDipakai: 'gemini', modeCadangan: false };
+        }
+      } catch {
+        // fallback di bawah
+      }
+    }
+
+    return {
+      isi: konteks.fallback,
+      penyediaDipakai: 'cadangan_deterministik',
+      modeCadangan: true,
+    };
   }
 
   /**

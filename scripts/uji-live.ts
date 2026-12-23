@@ -143,7 +143,42 @@ async function main() {
       jsonAgen.data?.sub_tugas_dijalankan?.map((s) => `${s.alat}(${s.sumber_pemicu})`),
     );
 
-    // 6. Uji Fitur Baru Live: komparasi-dp, ringkasan-keluarga, penawaran-manual, & kirim pesan (data/balasan-vendor)
+    // 6. Uji Fitur Baru Live: katalog rumah, komparasi 4 skema, Ko-Pilot Agnes AI, komparasi-dp, ringkasan-keluarga, penawaran-manual, & HITL
+    const resKatalog = await kirim('/api/rumah/katalog?kota_kab=Kota%20Depok&kondisi=rumah_second');
+    const jsonKatalog = (await resKatalog.json()) as { data?: { jumlah?: number } };
+    console.log('8.0 GET /api/rumah/katalog (Depok second) =>', resKatalog.status, 'jumlah:', jsonKatalog.data?.jumlah);
+
+    const resSkemaRumah = await kirim(`/api/rencana/${rencanaId}/komparasi-skema-rumah`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    console.log('8.1 GET /komparasi-skema-rumah =>', resSkemaRumah.status);
+
+    const resTanya = await kirim(`/api/rencana/${rencanaId}/agen/tanya`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        pertanyaan:
+          'Kalau kami ga mau KPR, maunya beli rumah second tipe 45/72 di Depok secara cash bertahap 36 bulan atau tunai gimana hitungannya?',
+      }),
+    });
+    const jsonTanya = (await resTanya.json()) as {
+      data?: {
+        penyedia_ai?: string;
+        alat_dipanggil?: Array<{ alat: string; sumber_pemicu: string }>;
+        aksi_disarankan?: Array<{ id: string }>;
+      };
+    };
+    console.log(
+      '8.2 POST /agen/tanya (Ko-Pilot Agnes AI) =>',
+      resTanya.status,
+      'penyedia:',
+      jsonTanya.data?.penyedia_ai,
+      'alat:',
+      jsonTanya.data?.alat_dipanggil?.map((a) => `${a.alat}(${a.sumber_pemicu})`),
+      'aksi:',
+      jsonTanya.data?.aksi_disarankan?.map((a) => a.id),
+    );
+
     const resDp = await kirim(`/api/rencana/${rencanaId}/komparasi-dp`, {
       headers: { Authorization: `Bearer ${token}` },
     });

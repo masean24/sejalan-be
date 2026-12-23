@@ -16,8 +16,21 @@ export type StatusRencana = (typeof STATUS_RENCANA)[number];
 export const PERAN_PIHAK = ['calon_a', 'calon_b', 'keluarga'] as const;
 export type PeranPihak = (typeof PERAN_PIHAK)[number];
 
-export const JENIS_KPR = ['biasa', 'subsidi'] as const;
+export const JENIS_KPR = [
+  'biasa',
+  'subsidi',
+  'cash_keras',
+  'cash_bertahap',
+] as const;
 export type JenisKpr = (typeof JENIS_KPR)[number];
+
+export const KONDISI_RUMAH = [
+  'baru_developer',
+  'rumah_jadi',
+  'rumah_second',
+  'indent',
+] as const;
+export type KondisiRumah = (typeof KONDISI_RUMAH)[number];
 
 export const KATEGORI_VENDOR = [
   'gedung',
@@ -102,6 +115,7 @@ export class GalatAplikasi extends Error {
 export const statusRencanaSchema = z.enum(STATUS_RENCANA);
 export const peranPihakSchema = z.enum(PERAN_PIHAK);
 export const jenisKprSchema = z.enum(JENIS_KPR);
+export const kondisiRumahSchema = z.enum(KONDISI_RUMAH);
 export const kategoriVendorSchema = z.enum(KATEGORI_VENDOR);
 export const statusDataSchema = z.enum(STATUS_DATA);
 export const objekSetujuSchema = z.enum(OBJEK_SETUJU);

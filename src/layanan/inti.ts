@@ -1,5 +1,15 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { KlienLlmAbstrak } from '../agen/penyedia-llm.js';
+import {
+  cariKatalogRumah as cariKatalogRumahCsv,
+  type FilterKatalogRumah,
+} from '../basisdata/rumah-csv.js';
+import {
+  bandingkanSkemaHunian,
+  cariSolusiKompromi,
+  hitungPembelianRumah,
+  hitungSkorTransparansiVendor,
+} from '../hitung/hunian.js';
 import { hitungKpr } from '../hitung/kpr.js';
 import {
   hitungBiayaPesta,
@@ -22,7 +32,9 @@ import type {
 import {
   formatRupiah,
   GalatAplikasi,
+  type JenisKpr,
   type KategoriVendor,
+  type KondisiRumah,
   type StatusRencana,
 } from '../kontrak/umum.js';
 import { buatBalasanVendorSimulasi } from '../vendor-simulasi/pemuat.js';
@@ -123,10 +135,14 @@ export function dataContohDemoPrd(): Parameters<AntarmukaPenyimpanan['buatRencan
     },
     rencana_kpr: {
       jenis: 'biasa',
+      kondisi_rumah: 'rumah_jadi',
+      tipe_rumah: '45/72',
       harga_rumah: 500_000_000,
       biaya_awal: 30_000_000,
+      biaya_renovasi: 0,
       uang_muka_bp: 2000,
       tenor_tahun: 20,
+      tenor_bulan: null,
       bunga_promo_bp: 700,
       lama_promo_tahun: 3,
       bunga_lanjut_bp: 1100,
@@ -281,19 +297,52 @@ export class LayananSejalan {
 
     const profil = rencana.profil_dana;
     const kpr = rencana.rencana_kpr;
-    const uangMuka = hitungPersenBasisPoin(kpr.harga_rumah, kpr.uang_muka_bp);
-    const pinjaman = Math.max(0, kpr.harga_rumah - uangMuka);
+    const biayaAwalEfektif = kpr.biaya_awal + (kpr.biaya_renovasi ?? 0);
+    const uangMukaBpEfektif = kpr.jenis === 'cash_keras' ? 10_000 : kpr.uang_muka_bp;
 
-    const hasilKpr = hitungKpr({
-      pinjaman,
+    const acuanHunian = hitungPembelianRumah({
+      jenis: kpr.jenis,
+      kondisiRumah: kpr.kondisi_rumah ?? 'baru_developer',
+      tipeRumah: kpr.tipe_rumah ?? '45/72',
+      hargaRumah: kpr.harga_rumah,
+      biayaAwal: kpr.biaya_awal,
+      biayaRenovasi: kpr.biaya_renovasi ?? 0,
+      uangMukaBp: kpr.uang_muka_bp,
       tenorTahun: kpr.tenor_tahun,
+      tenorBulan: kpr.tenor_bulan ?? null,
       bungaPromoBp: kpr.bunga_promo_bp,
       lamaPromoTahun: kpr.lama_promo_tahun,
       bungaLanjutBp: kpr.bunga_lanjut_bp,
+      batasRasioBp: kpr.batas_rasio_bp,
+      tabungan: profil.tabungan,
+      danaDarurat: profil.dana_darurat,
+      setoranBulanan: profil.setoran_bulanan,
       gajiGabungan: profil.gaji_gabungan,
       cicilanLain: profil.cicilan_lain,
-      batasRasioBp: kpr.batas_rasio_bp,
+      biayaPesta: 0,
+      batasTungguBulan: rencana.batas_tunggu_bulan,
     });
+
+    const hasilKpr = {
+      pinjaman: acuanHunian.pinjaman,
+      tenorBulan: acuanHunian.tenorBulan,
+      lamaPromoBulan: kpr.jenis === 'biasa' ? Math.min(kpr.lama_promo_tahun * 12, acuanHunian.tenorBulan) : acuanHunian.tenorBulan,
+      cicilanAwal: acuanHunian.cicilanAwal,
+      sisaPinjamanSetelahPromo: acuanHunian.pinjaman,
+      cicilanLanjut: acuanHunian.cicilanLanjut,
+      rasioAwalBp: acuanHunian.rasioAwalBp,
+      rasioLanjutBp: acuanHunian.rasioLanjutBp,
+      batasRasioBp: acuanHunian.batasRasioBp,
+      lewatBatasRasio: acuanHunian.lewatBatasRasio,
+      ujiKejutBunga: acuanHunian.ujiKejutBunga,
+      peringatan: acuanHunian.peringatan,
+      jenis: acuanHunian.jenis,
+      labelSkema: acuanHunian.labelSkema,
+      kondisiRumah: acuanHunian.kondisiRumah,
+      tipeRumah: acuanHunian.tipeRumah,
+      totalBayarEstimasi: acuanHunian.totalBayarEstimasi,
+      totalBungaEstimasi: acuanHunian.totalBungaEstimasi,
+    };
 
     const pakaiRincianTerstruktur =
       input.persen_pajak_bp > 0 ||
@@ -333,8 +382,8 @@ export class LayananSejalan {
         danaDarurat: profil.dana_darurat,
         setoranBulanan: profil.setoran_bulanan,
         hargaRumah: kpr.harga_rumah,
-        uangMukaBp: kpr.uang_muka_bp,
-        biayaAwal: kpr.biaya_awal,
+        uangMukaBp: uangMukaBpEfektif,
+        biayaAwal: biayaAwalEfektif,
         biayaPesta: biayaBrosur,
         batasTungguBulan: rencana.batas_tunggu_bulan,
       });
@@ -343,8 +392,8 @@ export class LayananSejalan {
         danaDarurat: profil.dana_darurat,
         setoranBulanan: profil.setoran_bulanan,
         hargaRumah: kpr.harga_rumah,
-        uangMukaBp: kpr.uang_muka_bp,
-        biayaAwal: kpr.biaya_awal,
+        uangMukaBp: uangMukaBpEfektif,
+        biayaAwal: biayaAwalEfektif,
         biayaPesta: biayaSebenarnya,
         batasTungguBulan: rencana.batas_tunggu_bulan,
       });
@@ -512,6 +561,221 @@ export class LayananSejalan {
     };
   }
 
+  cariKatalogRumah(filter: FilterKatalogRumah) {
+    return cariKatalogRumahCsv(filter);
+  }
+
+  /**
+   * Fitur Baru: Komparasi 4 Cara Beli Rumah (KPR Komersial vs KPR Subsidi FLPP vs Cash Bertahap vs Cash Keras)
+   * termasuk dukungan rumah baru developer, rumah jadi, rumah second (+ renovasi), dan indent.
+   */
+  async komparasiSkemaHunian(
+    akses: KonteksAkses,
+    rencanaId: string,
+    opsi: {
+      biaya_pesta?: number;
+      harga_rumah?: number;
+      kondisi_rumah?: KondisiRumah;
+      tenor_cash_bertahap_bulan?: number;
+    } = {},
+  ) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    if (!rencana.profil_dana || !rencana.rencana_kpr) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        'Isi profil dana dan rencana hunian terlebih dahulu.',
+        400,
+      );
+    }
+
+    const profil = rencana.profil_dana;
+    const kpr = rencana.rencana_kpr;
+    const hargaRumah = opsi.harga_rumah ?? kpr.harga_rumah;
+    const kondisiRumah: KondisiRumah =
+      opsi.kondisi_rumah ?? kpr.kondisi_rumah ?? 'baru_developer';
+    const biayaPestaAcuan =
+      opsi.biaya_pesta ??
+      hitungBiayaPesta({
+        jumlahTamu: rencana.target_tamu,
+        hargaPerTamu: rencana.harga_per_tamu,
+        kebutuhanLain: rencana.kebutuhan_lain,
+      });
+
+    const perbandingan = bandingkanSkemaHunian({
+      hargaRumah,
+      kondisiRumah,
+      tipeRumah: kpr.tipe_rumah ?? '45/72',
+      biayaAwal: kpr.biaya_awal,
+      biayaRenovasi: kpr.biaya_renovasi ?? 0,
+      uangMukaBpSaatIni: kpr.uang_muka_bp,
+      tenorTahunKpr: kpr.tenor_tahun,
+      bungaPromoBp: kpr.bunga_promo_bp,
+      lamaPromoTahun: kpr.lama_promo_tahun,
+      bungaLanjutBp: kpr.bunga_lanjut_bp,
+      batasRasioBp: kpr.batas_rasio_bp,
+      tenorCashBertahapBulan: opsi.tenor_cash_bertahap_bulan ?? kpr.tenor_bulan ?? 36,
+      tabungan: profil.tabungan,
+      danaDarurat: profil.dana_darurat,
+      setoranBulanan: profil.setoran_bulanan,
+      gajiGabungan: profil.gaji_gabungan,
+      cicilanLain: profil.cicilan_lain,
+      biayaPesta: biayaPestaAcuan,
+      batasTungguBulan: rencana.batas_tunggu_bulan,
+    });
+
+    const rekomendasiTerbaik =
+      perbandingan.find((p) => p.layak_keseluruhan) ??
+      [...perbandingan].sort(
+        (a, b) => (a.bulan_menunggu ?? 999) - (b.bulan_menunggu ?? 999),
+      )[0];
+
+    return {
+      rencana_id: rencanaId,
+      kota_kab: rencana.kota_kab,
+      harga_rumah: hargaRumah,
+      kondisi_rumah: kondisiRumah,
+      tipe_rumah: kpr.tipe_rumah ?? '45/72',
+      biaya_renovasi: kpr.biaya_renovasi ?? 0,
+      biaya_pesta_acuan: biayaPestaAcuan,
+      rekomendasi_terbaik: rekomendasiTerbaik?.jenis ?? 'biasa',
+      perbandingan,
+    };
+  }
+
+  /**
+   * Fitur Baru: Goal-Seeking Solver untuk Agen Penjaga Hunian & Ko-Pilot What-If.
+   */
+  async cariSolusiKompromiRencana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    opsi: {
+      target_tamu?: number;
+      batas_tunggu_bulan?: number;
+      harga_rumah?: number;
+      jenis_hunian?: JenisKpr;
+      persen_pajak_bp?: number;
+      biaya_tetap_tambahan?: number;
+      biaya_lembur?: number;
+    } = {},
+  ) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    if (!rencana.profil_dana || !rencana.rencana_kpr) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        'Isi profil dana dan rencana hunian terlebih dahulu.',
+        400,
+      );
+    }
+
+    const profil = rencana.profil_dana;
+    const kpr = rencana.rencana_kpr;
+
+    return cariSolusiKompromi({
+      tabungan: profil.tabungan,
+      danaDarurat: profil.dana_darurat,
+      setoranBulanan: profil.setoran_bulanan,
+      gajiGabungan: profil.gaji_gabungan,
+      cicilanLain: profil.cicilan_lain,
+      jenisHunian: opsi.jenis_hunian ?? kpr.jenis,
+      hargaRumah: opsi.harga_rumah ?? kpr.harga_rumah,
+      biayaAwal: kpr.biaya_awal,
+      biayaRenovasi: kpr.biaya_renovasi ?? 0,
+      uangMukaBp: kpr.uang_muka_bp,
+      tenorTahun: kpr.tenor_tahun,
+      tenorBulan: kpr.tenor_bulan ?? null,
+      bungaPromoBp: kpr.bunga_promo_bp,
+      lamaPromoTahun: kpr.lama_promo_tahun,
+      bungaLanjutBp: kpr.bunga_lanjut_bp,
+      batasRasioBp: kpr.batas_rasio_bp,
+      targetTamuSaatIni: opsi.target_tamu ?? rencana.target_tamu,
+      hargaPerTamu: rencana.harga_per_tamu,
+      kebutuhanLain: rencana.kebutuhan_lain,
+      persenPajakBp: opsi.persen_pajak_bp ?? 0,
+      biayaTetapTambahan: opsi.biaya_tetap_tambahan ?? 0,
+      biayaLembur: opsi.biaya_lembur ?? 0,
+      batasTungguBulan: opsi.batas_tunggu_bulan ?? rencana.batas_tunggu_bulan,
+    });
+  }
+
+  /**
+   * Fitur Baru: Audit Skor Transparansi Vendor & Draf Balasan Negosiasi WA (bebas batas_rahasia).
+   */
+  async auditPenawaranDanNegosiasi(
+    akses: KonteksAkses,
+    rencanaId: string,
+    opsi: {
+      penawaran_id?: string;
+      nada?: 'sopan_tegas' | 'hemat_maksimal' | 'minta_rincian';
+    } = {},
+  ) {
+    const daftar = await this.penyimpanan.ambilDaftarPenawaran(akses, rencanaId);
+    const target = opsi.penawaran_id
+      ? daftar.find((p) => p.id === opsi.penawaran_id)
+      : daftar[0];
+
+    if (!target) {
+      return {
+        ada_penawaran: false,
+        pesan: 'Belum ada penawaran vendor pada rencana ini.',
+        skor_transparansi: null,
+        draf_balasan_wa: null,
+      };
+    }
+
+    const deteksiLokal = ekstrakBiayaDeterministik(target.isi_asli, 300);
+    const skor = hitungSkorTransparansiVendor({
+      biaya: target.biaya,
+      terdeteksiInjeksi: deteksiLokal.terdeteksiInjeksi,
+      vendorPenuh: deteksiLokal.vendorPenuh,
+    });
+
+    const nada = opsi.nada ?? 'sopan_tegas';
+    const pembuka =
+      nada === 'hemat_maksimal'
+        ? `Halo tim ${target.vendor_nama}, terima kasih atas penawarannya. Kami tertarik lanjut, namun ingin memastikan anggaran tetap efisien.`
+        : nada === 'minta_rincian'
+          ? `Halo tim ${target.vendor_nama}, terima kasih penawarannya. Sebelum kami putuskan, mohon bantu perjelas rincian tertulis berikut ya:`
+          : `Halo tim ${target.vendor_nama}, terima kasih atas penawaran detailnya. Kami berminat bekerja sama, namun ada beberapa komponen tambahan yang perlu kami pastikan secara tertulis:`;
+
+    const poinList = [
+      ...skor.pertanyaan_wajib,
+      ...(skor.total_biaya_tambahan > 0
+        ? [
+            `Apakah biaya tambahan sebesar ${formatRupiah(skor.total_biaya_tambahan)} bisa diringkas atau dijadikan paket all-in tanpa biaya tak terduga di hari-H?`,
+          ]
+        : []),
+    ];
+
+    const penutup =
+      nada === 'hemat_maksimal'
+        ? 'Jika ada opsi penyesuaian harga atau penghapusan biaya tambahan/lembur, mohon infokan agar bisa segera kami putuskan bersama pasangan. Terima kasih!'
+        : 'Mohon konfirmasi tertulis untuk poin-poin di atas agar kami dapat memfinalisasi keputusan bersama pasangan. Terima kasih banyak!';
+
+    const drafBalasanWa = [
+      pembuka,
+      ...poinList.map((p, idx) => `${idx + 1}. ${p}`),
+      penutup,
+    ].join('\n');
+
+    return {
+      ada_penawaran: true,
+      penawaran_id: target.id,
+      vendor_nama: target.vendor_nama,
+      kategori: target.kategori,
+      terdeteksi_injeksi: deteksiLokal.terdeteksiInjeksi,
+      vendor_penuh: deteksiLokal.vendorPenuh,
+      skor_transparansi: skor,
+      nada,
+      draf_balasan_wa: drafBalasanWa,
+    };
+  }
+
   /**
    * Fitur Baru (F13 PRD): Ringkasan Keluarga siap cetak/PDF.
    * Dijamin 0% `batas_rahasia` (selalu melewati `tampilanUntuk(rencana, null)`).
@@ -605,35 +869,36 @@ export class LayananSejalan {
       };
     }
 
-    const hasilPesta = hitungSkenarioPesta({
-      tabungan: profil.tabungan,
-      danaDarurat: profil.dana_darurat,
-      setoranBulanan: profil.setoran_bulanan,
+    const hasilHunian = hitungPembelianRumah({
+      jenis: kpr.jenis,
+      kondisiRumah: kpr.kondisi_rumah ?? 'baru_developer',
+      tipeRumah: kpr.tipe_rumah ?? '45/72',
       hargaRumah: kpr.harga_rumah,
-      uangMukaBp: kpr.uang_muka_bp,
       biayaAwal: kpr.biaya_awal,
-      biayaPesta,
-      batasTungguBulan: rencana.batas_tunggu_bulan,
-    });
-    const uangMuka = hitungPersenBasisPoin(kpr.harga_rumah, kpr.uang_muka_bp);
-    const hasilKpr = hitungKpr({
-      pinjaman: Math.max(0, kpr.harga_rumah - uangMuka),
+      biayaRenovasi: kpr.biaya_renovasi ?? 0,
+      uangMukaBp: kpr.uang_muka_bp,
       tenorTahun: kpr.tenor_tahun,
+      tenorBulan: kpr.tenor_bulan ?? null,
       bungaPromoBp: kpr.bunga_promo_bp,
       lamaPromoTahun: kpr.lama_promo_tahun,
       bungaLanjutBp: kpr.bunga_lanjut_bp,
+      batasRasioBp: kpr.batas_rasio_bp,
+      tabungan: profil.tabungan,
+      danaDarurat: profil.dana_darurat,
+      setoranBulanan: profil.setoran_bulanan,
       gajiGabungan: profil.gaji_gabungan,
       cicilanLain: profil.cicilan_lain,
-      batasRasioBp: kpr.batas_rasio_bp,
+      biayaPesta,
+      batasTungguBulan: rencana.batas_tunggu_bulan,
     });
 
     const benturan = cariBenturanTanpaBocorkanRahasia({
       pihak: rencana.pihak,
       biayaPesta,
-      sanggupDibayar: hasilPesta.sanggupDibayar,
-      bulanMenunggu: hasilPesta.bulanMenunggu,
+      sanggupDibayar: hasilHunian.hasilPesta.sanggupDibayar,
+      bulanMenunggu: hasilHunian.hasilPesta.bulanMenunggu,
       batasTungguBulan: rencana.batas_tunggu_bulan,
-      lewatBatasRasioKpr: hasilKpr.lewatBatasRasio,
+      lewatBatasRasioKpr: hasilHunian.lewatBatasRasio,
     });
 
     return { rencana_id: rencanaId, biaya_acuan: biayaPesta, benturan };
@@ -1007,6 +1272,16 @@ export class LayananSejalan {
       mode_cadangan: hasilEkstrak.modeCadangan,
     });
 
+    const skorTransparansi = hitungSkorTransparansiVendor({
+      biaya: biayaTersimpan,
+      terdeteksiInjeksi: hasilEkstrak.terdeteksiInjeksi,
+      vendorPenuh: hasilEkstrak.vendorPenuh,
+    });
+    const auditNegosiasi = await this.auditPenawaranDanNegosiasi(akses, rencanaId, {
+      penawaran_id: penawaran.id,
+      nada: 'sopan_tegas',
+    });
+
     return {
       penawaran: { ...penawaran, biaya: biayaTersimpan },
       penyedia_ai: hasilEkstrak.penyediaDipakai,
@@ -1015,6 +1290,8 @@ export class LayananSejalan {
       terdeteksi_injeksi: hasilEkstrak.terdeteksiInjeksi,
       total_biaya_terbongkar: totalTerbongkar,
       dampak_kpr: dampakKpr,
+      skor_transparansi: skorTransparansi,
+      draf_balasan_wa: auditNegosiasi.draf_balasan_wa,
     };
   }
 

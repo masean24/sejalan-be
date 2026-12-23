@@ -1,4 +1,4 @@
-import type { PeranPihak } from '../kontrak/umum.js';
+import type { JenisKpr, KondisiRumah, PeranPihak } from '../kontrak/umum.js';
 
 export interface DataPihakLengkap {
   id: string;
@@ -47,11 +47,15 @@ export interface RencanaLengkapInternal {
     cicilan_lain: number;
   } | null;
   rencana_kpr: {
-    jenis: 'biasa' | 'subsidi';
+    jenis: JenisKpr;
+    kondisi_rumah?: KondisiRumah;
+    tipe_rumah?: string;
     harga_rumah: number;
     biaya_awal: number;
+    biaya_renovasi?: number;
     uang_muka_bp: number;
     tenor_tahun: number;
+    tenor_bulan?: number | null;
     bunga_promo_bp: number;
     lama_promo_tahun: number;
     bunga_lanjut_bp: number;

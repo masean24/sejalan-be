@@ -2,6 +2,7 @@ import type {
   JenisKpr,
   KategoriVendor,
   Keputusan,
+  KondisiRumah,
   ObjekSetuju,
   PeranPihak,
   StatusData,
@@ -125,10 +126,14 @@ export interface AntarmukaPenyimpanan {
       };
       rencana_kpr?: {
         jenis: JenisKpr;
+        kondisi_rumah?: KondisiRumah;
+        tipe_rumah?: string;
         harga_rumah: number;
         biaya_awal: number;
+        biaya_renovasi?: number;
         uang_muka_bp: number;
         tenor_tahun: number;
+        tenor_bulan?: number | null;
         bunga_promo_bp: number;
         lama_promo_tahun: number;
         bunga_lanjut_bp: number;
@@ -179,10 +184,14 @@ export interface AntarmukaPenyimpanan {
     rencanaId: string,
     kpr: {
       jenis: JenisKpr;
+      kondisi_rumah?: KondisiRumah;
+      tipe_rumah?: string;
       harga_rumah: number;
       biaya_awal: number;
+      biaya_renovasi?: number;
       uang_muka_bp: number;
       tenor_tahun: number;
+      tenor_bulan?: number | null;
       bunga_promo_bp: number;
       lama_promo_tahun: number;
       bunga_lanjut_bp: number;

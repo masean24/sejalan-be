@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
+import { streamSSE } from 'hono/streaming';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { PengaturAgenSejalan } from './agen/pengatur.js';
 import { PenyediaLlmGanda, type KlienLlmAbstrak } from './agen/penyedia-llm.js';
@@ -19,6 +20,7 @@ import {
   jalankanAgenSchema,
   kirimMasukanKeluargaSchema,
   komparasiDpQuerySchema,
+  komparasiSkemaRumahQuerySchema,
   kunciRencanaSchema,
   masukanPihakSchema,
   penawaranManualSchema,
@@ -26,7 +28,9 @@ import {
   persetujuanSchema,
   profilDanaSchema,
   queryHargaSchema,
+  queryKatalogRumahSchema,
   rencanaKprSchema,
+  tanyaAgenSchema,
 } from './kontrak/api.js';
 import { GalatAplikasi, uuidSchema } from './kontrak/umum.js';
 import { LayananSejalan } from './layanan/inti.js';
@@ -102,9 +106,10 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   app.get('/', (c) =>
     sukses(c, {
       layanan: 'Sejalan Backend API',
-      versi_aplikasi: '0.2.0',
+      versi_aplikasi: '0.3.0',
       kesehatan: '/api/kesehatan',
       kontrak: '/api/kontrak',
+      katalog_rumah: '/api/rumah/katalog',
     }),
   );
 
@@ -112,7 +117,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     const db = await penyimpanan.cekKesehatan();
     const muatan = {
       status: db.ok ? 'sehat' : 'terganggu',
-      versi_aplikasi: '0.2.0',
+      versi_aplikasi: '0.3.0',
       basisdata: db,
       waktu: new Date().toISOString(),
     };
@@ -132,6 +137,13 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
 
   app.get('/api/kontrak', (c) => sukses(c, eksporKontrakJsonSchema()));
 
+  // Katalog rentang harga tipe rumah Jabodetabek (publik & bebas dipakai dengan/tanpa token)
+  app.get('/api/rumah/katalog', (c) => {
+    const query = parseDenganSkema(c.req.query(), queryKatalogRumahSchema);
+    const hasil = layanan.cariKatalogRumah(query);
+    return sukses(c, hasil);
+  });
+
   // Endpoint masukan keluarga via tautan hash sekali pakai (tanpa login)
   app.post('/api/keluarga/masukan', async (c) => {
     const body = await bacaJsonValid(c, kirimMasukanKeluargaSchema);
@@ -147,6 +159,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   const jalurPublik = new Set([
     '/api/kesehatan',
     '/api/kontrak',
+    '/api/rumah/katalog',
     '/api/keluarga/masukan',
   ]);
 
@@ -237,6 +250,13 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     const id = parseDenganSkema(c.req.param('id'), uuidSchema);
     const query = parseDenganSkema(c.req.query(), komparasiDpQuerySchema);
     const hasil = await layanan.komparasiUangMuka(c.get('akses'), id, query);
+    return sukses(c, hasil);
+  });
+
+  app.get('/api/rencana/:id/komparasi-skema-rumah', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    const query = parseDenganSkema(c.req.query(), komparasiSkemaRumahQuerySchema);
+    const hasil = await layanan.komparasiSkemaHunian(c.get('akses'), id, query);
     return sukses(c, hasil);
   });
 
@@ -336,12 +356,87 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     return sukses(c, hasil);
   });
 
-  // 9. Endpoint Agen AI & Panel Jejak Tool Calling (Guidebook Hal. 7 & 18)
+  // 9. Endpoint Agen AI (Dewan 3 Sub-Agen, Live SSE Streaming, Ko-Pilot What-If & Panel Jejak Tool Calling)
   app.post('/api/rencana/:id/agen/jalankan', async (c) => {
     const id = parseDenganSkema(c.req.param('id'), uuidSchema);
     const body = await bacaJsonValid(c, jalankanAgenSchema);
     const hasil = await agen.jalankanLangkah(c.get('akses'), id, body);
     return sukses(c, hasil);
+  });
+
+  app.post('/api/rencana/:id/agen/stream', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    const body = await bacaJsonValid(c, jalankanAgenSchema);
+    const akses = c.get('akses');
+
+    return streamSSE(c, async (stream) => {
+      let nomorAcara = 0;
+      try {
+        await agen.jalankanLangkah(akses, id, body, async (acara) => {
+          nomorAcara += 1;
+          await stream.writeSSE({
+            id: String(nomorAcara),
+            event: acara.tipe,
+            data: JSON.stringify(acara.data),
+          });
+        });
+      } catch (err) {
+        const muatanGalat =
+          err instanceof GalatAplikasi
+            ? { ok: false, kode: err.kode, pesan: err.message }
+            : {
+                ok: false,
+                kode: 'KESALAHAN_SERVER',
+                pesan: 'Terjadi kendala saat menjalankan agen.',
+              };
+        await stream.writeSSE({
+          id: String(nomorAcara + 1),
+          event: 'galat',
+          data: JSON.stringify(muatanGalat),
+        });
+      }
+    });
+  });
+
+  app.post('/api/rencana/:id/agen/tanya', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    const body = await bacaJsonValid(c, tanyaAgenSchema);
+    const hasil = await agen.tanyaKopilot(c.get('akses'), id, body);
+    return sukses(c, hasil);
+  });
+
+  app.post('/api/rencana/:id/agen/tanya/stream', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    const body = await bacaJsonValid(c, tanyaAgenSchema);
+    const akses = c.get('akses');
+
+    return streamSSE(c, async (stream) => {
+      let nomorAcara = 0;
+      try {
+        await agen.tanyaKopilot(akses, id, body, async (acara) => {
+          nomorAcara += 1;
+          await stream.writeSSE({
+            id: String(nomorAcara),
+            event: acara.tipe,
+            data: JSON.stringify(acara.data),
+          });
+        });
+      } catch (err) {
+        const muatanGalat =
+          err instanceof GalatAplikasi
+            ? { ok: false, kode: err.kode, pesan: err.message }
+            : {
+                ok: false,
+                kode: 'KESALAHAN_SERVER',
+                pesan: 'Terjadi kendala pada Ko-Pilot agen.',
+              };
+        await stream.writeSSE({
+          id: String(nomorAcara + 1),
+          event: 'galat',
+          data: JSON.stringify(muatanGalat),
+        });
+      }
+    });
   });
 
   app.get('/api/rencana/:id/riwayat-agen', async (c) => {

@@ -1,7 +1,7 @@
 # Panduan Integrasi & Handoff Backend → Frontend (`sejalan-be` → `sejalan-fe`)
 
-- **Tanggal Pembaruan:** 22 Desember 2026
-- **Status Backend:** **LIVE & SIAP PAKAI 100%** (Kontrak API **v1.1.0**, 28 endpoint aktif & lolos uji *end-to-end*)
+- **Tanggal Pembaruan:** 23 Desember 2026
+- **Status Backend:** **LIVE & SIAP PAKAI 100%** (Kontrak API **v2.0.0**, **33 endpoint** aktif — termasuk **Dewan 3 Sub-Agen**, **Live SSE Streaming**, **Ko-Pilot What-If & Negosiasi**, **Self-Correction Loop**, serta **Opsi Hunian Fleksibel + Katalog Rumah Jabodetabek**)
 - **Base URL Produksi (Publik, Region Singapore `sin1`):** `https://sejalan-be.vercel.app`
   - Cek Kesehatan: `GET https://sejalan-be.vercel.app/api/kesehatan`
   - JSON Schema Otomatis (Zod): `GET https://sejalan-be.vercel.app/api/kontrak`
@@ -150,7 +150,8 @@ stateDiagram-v2
 | --- | --- | --- | --- | --- |
 | `GET` | `/` | Info layanan | — | `{ layanan, versi_aplikasi, kesehatan, kontrak }` |
 | `GET` | `/api/kesehatan` | Cek server & DB Supabase | — | `{ status: "sehat", versi_aplikasi, basisdata: { ok, sumber }, waktu }` |
-| `GET` | `/api/kontrak` | JSON Schema otomatis (Zod) | — | `{ versi_kontrak: "1.1.0", endpoint: { ... } }` |
+| `GET` | `/api/kontrak` | JSON Schema otomatis (Zod) | — | `{ versi_kontrak: "2.0.0", endpoint: { ... } }` |
+| `GET` | `/api/rumah/katalog` | Katalog rentang harga tipe rumah Jabodetabek (34 opsi, 9 kota/kab) | Query opsional: `?kota_kab=Kota Depok&kondisi=rumah_second&tipe_rumah=45/72&harga_maks=700000000&skema=cash_bertahap&kamar_tidur_min=2` | `{ status_ketersediaan, jumlah, ringkasan_rentang: { harga_terendah, harga_tertinggi, daftar_kota_tersedia[], daftar_tipe_tersedia[] }, daftar: [{ kota_kab, kecamatan_contoh, tipe_rumah, luas_bangunan_m2, luas_tanah_m2, kamar_tidur, kamar_mandi, kondisi, harga_min, harga_maks, estimasi_biaya_awal_bp, estimasi_renovasi_min, cocok_skema[], status, catatan }] }` |
 | `POST` | `/api/keluarga/masukan` | Keluarga isi masukan via kode tautan tanpa login | `{ kode, wajib: string[], bisa_ditawar: string[] }` | `{ pihak_id, nama, tersimpan: true }` |
 
 ---
@@ -164,7 +165,7 @@ stateDiagram-v2
 | `GET` | `/api/rencana/:id` | Ambil detail rencana (tersaring privasi) | Query: `?sebagai=<pihak_id>` | Mengembalikan `id, status, versi, kota_kab, target_tamu, harga_per_tamu, kebutuhan_lain, batas_tunggu_bulan, jumlah_susun_ulang, sebagai_pihak_id, pihak[], profil_dana, rencana_kpr, skenario[], persetujuan[], pesan_vendor[]`. `batas_rahasia` hanya muncul untuk `sebagai`. |
 | `PUT` | `/api/rencana/:id/pesta` | Ubah **jumlah tamu kustom (0–5000)** & parameter pesta | `{ target_tamu: int, harga_per_tamu: int, kebutuhan_lain: int, kota_kab?: string, batas_tunggu_bulan?: int }` | Otomatis naikkan `versi`. Mengembalikan objek rencana terbaru. |
 | `PUT` | `/api/rencana/:id/profil` | Simpan profil keuangan pasangan | `{ tabungan, dana_darurat, setoran_bulanan, gaji_gabungan, cicilan_lain }` *(semua integer rupiah)* | Otomatis naikkan `versi`. |
-| `PUT` | `/api/rencana/:id/kpr` | Simpan rencana KPR rumah pertama | `{ jenis: "biasa"|"subsidi", harga_rumah, biaya_awal, uang_muka_bp, tenor_tahun, bunga_promo_bp, lama_promo_tahun, bunga_lanjut_bp, batas_rasio_bp? }` | Otomatis naikkan `versi`. Default `batas_rasio_bp = 3000` (30%). |
+| `PUT` | `/api/rencana/:id/kpr` | Simpan rencana hunian (**KPR Biasa, KPR Subsidi, Cash Bertahap 0% bunga, atau Cash Keras**) + kondisi & tipe rumah | `{ jenis: "biasa"|"subsidi"|"cash_bertahap"|"cash_keras", kondisi_rumah?: "baru_developer"|"rumah_jadi"|"rumah_second"|"indent", tipe_rumah?: string, harga_rumah, biaya_awal, biaya_renovasi?, uang_muka_bp?, tenor_tahun?, tenor_bulan?: int|null, bunga_promo_bp?, lama_promo_tahun?, bunga_lanjut_bp?, batas_rasio_bp? }` | Otomatis naikkan `versi`. Untuk `rumah_second`, isi `biaya_renovasi`; untuk `cash_bertahap`, isi `tenor_bulan` (mis. `36`). |
 | `PUT` | `/api/rencana/:id/masukan` | Simpan keinginan wajib, bisa ditawar & batas rahasia 1 pihak | `{ pihak_id, wajib: string[], bisa_ditawar: string[], batas_rahasia?: int|null }` | `keluarga` otomatis diabaikan/null `batas_rahasia`-nya. Otomatis naikkan `versi`. |
 | `POST` | `/api/rencana/:id/tautan-keluarga` | Buat kode tautan masukan keluarga | `{ nama?: string, masa_berlaku_jam?: 1..168 }` | `201`: `{ pihak_id, nama, kode, berlaku_sampai, catatan }`. FE dapat membuat URL misal `${origin}/keluarga?kode=${kode}` (kode mentah hanya dikirim 1x). |
 | `POST` | `/api/rencana/:id/atur-ulang` | Reset demo ke kondisi awal Dina & Raka | `{}` | Mengembalikan rencana demo baru (tersaring untuk `calon_a`). Kuota: 10x/hari. |
@@ -177,6 +178,7 @@ stateDiagram-v2
 | --- | --- | --- | --- | --- |
 | `POST` | `/api/rencana/:id/skenario` | Hitung 3 skenario pesta + dampak KPR + uji kejut bunga | `{ harga_per_tamu?, kebutuhan_lain?, biaya_tambahan?, persen_pajak_bp?, biaya_tetap_tambahan?, biaya_lembur?, pilihan_tamu?: int[] }` *(bisa kirim `{}` kosong, otomatis pakai `target_tamu` rencana!)* | `{ rencana_id, versi, target_tamu, kpr, skenario: [{ id, label, jumlah_tamu, biaya_pesta, sisa_dana, bulan_menunggu, cicilan_awal, cicilan_lanjut, rasio_bp, alasan, detail_hitung: { biaya_brosur, biaya_tambahan, sanggup_dibayar, kekurangan_pesta, dana_awal_kpr, lewat_batas_tunggu, lewat_batas_rasio_kpr, dampak_kausal, uji_kejut_bunga, benturan } }] }`. Jika status `DRAF`, otomatis pindah ke `MENUNGGU_BATAS`. |
 | `GET` | `/api/rencana/:id/komparasi-dp` | Tabel perbandingan DP **10% vs 15% vs 20%** (atau kustom) | Query opsional: `?biaya_pesta=120000000&daftar_dp_bp=1000,1500,2000` | `{ rencana_id, harga_rumah, biaya_pesta_acuan, batas_rasio_bp, perbandingan: [{ uang_muka_bp, persen_uang_muka, uang_muka_rupiah, dana_awal_kpr, pinjaman, bulan_menunggu, cicilan_masa_promo, rasio_promo_bp, cicilan_setelah_promo, rasio_setelah_promo_bp, lewat_batas_rasio, uji_kejut_bunga, status_rekomendasi }] }` |
+| `GET` | `/api/rencana/:id/komparasi-skema-rumah` | Perbandingan **4 cara beli rumah** (*KPR Komersial vs Subsidi FLPP vs Cash Bertahap 0% bunga vs Cash Keras tunai*) | Query opsional: `?biaya_pesta=120000000&tenor_cash_bertahap_bulan=36` | `{ rencana_id, kota_kab, harga_rumah, kondisi_rumah, tipe_rumah, biaya_renovasi, biaya_pesta_acuan, rekomendasi_terbaik, perbandingan: [{ jenis, label, ringkasan_skema, uang_muka_bp, dana_awal_total, pinjaman, tenor_bulan, bulan_menunggu, cicilan_awal, cicilan_lanjut, rasio_lanjut_bp, total_bayar_estimasi, total_bunga_estimasi, layak_keseluruhan, uji_kejut_bunga, kelebihan[], risiko[] }] }` |
 | `GET` | `/api/rencana/:id/ringkasan-keluarga` | Data siap cetak/PDF untuk keluarga (**0% `batas_rahasia`**) | — | `{ judul, rencana_id, status, versi, kota_kab, target_tamu, batas_tunggu_bulan, pihak[], skenario[], temuan_penawaran_vendor[], persetujuan_versi_terkini[], catatan_privasi, dibuat_pada }` |
 | `GET` | `/api/kpr/subsidi` | Cek kelayakan KPR Subsidi FLPP | Query: `?wilayah=Kab.%20Bogor&gaji_gabungan=14000000&status_nikah=menikah&punya_rumah=false&harga_rumah=185000000` | `{ hasil: "mungkin_memenuhi"|"tidak_memenuhi"|"perlu_dicek", alasan[], rujukan_aturan }` |
 | `GET` | `/api/harga` | Dataset harga pasar sintetis Jabodetabek (60 baris) | Query opsional: `?kota_kab=Kab.%20Bogor&kategori=katering` | `{ status_ketersediaan: "tersedia"|"belum_ada_data", jumlah, daftar: [{ kategori, kota_kab, nama_item, harga_min, harga_maks, satuan, status, catatan }] }`. Kota tersedia: `Kab. Bogor`, `Kota Depok`, `Kota Bekasi`. |
@@ -191,7 +193,7 @@ stateDiagram-v2
 | `POST` | `/api/rencana/:id/pesan` | Buat draf pesan permintaan penawaran ke vendor | `{ vendor_id, isi, jumlah_tamu? }` | `201`: `{ id, rencana_id, vendor_id, versi, isi, status: "draf" }`. Menolak otomatis jika `isi` mengandung angka `batas_rahasia`. |
 | `POST` | `/api/pesan/:id/kirim` | Kirim draf pesan setelah 2 calon setuju | Header **wajib**: `Idempotency-Key: <kunci-unik>`, Body: `{}` | `{ status: "terkirim", pesan_id, penawaran: { id, vendor_nama, kategori, sumber, isi_asli } }`. Menolak `409 BELUM_DISETUJUI` jika salah satu calon belum menyetujui `pesan_vendor` pada `versi` saat ini. |
 | `GET` | `/api/rencana/:id/penawaran` | Daftar penawaran vendor + biaya terbongkar + kutipan | — | `{ daftar: [{ id, vendor_nama, kategori, sumber, isi_asli, dibuat, biaya: [{ id, jenis, nilai, kutipan, perlu_ditanyakan }] }] }` |
-| `POST` | `/api/rencana/:id/penawaran-manual` | **Uji Teks Chat Vendor Sendiri** (Agnes AI / Gemini + validasi kutipan + hitung deterministik) | `{ vendor_nama, kategori, isi_chat_penawaran, jumlah_tamu? }` | `201`: `{ penawaran: { ..., biaya[] }, penyedia_ai, mode_cadangan, vendor_penuh, terdeteksi_injeksi, total_biaya_terbongkar, dampak_kpr }` |
+| `POST` | `/api/rencana/:id/penawaran-manual` | **Uji Teks Chat Vendor Sendiri** (Agnes AI / Gemini + validasi kutipan + hitung deterministik + skor transparansi + draf WA) | `{ vendor_nama, kategori, isi_chat_penawaran, jumlah_tamu? }` | `201`: `{ penawaran: { ..., biaya[] }, penyedia_ai, mode_cadangan, vendor_penuh, terdeteksi_injeksi, total_biaya_terbongkar, dampak_kpr, skor_transparansi: { skor, tingkat_risiko, alasan[], pertanyaan_wajib[] }, draf_balasan_wa }` |
 
 ---
 
@@ -205,12 +207,57 @@ stateDiagram-v2
 
 ---
 
-### F. Agen AI (Native Tool Calling) & Panel Live Jejak Otonomi (Wajib `Bearer`)
+### F. Agen AI v2.0 — Dewan 3 Sub-Agen, Live SSE Streaming, Self-Correction & Ko-Pilot Interaktif (Wajib `Bearer`)
 
-| Method | Path | Kegunaan | Body | Respons (`data`) |
+| Method | Path | Kegunaan | Body | Respons (`data` / SSE) |
 | --- | --- | --- | --- | --- |
-| `POST` | `/api/rencana/:id/agen/jalankan` | Jalankan langkah agen berikutnya sesuai `status` rencana | `{ instruksi?: string, jumlah_tamu?: int }` *(bisa `{}`)* | `{ rencana_id, status_awal, status_akhir, versi, berhenti_di_gerbang_manusia, gerbang_menunggu?, sub_tugas_dijalankan: [{ langkah_ke, sub_tugas, alat, durasi_ms, sumber_pemicu: "tool_call_llm"|"orkestrator_deterministik", mode_cadangan }], ringkasan, penyedia_ai: "agnes"|"gemini"|"cadangan_deterministik", mode_cadangan, data? }` |
-| `GET` | `/api/rencana/:id/riwayat-agen` | Ambil seluruh jejak *tool calling* untuk Panel Live UI | — | `{ daftar: [{ id, langkah_ke, sub_tugas, alat, masukan, hasil, durasi_ms, mode_cadangan, galat, dibuat }] }`. Tampilkan `hasil.sumber_pemicu` (`tool_call_llm` vs `orkestrator_deterministik`) sebagai lencana transparansi AI! |
+| `POST` | `/api/rencana/:id/agen/jalankan` | Jalankan langkah Dewan 3 Sub-Agen (JSON penuh, tetap kompatibel FE lama) | `{ instruksi?: string, jumlah_tamu?: int }` *(bisa `{}`)* | `{ rencana_id, status_awal, status_akhir, versi, berhenti_di_gerbang_manusia, gerbang_menunggu?, sub_tugas_dijalankan[], ringkasan, penyedia_ai, mode_cadangan, dewan_agen: { penjaga_hunian, mediator_pasangan, auditor_vendor }, aksi_disarankan: [{ id, label, deskripsi, jenis: "api_mutasi"|"salin_teks", method?, endpoint?, payload?, teks_salin? }], data: { ..., jejak_koreksi?, audit_vendor?, vendor_kandidat?, solusi_kompromi?, katalog_rumah_cocok? } }` |
+| `POST` | `/api/rencana/:id/agen/stream` | **Live SSE Streaming** proses berpikir, pemanggilan alat, perisai keamanan, & *self-correction* (pengganti spinner!) | `{ instruksi?: string, jumlah_tamu?: int }` | `text/event-stream` dengan event berurutan: `langkah_mulai`, `sub_agen`, `pikiran_agen`, `panggil_alat`, `hasil_alat`, `perisai_keamanan`, `revisi_mandiri`, `gerbang_manusia`, `selesai`, `galat`. |
+| `POST` | `/api/rencana/:id/agen/tanya` | **Ko-Pilot Interaktif "What-If, Katalog Rumah & Negosiasi"** — aktif di **SEMUA status** (termasuk saat tertahan di gerbang!) | `{ pertanyaan: string, sebagai_pihak_id?: uuid|null, nada_negosiasi?: "sopan_tegas"|"hemat_maksimal"|"minta_rincian" }` | `{ rencana_id, status_rencana, versi, pertanyaan, jawaban, penyedia_ai, mode_cadangan, alat_dipanggil[], aksi_disarankan[], data_simulasi }` *(Read-only / simulasi-only: perubahan hanya dieksekusi jika manusia klik Action Chip!)* |
+| `POST` | `/api/rencana/:id/agen/tanya/stream` | **Live SSE Streaming** untuk Ko-Pilot Interaktif | Sama dengan `/agen/tanya` | `text/event-stream` dengan `langkah_mulai`, `pikiran_agen`, `panggil_alat`, `hasil_alat`, `selesai`. |
+| `GET` | `/api/rencana/:id/riwayat-agen` | Ambil seluruh jejak *tool calling* untuk Panel Live UI | — | `{ daftar: [{ id, langkah_ke, sub_tugas, alat, masukan, hasil, durasi_ms, mode_cadangan, galat, dibuat }] }` |
+
+#### Snippet Siap Pakai Next.js untuk Membaca SSE (`POST /agen/stream` & `/agen/tanya/stream`)
+```ts
+export async function streamAgen(
+  jalur: string,
+  body: Record<string, unknown>,
+  onEvent: (event: string, data: any) => void,
+) {
+  const token = await ambilTokenSesi();
+  const res = await fetch(`${process.env.NEXT_PUBLIC_API_URL}${jalur}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok || !res.body) throw new Error('Gagal membuka stream agen.');
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const blok = buffer.split('\n\n');
+    buffer = blok.pop() ?? '';
+
+    for (const chunk of blok) {
+      let namaEvent = 'message';
+      let barisData = '';
+      for (const baris of chunk.split('\n')) {
+        if (baris.startsWith('event:')) namaEvent = baris.slice(6).trim();
+        if (baris.startsWith('data:')) barisData += baris.slice(5).trim();
+      }
+      if (barisData) onEvent(namaEvent, JSON.parse(barisData));
+    }
+  }
+}
+```
 
 ---
 
@@ -219,7 +266,8 @@ stateDiagram-v2
 ### Nilai Enum Valid
 - **`status` rencana:** `DRAF` | `MENUNGGU_BATAS` | `MENYUSUN_PESAN` | `MENUNGGU_IZIN_KIRIM` | `MENUNGGU_BALASAN` | `MEMERIKSA_BIAYA` | `MENUNGGU_KUNCI` | `TERKUNCI`
 - **`peran` pihak:** `calon_a` | `calon_b` | `keluarga`
-- **`jenis` KPR:** `biasa` | `subsidi`
+- **`jenis` hunian:** `biasa` (KPR Komersial) | `subsidi` (KPR Subsidi FLPP) | `cash_bertahap` (0% bunga bank) | `cash_keras` (Tunai penuh)
+- **`kondisi_rumah`:** `baru_developer` | `rumah_jadi` | `rumah_second` | `indent`
 - **`kategori` vendor:** `gedung` | `katering` | `wo` | `dekorasi` | `dokumentasi` | `rias` | `lain`
 - **`objek` persetujuan:** `batas_pesta` | `pesan_vendor` | `rencana_akhir`
 - **`keputusan`:** `setuju` | `ubah` | `tolak`

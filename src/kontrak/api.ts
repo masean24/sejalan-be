@@ -4,6 +4,7 @@ import {
   jenisKprSchema,
   kategoriVendorSchema,
   keputusanSchema,
+  kondisiRumahSchema,
   objekSetujuSchema,
   rupiahSchema,
   uuidSchema,
@@ -38,14 +39,42 @@ export const profilDanaSchema = z.object({
 
 export const rencanaKprSchema = z.object({
   jenis: jenisKprSchema.default('biasa'),
+  kondisi_rumah: kondisiRumahSchema.optional().default('baru_developer'),
+  tipe_rumah: z.string().trim().min(2).max(60).optional().default('45/72'),
   harga_rumah: rupiahSchema,
   biaya_awal: rupiahSchema,
-  uang_muka_bp: z.number().int().min(0).max(10_000),
-  tenor_tahun: z.number().int().min(1).max(30),
-  bunga_promo_bp: basisPoinSchema,
-  lama_promo_tahun: z.number().int().min(0).max(30),
-  bunga_lanjut_bp: basisPoinSchema,
+  biaya_renovasi: rupiahSchema.optional().default(0),
+  uang_muka_bp: z.number().int().min(0).max(10_000).default(2000),
+  tenor_tahun: z.number().int().min(1).max(30).default(20),
+  tenor_bulan: z.number().int().min(1).max(360).nullable().optional().default(null),
+  bunga_promo_bp: basisPoinSchema.default(700),
+  lama_promo_tahun: z.number().int().min(0).max(30).default(3),
+  bunga_lanjut_bp: basisPoinSchema.default(1100),
   batas_rasio_bp: z.number().int().min(500).max(10_000).default(3000),
+});
+
+export const queryKatalogRumahSchema = z.object({
+  kota_kab: z.string().trim().min(2).max(80).optional(),
+  kondisi: kondisiRumahSchema.optional(),
+  tipe_rumah: z.string().trim().min(2).max(60).optional(),
+  harga_min: z.coerce.number().int().min(0).optional(),
+  harga_maks: z.coerce.number().int().min(0).optional(),
+  skema: jenisKprSchema.optional(),
+  kamar_tidur_min: z.coerce.number().int().min(1).max(10).optional(),
+});
+
+export const komparasiSkemaRumahQuerySchema = z.object({
+  biaya_pesta: z.coerce.number().int().min(0).optional(),
+  tenor_cash_bertahap_bulan: z.coerce.number().int().min(6).max(120).optional().default(36),
+});
+
+export const tanyaAgenSchema = z.object({
+  pertanyaan: z.string().trim().min(3, 'Pertanyaan terlalu singkat.').max(1500),
+  sebagai_pihak_id: uuidSchema.nullable().optional(),
+  nada_negosiasi: z
+    .enum(['sopan_tegas', 'hemat_maksimal', 'minta_rincian'])
+    .optional()
+    .default('sopan_tegas'),
 });
 
 export const masukanPihakSchema = z.object({
@@ -161,11 +190,13 @@ export type BuatPesanInput = z.infer<typeof buatPesanSchema>;
 export type PenawaranManualInput = z.infer<typeof penawaranManualSchema>;
 export type PersetujuanInput = z.infer<typeof persetujuanSchema>;
 export type JalankanAgenInput = z.infer<typeof jalankanAgenSchema>;
+export type TanyaAgenInput = z.infer<typeof tanyaAgenSchema>;
+export type QueryKatalogRumahInput = z.infer<typeof queryKatalogRumahSchema>;
 
 /** Mengembalikan skema JSON untuk endpoint GET /api/kontrak bagi tim Frontend. */
 export function eksporKontrakJsonSchema(): Record<string, unknown> {
   return {
-    versi_kontrak: '1.1.0',
+    versi_kontrak: '2.0.0',
     endpoint: {
       'GET /api/rencana': { deskripsi: 'Daftar rencana milik sesi pengguna aktif' },
       'POST /api/rencana': z.toJSONSchema(buatRencanaSchema),
@@ -176,6 +207,14 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
       'POST /api/rencana/:id/skenario': z.toJSONSchema(hitungSkenarioRequestSchema),
       'GET /api/rencana/:id/komparasi-dp': {
         deskripsi: 'Komparasi uang muka KPR (default 10%, 15%, 20%) beserta cicilan pasca-promo',
+      },
+      'GET /api/rencana/:id/komparasi-skema-rumah': {
+        deskripsi:
+          'Komparasi 4 cara beli rumah: KPR Komersial, KPR Subsidi FLPP, Cash Bertahap (0% bunga), dan Cash Keras (tunai)',
+      },
+      'GET /api/rumah/katalog': {
+        deskripsi:
+          'Katalog rentang harga tipe rumah Jabodetabek menurut kota, ukuran/tipe, kondisi (baru/jadi/second/indent), dan skema bayar',
       },
       'GET /api/rencana/:id/ringkasan-keluarga': {
         deskripsi: 'Ringkasan kesepakatan siap cetak/PDF untuk keluarga (tanpa batas_rahasia)',
@@ -188,6 +227,14 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
         deskripsi: 'Membuka kembali rencana TERKUNCI menjadi DRAF dengan versi + 1',
       },
       'POST /api/rencana/:id/agen/jalankan': z.toJSONSchema(jalankanAgenSchema),
+      'POST /api/rencana/:id/agen/stream': {
+        deskripsi:
+          'Streaming SSE real-time proses berpikir Dewan 3 Sub-Agen, tool calling, perisai anti-injeksi, self-correction, dan gerbang manusia',
+      },
+      'POST /api/rencana/:id/agen/tanya': z.toJSONSchema(tanyaAgenSchema),
+      'POST /api/rencana/:id/agen/tanya/stream': {
+        deskripsi: 'Streaming SSE untuk Ko-Pilot interaktif what-if, katalog rumah, dan negosiasi vendor',
+      },
       'POST /api/rencana/:id/tautan-keluarga': z.toJSONSchema(buatTautanKeluargaSchema),
       'POST /api/keluarga/masukan': z.toJSONSchema(kirimMasukanKeluargaSchema),
     },

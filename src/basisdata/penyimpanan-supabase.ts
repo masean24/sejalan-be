@@ -3,8 +3,10 @@ import { bacaCsvHarga, type BarisHarga } from './harga-csv.js';
 import type { AturanKprSubsidi, StatusNikah } from '../hitung/subsidi.js';
 import {
   GalatAplikasi,
+  type JenisKpr,
   type KategoriVendor,
   type KodeGalat,
+  type KondisiRumah,
   type StatusRencana,
 } from '../kontrak/umum.js';
 import type { ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
@@ -195,11 +197,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     }
 
     if (data.rencana_kpr) {
-      const { error } = await klien.from('rencana_kpr').insert({
-        rencana_id: rencanaId,
-        ...data.rencana_kpr,
-      });
-      if (error) throw petakanGalatPostgres(error.message);
+      await this.sisipkanAtauPerbaruiRencanaKpr(klien, rencanaId, data.rencana_kpr, 'insert');
     }
 
     const lengkap = await this.ambilRencanaLengkap(akses, rencanaId);
@@ -308,11 +306,19 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
         : null,
       rencana_kpr: kprRes.data
         ? {
-            jenis: kprRes.data.jenis as 'biasa' | 'subsidi',
+            jenis: kprRes.data.jenis as JenisKpr,
+            kondisi_rumah:
+              (kprRes.data.kondisi_rumah as KondisiRumah | undefined) ?? 'baru_developer',
+            tipe_rumah: (kprRes.data.tipe_rumah as string | undefined) ?? '45/72',
             harga_rumah: Number(kprRes.data.harga_rumah),
             biaya_awal: Number(kprRes.data.biaya_awal),
+            biaya_renovasi: Number(kprRes.data.biaya_renovasi ?? 0),
             uang_muka_bp: Number(kprRes.data.uang_muka_bp),
             tenor_tahun: Number(kprRes.data.tenor_tahun),
+            tenor_bulan:
+              kprRes.data.tenor_bulan === null || kprRes.data.tenor_bulan === undefined
+                ? null
+                : Number(kprRes.data.tenor_bulan),
             bunga_promo_bp: Number(kprRes.data.bunga_promo_bp),
             lama_promo_tahun: Number(kprRes.data.lama_promo_tahun),
             bunga_lanjut_bp: Number(kprRes.data.bunga_lanjut_bp),
@@ -425,6 +431,67 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     return { versi: terbaru.versi };
   }
 
+  private async sisipkanAtauPerbaruiRencanaKpr(
+    klien: SupabaseClient,
+    rencanaId: string,
+    kpr: NonNullable<RencanaLengkapInternal['rencana_kpr']>,
+    mode: 'insert' | 'upsert',
+  ): Promise<void> {
+    const muatanLengkap = {
+      rencana_id: rencanaId,
+      jenis: kpr.jenis,
+      kondisi_rumah: kpr.kondisi_rumah ?? 'baru_developer',
+      tipe_rumah: kpr.tipe_rumah ?? '45/72',
+      harga_rumah: kpr.harga_rumah,
+      biaya_awal: kpr.biaya_awal,
+      biaya_renovasi: kpr.biaya_renovasi ?? 0,
+      uang_muka_bp: kpr.uang_muka_bp,
+      tenor_tahun: kpr.tenor_tahun,
+      tenor_bulan: kpr.tenor_bulan ?? null,
+      bunga_promo_bp: kpr.bunga_promo_bp,
+      lama_promo_tahun: kpr.lama_promo_tahun,
+      bunga_lanjut_bp: kpr.bunga_lanjut_bp,
+      batas_rasio_bp: kpr.batas_rasio_bp,
+      ...(mode === 'upsert' ? { diubah: new Date().toISOString() } : {}),
+    };
+
+    const { error } =
+      mode === 'insert'
+        ? await klien.from('rencana_kpr').insert(muatanLengkap)
+        : await klien.from('rencana_kpr').upsert(muatanLengkap, { onConflict: 'rencana_id' });
+
+    if (!error) return;
+
+    if (
+      error.message.includes('kondisi_rumah') ||
+      error.message.includes('tipe_rumah') ||
+      error.message.includes('biaya_renovasi') ||
+      error.message.includes('tenor_bulan')
+    ) {
+      const muatanDasar = {
+        rencana_id: rencanaId,
+        jenis: kpr.jenis,
+        harga_rumah: kpr.harga_rumah,
+        biaya_awal: kpr.biaya_awal,
+        uang_muka_bp: kpr.uang_muka_bp,
+        tenor_tahun: kpr.tenor_tahun,
+        bunga_promo_bp: kpr.bunga_promo_bp,
+        lama_promo_tahun: kpr.lama_promo_tahun,
+        bunga_lanjut_bp: kpr.bunga_lanjut_bp,
+        batas_rasio_bp: kpr.batas_rasio_bp,
+        ...(mode === 'upsert' ? { diubah: new Date().toISOString() } : {}),
+      };
+      const { error: errDasar } =
+        mode === 'insert'
+          ? await klien.from('rencana_kpr').insert(muatanDasar)
+          : await klien.from('rencana_kpr').upsert(muatanDasar, { onConflict: 'rencana_id' });
+      if (errDasar) throw petakanGalatPostgres(errDasar.message);
+      return;
+    }
+
+    throw petakanGalatPostgres(error.message);
+  }
+
   async simpanRencanaKpr(
     akses: KonteksAkses,
     rencanaId: string,
@@ -432,13 +499,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
   ): Promise<{ versi: number }> {
     await this.pastikanPemilik(akses, rencanaId);
     const klien = this.klienUntuk(akses);
-    const { error } = await klien
-      .from('rencana_kpr')
-      .upsert(
-        { rencana_id: rencanaId, ...kpr, diubah: new Date().toISOString() },
-        { onConflict: 'rencana_id' },
-      );
-    if (error) throw petakanGalatPostgres(error.message);
+    await this.sisipkanAtauPerbaruiRencanaKpr(klien, rencanaId, kpr, 'upsert');
     const terbaru = await this.pastikanPemilik(akses, rencanaId);
     return { versi: terbaru.versi };
   }
@@ -907,7 +968,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       await admin.from('profil_dana').insert({ rencana_id: rencanaId, ...dataDemo.profil_dana });
     }
     if (dataDemo.rencana_kpr) {
-      await admin.from('rencana_kpr').insert({ rencana_id: rencanaId, ...dataDemo.rencana_kpr });
+      await this.sisipkanAtauPerbaruiRencanaKpr(admin, rencanaId, dataDemo.rencana_kpr, 'insert');
     }
 
     const hasil = await this.ambilRencanaLengkap(akses, rencanaId);

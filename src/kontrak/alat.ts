@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import {
   basisPoinSchema,
+  jenisKprSchema,
+  kondisiRumahSchema,
   rupiahSchema,
   uuidSchema,
 } from './umum.js';
@@ -72,10 +74,51 @@ export const alatKunciRencanaSchema = z.object({
   versi: z.number().int().min(1),
 });
 
+export const alatCariSolusiKompromiSchema = z.object({
+  rencana_id: uuidSchema,
+  target_tamu: z.number().int().min(0).max(5000).optional(),
+  batas_tunggu_bulan: z.number().int().min(0).max(240).optional(),
+  harga_rumah: rupiahSchema.optional(),
+  jenis_hunian: jenisKprSchema.optional(),
+  biaya_tambahan: rupiahSchema.optional().default(0),
+});
+
+export const alatCariKatalogRumahSchema = z.object({
+  kota_kab: z.string().trim().min(2).max(80).optional(),
+  kondisi: kondisiRumahSchema.optional(),
+  tipe_rumah: z.string().trim().min(2).max(60).optional(),
+  harga_maks: rupiahSchema.optional(),
+  skema: jenisKprSchema.optional(),
+  kamar_tidur_min: z.number().int().min(1).max(10).optional(),
+});
+
+export const alatBandingkanSkemaRumahSchema = z.object({
+  rencana_id: uuidSchema,
+  harga_rumah: rupiahSchema.optional(),
+  kondisi_rumah: kondisiRumahSchema.optional(),
+  biaya_pesta: rupiahSchema.optional(),
+  tenor_cash_bertahap_bulan: z.number().int().min(6).max(120).optional().default(36),
+});
+
+export const alatBandingkanVendorKotaSchema = z.object({
+  kota_kab: z.string().trim().min(2).max(80),
+  jumlah_tamu: z.number().int().min(0).max(5000).optional().default(300),
+  batas_biaya: rupiahSchema.optional().default(120_000_000),
+});
+
+export const alatSusunBalasanNegosiasiSchema = z.object({
+  rencana_id: uuidSchema,
+  penawaran_id: uuidSchema.optional(),
+  nada: z
+    .enum(['sopan_tegas', 'hemat_maksimal', 'minta_rincian'])
+    .optional()
+    .default('sopan_tegas'),
+});
+
 export const DAFTAR_SKEMA_ALAT = {
   hitung_skenario: {
     deskripsi:
-      'Menghitung biaya pesta, sisa dana, dan waktu menunggu dana awal KPR secara akurat dengan fungsi murni (tanpa tebakan AI).',
+      'Menghitung biaya pesta, sisa dana, dan waktu menunggu dana awal rumah secara akurat dengan fungsi murni (tanpa tebakan AI).',
     skema: alatHitungSkenarioSchema,
   },
   hitung_kpr: {
@@ -117,6 +160,31 @@ export const DAFTAR_SKEMA_ALAT = {
     deskripsi:
       'Mengunci versi akhir rencana jika kedua calon pengantin sudah menyetujui rencana akhir di basis data.',
     skema: alatKunciRencanaSchema,
+  },
+  cari_solusi_kompromi: {
+    deskripsi:
+      'Goal-seeking solver matematis: menghitung jumlah tamu maksimal aman, tambahan setoran bulanan, target penghematan biaya pesta, serta DP/harga rumah aman saat bunga floating naik +2%.',
+    skema: alatCariSolusiKompromiSchema,
+  },
+  cari_katalog_rumah: {
+    deskripsi:
+      'Mencari rentang harga dan spesifikasi tipe rumah Jabodetabek menurut kota/kabupaten, ukuran/tipe (30/60, 36/60, 45/72, 54/90, 70/105, Apartemen 2BR), kondisi (baru_developer, rumah_jadi, rumah_second, indent), budget maksimal, dan skema bayar.',
+    skema: alatCariKatalogRumahSchema,
+  },
+  bandingkan_skema_beli_rumah: {
+    deskripsi:
+      'Membandingkan 4 skema kepemilikan rumah secara berdampingan: KPR Komersial, KPR Subsidi FLPP, Cash Bertahap (0% bunga), dan Cash Keras (tunai penuh).',
+    skema: alatBandingkanSkemaRumahSchema,
+  },
+  bandingkan_vendor_kota: {
+    deskripsi:
+      'Membandingkan seluruh vendor simulasi dan estimasi rentang harga pasar di suatu kota untuk menemukan penghematan atau alternatif saat vendor penuh/mahal.',
+    skema: alatBandingkanVendorKotaSchema,
+  },
+  susun_balasan_negosiasi: {
+    deskripsi:
+      'Menghitung skor transparansi penawaran vendor (0-100), daftar pertanyaan klausul wajib, dan poin tawar-menawar untuk balasan chat WA bebas data rahasia.',
+    skema: alatSusunBalasanNegosiasiSchema,
   },
 } as const;
 
