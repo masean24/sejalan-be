@@ -433,14 +433,10 @@ export class PengaturAgenSejalan {
           hasil = solusi as unknown as Record<string, unknown>;
           break;
         }
-        const arg = alatHitungSkenarioSchema.parse({
-          ...argumenMentah,
-          rencana_id: rencana.id,
-        });
+        alatHitungSkenarioSchema.parse({ ...argumenMentah, rencana_id: rencana.id });
+        // Skenario ini tersimpan, jadi angka uang dari argumen LLM tidak dipakai.
         const res = await this.layanan.hitungSkenario(akses, rencana.id, {
-          harga_per_tamu: arg.harga_per_tamu,
-          kebutuhan_lain: arg.kebutuhan_lain,
-          biaya_tambahan: arg.biaya_tambahan,
+          biaya_tambahan: 0,
           persen_pajak_bp: 0,
           biaya_tetap_tambahan: 0,
           biaya_lembur: 0,

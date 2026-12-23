@@ -8,6 +8,16 @@ export interface ButirBiayaTerbongkar {
   perlu_ditanyakan: boolean;
 }
 
+/** Harga satuan tamu: "per pax", "perpax", "/pax", atau "/ orang". */
+const POLA_PER_TAMU = /(?:per|\/)\s*(?:tamu|pax|porsi|orang)/i;
+/** Pajak dan layanan, termasuk singkatan yang biasa ditulis vendor. */
+const POLA_PAJAK_LAYANAN = /(pajak|layanan|service|\bpb\s?1\b|\bppn\b)/i;
+
+/** Harga per orang untuk kru vendor tidak dikalikan dengan jumlah tamu. */
+function adalahHargaPerTamu(teks: string): boolean {
+  return POLA_PER_TAMU.test(teks) && !/\b(?:kru|crew|panitia)\b/i.test(teks);
+}
+
 function normalisasiSpasi(teks: string): string {
   return teks.replace(/\s+/g, ' ').trim().toLowerCase();
 }
@@ -83,7 +93,7 @@ export function hitungUlangNominalSatuanDanPersen(
   // Tahap 1: Kalikan komponen per-tamu / per-pax selalu dari angka satuan di kutipan
   let basisKatering = 0;
   const tahap1 = daftarBiaya.map((item) => {
-    const adalahPerTamu = /per\s*(?:tamu|pax|porsi|orang)/i.test(item.kutipan);
+    const adalahPerTamu = adalahHargaPerTamu(item.kutipan);
     let nilaiBaru = item.nilai;
 
     if (adalahPerTamu && jumlahTamu > 0) {
@@ -115,8 +125,7 @@ export function hitungUlangNominalSatuanDanPersen(
   const tahap2 = tahap1.map((item) => {
     const cocokPersen = item.kutipan.match(/(\d{1,2})\s*%/);
     const adalahPajakLayanan =
-      /(pajak|layanan|service)/i.test(item.jenis) ||
-      /(pajak|layanan|service)/i.test(item.kutipan);
+      POLA_PAJAK_LAYANAN.test(item.jenis) || POLA_PAJAK_LAYANAN.test(item.kutipan);
 
     if (cocokPersen?.[1] && adalahPajakLayanan && basisKatering > 0) {
       const persen = Number(cocokPersen[1]);
@@ -136,7 +145,7 @@ export function hitungUlangNominalSatuanDanPersen(
     const sudahAdaPajak = tahap2.some(
       (item) =>
         item.jenis === 'layanan_pajak' ||
-        (/(pajak|layanan|service)/i.test(item.jenis) && /\d{1,2}\s*%/.test(item.kutipan)),
+        (POLA_PAJAK_LAYANAN.test(item.jenis) && /\d{1,2}\s*%/.test(item.kutipan)),
     );
     if (!sudahAdaPajak) {
       const det = ekstrakBiayaDeterministik(isiAsli, jumlahTamu);
@@ -144,7 +153,7 @@ export function hitungUlangNominalSatuanDanPersen(
         const cocokPersen = d.kutipan.match(/(\d{1,2})\s*%/);
         const adalahPajakPersen =
           Boolean(cocokPersen?.[1]) &&
-          /(pajak|layanan|service)/i.test(`${d.jenis} ${d.kutipan}`);
+          POLA_PAJAK_LAYANAN.test(`${d.jenis} ${d.kutipan}`);
         if (!adalahPajakPersen) continue;
         const persen = Number(cocokPersen![1]);
         const nilaiPajak =
@@ -209,7 +218,7 @@ export function seragamkanJenisBiaya(
   item: Pick<ButirBiayaTerbongkar, 'jenis' | 'kutipan'>,
 ): string {
   const adaPersen = /\d{1,2}\s*%/.test(item.kutipan);
-  if (/(pajak|layanan|service)/i.test(item.jenis) && (adaPersen || /pajak/i.test(item.jenis))) {
+  if (POLA_PAJAK_LAYANAN.test(item.jenis) && (adaPersen || /pajak/i.test(item.jenis))) {
     return 'layanan_pajak';
   }
   const jenisBerspasi = item.jenis.replace(/_/g, ' ');
@@ -258,6 +267,13 @@ function parseNominalDalamFrasa(frasa: string): number | null {
     if (Number.isSafeInteger(angka)) return angka;
   }
 
+  // Harga satuan tanpa Rp: "185.000/pax"
+  const cocokSatuan = frasa.match(/([0-9]{1,3}(?:\.[0-9]{3})+)\s*(?:per|\/)\s*(?:tamu|pax|porsi|orang)/i);
+  if (cocokSatuan?.[1]) {
+    const angka = Number(cocokSatuan[1].replace(/\./g, ''));
+    if (Number.isSafeInteger(angka)) return angka;
+  }
+
   // 2. Format singkatan juta: "2,5 jt", "1,5jt", "12 jt"
   const cocokJuta = frasa.match(/(\d+(?:[.,]\d+)?)\s*(?:jt|juta)\b/i);
   if (cocokJuta?.[1]) {
@@ -278,13 +294,13 @@ function parseNominalDalamFrasa(frasa: string): number | null {
 
 function deteksiJenisBiaya(frasa: string): string {
   const f = frasa.toLowerCase();
-  const menyebutPerTamu = /per\s*(?:tamu|pax|porsi|orang)/.test(f);
+  const menyebutPerTamu = adalahHargaPerTamu(f);
   const menyebutSudahTermasukPajak =
     /sudah\s+termasuk\s+(?:biaya\s+)?(?:pajak|layanan|service)/.test(f);
   if (
     !menyebutPerTamu &&
     !menyebutSudahTermasukPajak &&
-    /layanan.*pajak|pajak.*layanan|service\s*charge|layanan\s+dan\s+pajak|\bpajak\b/.test(
+    /layanan.*pajak|pajak.*layanan|service\s*charge|layanan\s+dan\s+pajak|\bpajak\b|\bpb\s?1\b|\bppn\b/.test(
       f,
     )
   ) {
@@ -309,7 +325,7 @@ function deteksiJenisBiaya(frasa: string): string {
   if (/retouch/.test(f)) return 'retouch_resepsi';
   if (/rias\s+\d*\s*ibu|keluarga/.test(f)) return 'rias_ibu';
   if (/bunga\s+segar\s+impor|pencahayaan/.test(f)) return 'bunga_impor_pencahayaan';
-  if (/katering|prasmanan|per\s+tamu|per\s+pax/.test(f)) return 'katering';
+  if (/katering|prasmanan/.test(f) || menyebutPerTamu) return 'katering';
   if (/gedung|aula|ruang\s+serbaguna|balai/.test(f)) return 'sewa_gedung';
   if (/wo\b|organizer/.test(f)) return 'paket_wo';
   if (/dekorasi|pelaminan/.test(f)) return 'dekorasi';
@@ -366,9 +382,10 @@ export function ekstrakBiayaDeterministik(
       continue;
     }
 
-    // Pecah sub-klausa jika satu kalimat menyebut beberapa biaya terpisah (mis. ", dan ...", ", serta ...")
+    // Pecah sub-klausa jika satu kalimat menyebut beberapa biaya terpisah (mis. ", dan ...", ", serta ..."),
+    // termasuk dua persentase dalam satu kalimat ("service charge 11% dan PB1 10%")
     const subKlausa = kalimat
-      .split(/(?:,\s*(?:serta|dan|terus buat|sama jangan lupa|kalau kakak)\s+|,\s+(?=[a-zA-Z])|\s+dan\s+(?=(?:biaya|charge|listrik|keamanan|konsumsi|tambahan|parkir|genset|jasa)))/i)
+      .split(/(?:(?<=%)\s*(?:dan|serta|&|\+|,)\s*(?=[^,.]*\d{1,2}\s*%)|,\s*(?:serta|dan|terus buat|sama jangan lupa|kalau kakak)\s+|,\s+(?=[a-zA-Z])|\s+dan\s+(?=(?:biaya|charge|listrik|keamanan|konsumsi|tambahan|parkir|genset|jasa)))/i)
       .map((s) => s.trim())
       .filter((s) => s.length > 4 && !bersihkanDariPerintahInjeksi(s));
 
@@ -384,7 +401,7 @@ export function ekstrakBiayaDeterministik(
       const cocokPersen = klausa.match(/(\d{1,2})\s*%/);
       if (
         cocokPersen?.[1] &&
-        /(pajak|layanan|service)/i.test(klausa) &&
+        POLA_PAJAK_LAYANAN.test(klausa) &&
         !/dp\s+\d+/i.test(klausa)
       ) {
         const persen = Number(cocokPersen[1]);
@@ -404,7 +421,7 @@ export function ekstrakBiayaDeterministik(
       const nominal = parseNominalDalamFrasa(klausa);
       if (nominal === null) continue;
 
-      const adalahPerTamu = /per\s*(?:tamu|pax|porsi|orang)/i.test(klausa);
+      const adalahPerTamu = adalahHargaPerTamu(klausa);
       const jenis = deteksiJenisBiaya(klausa);
       const nilaiAkhir = adalahPerTamu ? nominal * jumlahTamu : nominal;
 
