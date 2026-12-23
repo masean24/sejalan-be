@@ -8,7 +8,9 @@
 - **Base URL Lokal (opsional):** `http://localhost:8787`
 - **Proyek Supabase Aktif (`sejalan`, Singapore):** `https://chsbukpwomjynfmhomge.supabase.co` *(minta `SUPABASE_PUBLISHABLE_KEY` secara privat ke Raihan — jangan pernah memakai `SUPABASE_SECRET_KEY` di Frontend)*
 
-> Dokumen ini **sudah lengkap dari A–Z** untuk tim Frontend (`Next.js`) mulai integrasi dari nol: setup `.env.local`, autentikasi tanpa login, pembungkus `fetch`, aturan format angka, diagram status (*state machine*), daftar seluruh **28 endpoint** beserta payload & responsnya, kode galat, hingga pemetaan ke 5 layar UI + rubrik Guidebook.
+> **Dokumen terbaru per tanggal (v2.0.0 — 23 Desember 2026):** lihat **[`docs/HANDOFF-FE-2026-12-23.md`](./HANDOFF-FE-2026-12-23.md)** untuk panduan lengkap 33 endpoint terbaru (Dewan 3 Sub-Agen, Live SSE Streaming, Ko-Pilot What-If + Action Chips, Self-Correction Loop, dan Opsi Hunian Fleksibel + Katalog 34 Tipe Rumah Jabodetabek).
+
+> Dokumen ini **sudah lengkap dari A–Z** untuk tim Frontend (`Next.js`) mulai integrasi dari nol: setup `.env.local`, autentikasi tanpa login, pembungkus `fetch`, aturan format angka, diagram status (*state machine*), daftar seluruh **33 endpoint (v2.0.0)** beserta payload & responsnya, kode galat, hingga pemetaan ke 5 layar UI + rubrik Guidebook.
 
 ---
 
@@ -142,7 +144,7 @@ stateDiagram-v2
 
 ---
 
-## 4. Daftar Lengkap Seluruh 28 Endpoint API (v1.1.0)
+## 4. Daftar Lengkap Seluruh 33 Endpoint API (v2.0.0)
 
 ### A. Endpoint Publik (Tanpa Header `Authorization`)
 
