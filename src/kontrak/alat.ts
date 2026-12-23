@@ -115,6 +115,15 @@ export const alatSusunBalasanNegosiasiSchema = z.object({
     .default('sopan_tegas'),
 });
 
+export const alatCariReferensiPasarLiveSchema = z.object({
+  kueri: z.string().trim().min(3).max(200),
+  topik: z
+    .enum(['rumah', 'vendor_pesta', 'bunga_kpr', 'umum'])
+    .optional()
+    .default('umum'),
+  wilayah: z.string().trim().min(2).max(80).optional(),
+});
+
 export const DAFTAR_SKEMA_ALAT = {
   hitung_skenario: {
     deskripsi:
@@ -185,6 +194,11 @@ export const DAFTAR_SKEMA_ALAT = {
     deskripsi:
       'Menghitung skor transparansi penawaran vendor (0-100), daftar pertanyaan klausul wajib, dan poin tawar-menawar untuk balasan chat WA bebas data rahasia.',
     skema: alatSusunBalasanNegosiasiSchema,
+  },
+  cari_referensi_pasar_live: {
+    deskripsi:
+      'Mencari referensi harga rumah di luar katalog Jabodetabek, promo suku bunga KPR bank terbaru (BCA/Mandiri/BRI/BTN), atau kisaran harga vendor pernikahan terkini melalui pencarian web terverifikasi beserta tautan sumber.',
+    skema: alatCariReferensiPasarLiveSchema,
   },
 } as const;
 

@@ -9,9 +9,9 @@ async function jalankan() {
   const { error: errorHapus } = await admin
     .from('harga')
     .delete()
-    .eq('status', 'contoh');
+    .in('status', ['contoh', 'perkiraan', 'terverifikasi']);
   if (errorHapus) {
-    console.error('Gagal membersihkan data harga contoh lama:', errorHapus.message);
+    console.error('Gagal membersihkan data harga lama:', errorHapus.message);
     process.exit(1);
   }
 

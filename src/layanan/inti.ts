@@ -50,6 +50,12 @@ import {
   validasiBiayaTerhadapKutipan,
   type ButirBiayaTerbongkar,
 } from './ekstraktor-biaya.js';
+import {
+  PencariPasarLive,
+  type AntarmukaPencariPasar,
+  type HasilPencarianPasarLive,
+  type TopikPencarianPasar,
+} from './pencarian-pasar.js';
 import type {
   AntarmukaPenyimpanan,
   BarisPenawaran,
@@ -162,6 +168,7 @@ export class LayananSejalan {
   constructor(
     public readonly penyimpanan: AntarmukaPenyimpanan,
     private readonly llm?: KlienLlmAbstrak,
+    public readonly pencariPasar: AntarmukaPencariPasar = new PencariPasarLive(),
   ) {}
 
   private async pastikanBelumTerkunci(akses: KonteksAkses, rencanaId: string) {
@@ -606,6 +613,14 @@ export class LayananSejalan {
 
   cariKatalogRumah(filter: FilterKatalogRumah) {
     return cariKatalogRumahCsv(filter);
+  }
+
+  async cariReferensiPasarLive(input: {
+    kueri: string;
+    topik?: TopikPencarianPasar;
+    wilayah?: string;
+  }): Promise<HasilPencarianPasarLive> {
+    return this.pencariPasar.cari(input);
   }
 
   /**

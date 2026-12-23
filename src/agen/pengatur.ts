@@ -10,6 +10,7 @@ import {
   alatBandingkanVendorKotaSchema,
   alatCariBenturanSchema,
   alatCariKatalogRumahSchema,
+  alatCariReferensiPasarLiveSchema,
   alatCariSolusiKompromiSchema,
   alatCekKprSubsidiSchema,
   alatHitungKprSchema,
@@ -24,6 +25,7 @@ import {
 import { formatRupiah, GalatAplikasi, type StatusRencana } from '../kontrak/umum.js';
 import { adalahBiayaPokok, type ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
 import { BATAS_KUOTA_HARIAN, type LayananSejalan } from '../layanan/inti.js';
+import type { SumberReferensiPasar } from '../layanan/pencarian-pasar.js';
 import type { KonteksAkses } from '../layanan/penyimpanan.js';
 import { saringObjekSensitif, type RencanaLengkapInternal } from '../layanan/privasi.js';
 import { PenyediaLlmGanda, type KlienLlmAbstrak } from './penyedia-llm.js';
@@ -184,6 +186,7 @@ export interface HasilTanyaKopilot {
     durasi_ms: number;
     sumber_pemicu: 'tool_call_llm' | 'orkestrator_deterministik';
   }>;
+  sumber_referensi?: SumberReferensiPasar[];
   aksi_disarankan: AksiDisarankan[];
   data_simulasi: Record<string, unknown>;
 }
@@ -550,6 +553,15 @@ export class PengaturAgenSejalan {
         hasil = (await this.layanan.auditPenawaranDanNegosiasi(akses, rencana.id, {
           penawaran_id: arg.penawaran_id,
           nada: arg.nada,
+        })) as unknown as Record<string, unknown>;
+        break;
+      }
+      case 'cari_referensi_pasar_live': {
+        const arg = alatCariReferensiPasarLiveSchema.parse(argumenMentah);
+        hasil = (await this.layanan.cariReferensiPasarLive({
+          kueri: arg.kueri,
+          topik: arg.topik,
+          wilayah: arg.wilayah,
         })) as unknown as Record<string, unknown>;
         break;
       }
@@ -1667,6 +1679,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
     const alatKopilot: NamaAlatAgen[] = [
       'cari_solusi_kompromi',
       'cari_katalog_rumah',
+      'cari_referensi_pasar_live',
       'bandingkan_skema_beli_rumah',
       'bandingkan_vendor_kota',
       'susun_balasan_negosiasi',
@@ -1680,6 +1693,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
 ATURAN MUTLAK:
 1. Kamu DILARANG mengarang angka uang, cicilan, atau harga rumah. SELALU panggil alat yang relevan:
    - Soal rumah second / rumah jadi / ukuran tipe (36/60, 45/72, dll.) / harga daerah Jabodetabek -> WAJIB panggil \`cari_katalog_rumah\`.
+   - Soal promo suku bunga KPR bank terbaru (BCA/Mandiri/BRI/BTN), kota di luar Jabodetabek (mis. Bandung/Surabaya/Jogja), atau cek referensi pasar online terbaru -> WAJIB panggil \`cari_referensi_pasar_live\` dan sertakan sumbernya.
    - Soal beli rumah tanpa KPR / cash bertahap / cash keras vs KPR -> WAJIB panggil \`bandingkan_skema_beli_rumah\`.
    - Soal "bagaimana kalau tamu X / target bulan Y / bunga naik" -> WAJIB panggil \`cari_solusi_kompromi\`.
    - Soal nego vendor / buat balasan WA / cek biaya tersembunyi -> WAJIB panggil \`susun_balasan_negosiasi\` dan/atau \`bandingkan_vendor_kota\`.
@@ -1715,6 +1729,38 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
       const inginNego = /(nego|balas|wa|whatsapp|vendor|lembur|pajak|charge|mahal)/i.test(
         teksTanya,
       );
+      const inginReferensiLive =
+        /(bca|mandiri|bri|btn|bsi|promo kpr|suku bunga|bandung|surabaya|jogja|yogyakarta|semarang|malang|bali|medan|makassar|palembang|solo|cari online|terbaru|live|referensi pasar|sumber)/i.test(
+          teksTanya,
+        );
+
+      if (inginReferensiLive) {
+        const topik = /(bca|mandiri|bri|btn|bsi|promo kpr|suku bunga)/i.test(teksTanya)
+          ? 'bunga_kpr'
+          : /(vendor|katering|gedung|dekor|wedding|pernikahan)/i.test(teksTanya)
+            ? 'vendor_pesta'
+            : /(rumah|cluster|apartemen|second|indent)/i.test(teksTanya)
+              ? 'rumah'
+              : 'umum';
+        const kotaLuar = teksTanya.match(
+          /\b(bandung|surabaya|yogyakarta|jogja|semarang|malang|bali|medan|makassar|palembang|solo)\b/i,
+        )?.[1];
+        const t = Date.now();
+        const ref = await this.layanan.cariReferensiPasarLive({
+          kueri: input.pertanyaan,
+          topik,
+          wilayah: kotaLuar,
+        });
+        await catat(
+          'Mencari referensi pasar terbaru beserta tautan sumber resmi',
+          'cari_referensi_pasar_live',
+          { kueri: input.pertanyaan, topik, wilayah: kotaLuar },
+          ref,
+          Date.now() - t,
+          'orkestrator_deterministik',
+          ref.mode_cadangan,
+        );
+      }
 
       if (inginKatalog) {
         const kotaCocok = [
@@ -1824,9 +1870,45 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
             estimasi_biaya_awal_bp: number;
             estimasi_renovasi_min: number;
             cocok_skema: string[];
+            sumber_url?: string;
           }>;
         }
       | undefined;
+
+    const referensiLiveData = dataSimulasi.cari_referensi_pasar_live as
+      | {
+          ringkasan?: string;
+          sumber?: SumberReferensiPasar[];
+        }
+      | undefined;
+
+    const sumberSet = new Set<string>();
+    const sumberReferensi: SumberReferensiPasar[] = [];
+    const tambahSumber = (s: SumberReferensiPasar) => {
+      if (!s.url.startsWith('https://') || sumberSet.has(s.url) || sumberReferensi.length >= 6) {
+        return;
+      }
+      sumberSet.add(s.url);
+      sumberReferensi.push(s);
+    };
+    for (const s of referensiLiveData?.sumber ?? []) {
+      tambahSumber(s);
+    }
+    for (const r of (katalogData?.daftar ?? []).slice(0, 3)) {
+      if (r.sumber_url && r.sumber_url.startsWith('https://')) {
+        let domain = r.sumber_url;
+        try {
+          domain = new URL(r.sumber_url).hostname.replace(/^www\./i, '');
+        } catch {
+          // biarkan fallback string
+        }
+        tambahSumber({
+          judul: `${r.kota_kab} — Tipe ${r.tipe_rumah}`,
+          url: r.sumber_url,
+          domain,
+        });
+      }
+    }
     const rumahPertama = katalogData?.daftar?.[0];
     if (rumahPertama && rencana.rencana_kpr) {
       const hargaTengah = Math.round((rumahPertama.harga_min + rumahPertama.harga_maks) / 2);
@@ -1899,6 +1981,9 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
 
     // Susun jawaban fallback deterministik apabila LLM offline
     const bagianFallback: string[] = [];
+    if (referensiLiveData?.ringkasan) {
+      bagianFallback.push(referensiLiveData.ringkasan);
+    }
     if (katalogData?.daftar && katalogData.daftar.length > 0) {
       const r0 = katalogData.daftar[0]!;
       bagianFallback.push(
@@ -1940,6 +2025,7 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
       penyedia_ai: loop.penyediaDipakai,
       mode_cadangan: loop.modeCadangan,
       alat_dipanggil: alatDipanggilLog,
+      sumber_referensi: sumberReferensi,
       aksi_disarankan: aksiDisarankan,
       data_simulasi: dataSimulasi,
     };

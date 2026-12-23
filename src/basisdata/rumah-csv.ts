@@ -18,6 +18,8 @@ export interface ItemKatalogRumah {
   estimasi_renovasi_min: number;
   cocok_skema: JenisKpr[];
   status: StatusData;
+  sumber_url: string;
+  diambil_pada: string;
   catatan: string;
 }
 
@@ -59,8 +61,9 @@ export function bacaKatalogRumah(
     if (!barisIni) continue;
     const kolom = barisIni.split(',');
     if (kolom.length < 15) {
-      throw new Error(`Baris katalog rumah ke-${i + 1} tidak memiliki 15 kolom.`);
+      throw new Error(`Baris katalog rumah ke-${i + 1} tidak memiliki minimal 15 kolom.`);
     }
+    const punyaKolomSumber = kolom.length >= 17;
     const [
       kota_kab,
       kecamatan_contoh,
@@ -76,8 +79,13 @@ export function bacaKatalogRumah(
       renovMinStr,
       skemaStr,
       status,
-      ...sisaCatatan
     ] = kolom;
+
+    const sumber_url = punyaKolomSumber
+      ? (kolom[14] ?? 'https://sikumbang.tapera.go.id/')
+      : 'https://sikumbang.tapera.go.id/';
+    const diambil_pada = punyaKolomSumber ? (kolom[15] ?? '2026-12-23') : '2026-12-23';
+    const sisaCatatan = punyaKolomSumber ? kolom.slice(16) : kolom.slice(14);
 
     hasil.push({
       kota_kab: kota_kab ?? '',
@@ -97,6 +105,8 @@ export function bacaKatalogRumah(
         .map((s) => s.trim())
         .filter(Boolean) as JenisKpr[],
       status: status as StatusData,
+      sumber_url,
+      diambil_pada,
       catatan: sisaCatatan.join(','),
     });
   }

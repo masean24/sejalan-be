@@ -137,4 +137,24 @@ npm run build
 
 Jika tim FE sudah review tampilannya (Mode Terang & Mode Gelap) dan cocok, tinggal buat Pull Request dari `fitur/agen-v2-mode-nyata` ke `main`.
 
-> **Catatan Deployment Database:** Pastikan Migrasi SQL 007 (`supabase/migrations/202612230002_mode_nyata_dan_thread_vendor.sql`) sudah diterapkan di proyek Supabase hosted `sejalan` sebelum menguji Mode Nyata 2 perangkat & Portal Vendor secara live di produksi.
+> **Status Database:** Migrasi SQL 007 (`mode_nyata_dan_thread_vendor`) dan migrasi *hardening* 008 (`perketat_helper_rls_private`) **sudah diterapkan** di proyek Supabase hosted `sejalan` dengan **0 temuan fungsi** di Security Advisor.
+
+---
+
+## 6. Update Tambahan: Data Terkurasi dengan Sumber Nyata + Live Grounded Market Search (BE v0.5.0 / Kontrak v2.2.0)
+
+Sebagai penerapan **Opsi C penuh (Hybrid)** agar aplikasi tetap cepat & stabil tanpa scraping HTML ilegal, sekaligus tetap mampu menjawab pertanyaan harga/promo *real-time* di luar dataset:
+
+1. **Lapisan 1 — Dataset Pasar Terkurasi dengan Bukti Sumber Nyata:**
+   - Seluruh **34 baris** `data/rumah/katalog-rumah.csv` kini memiliki 17 kolom termasuk `sumber_url` & `diambil_pada` (`2026-12-23`). 3 baris subsidi FLPP (`30/60`, maks Rp185 jt) berstatus `terverifikasi` mengacu ke `https://sikumbang.tapera.go.id/` (Kepmen PUPR No. 689/KPTS/M/2023), sedangkan 31 baris lain merujuk ke indeks wilayah resmi `rumah123.com`.
+   - Seluruh **60 baris** `data/harga/harga.csv` tidak lagi memakai URL placeholder `sejalan.demo` dan kini merujuk ke acuan publik nyata (`sikumbang.tapera.go.id`, `rumah123.com`, `bridestory.com`, `jagarasa.com`, `tigadaracatering.id`).
+   - Skrip `scripts/muat-harga.ts` diperbarui agar bisa menyegarkan tabel `public.harga` secara bersih kapan pun disetujui.
+2. **Lapisan 2 — Alat ke-15 `cari_referensi_pasar_live` & Endpoint `GET /api/referensi/cari`:**
+   - Layanan 3 tingkat (`src/layanan/pencarian-pasar.ts`, read-only, sanitasi data rahasia otomatis sebelum kueri dikirim ke luar):
+     - **Tier 1:** Gemini Google Search Grounding (`@google/genai`, `MODEL_PENCARIAN`, default `gemini-2.5-flash`)
+     - **Tier 2:** Tavily Search API (opsional bila `TAVILY_API_KEY` diisi)
+     - **Tier 3:** Fallback lokal terkurasi (katalog rumah + harga vendor + acuan suku bunga KPR BCA/Mandiri/BRI/BTN/FLPP 2026)
+   - Ko-Pilot otomatis memanggil alat ini ketika ditanya promo suku bunga KPR bank terbaru, kota di luar Jabodetabek (mis. Bandung/Surabaya/Jogja), atau cek referensi pasar *online*.
+3. **Pembaruan UI Frontend (`fitur/agen-v2-mode-nyata`):**
+   - `KatalogRumahPanel.tsx` kini menampilkan lencana **`Terverifikasi` / `Perkiraan pasar`**, tanggal `Diperbarui 2026-12-23`, dan tautan **`Sumber ↗`** (hanya URL `https://`).
+   - `AktivitasAgen.tsx` (tab **Tanya Ko-Pilot**) menambah chip contoh *"Cek promo bunga KPR BCA, Mandiri, dan BTN terbaru"*, menampilkan blok **"Sumber referensi"** yang bisa diklik, serta lencana **`Live Web Search`** vs **`Katalog Terkurasi`**.

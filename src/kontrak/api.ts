@@ -64,6 +64,15 @@ export const queryKatalogRumahSchema = z.object({
   kamar_tidur_min: z.coerce.number().int().min(1).max(10).optional(),
 });
 
+export const queryReferensiPasarSchema = z.object({
+  kueri: z.string().trim().min(3, 'Kueri pencarian terlalu singkat.').max(200),
+  topik: z
+    .enum(['rumah', 'vendor_pesta', 'bunga_kpr', 'umum'])
+    .optional()
+    .default('umum'),
+  wilayah: z.string().trim().min(2).max(80).optional(),
+});
+
 export const komparasiSkemaRumahQuerySchema = z.object({
   biaya_pesta: z.coerce.number().int().min(0).optional(),
   tenor_cash_bertahap_bulan: z.coerce.number().int().min(6).max(120).optional().default(36),
@@ -238,7 +247,7 @@ export type QueryKatalogRumahInput = z.infer<typeof queryKatalogRumahSchema>;
 /** Mengembalikan skema JSON untuk endpoint GET /api/kontrak bagi tim Frontend. */
 export function eksporKontrakJsonSchema(): Record<string, unknown> {
   return {
-    versi_kontrak: '2.1.0',
+    versi_kontrak: '2.2.0',
     endpoint: {
       'GET /api/rencana': { deskripsi: 'Daftar rencana milik sesi pengguna aktif (calon_a maupun calon_b)' },
       'POST /api/rencana': z.toJSONSchema(buatRencanaSchema),
@@ -260,7 +269,11 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
       },
       'GET /api/rumah/katalog': {
         deskripsi:
-          'Katalog rentang harga tipe rumah Jabodetabek menurut kota, ukuran/tipe, kondisi (baru/jadi/second/indent), dan skema bayar',
+          'Katalog rentang harga tipe rumah Jabodetabek menurut kota, ukuran/tipe, kondisi (baru/jadi/second/indent), dan skema bayar beserta sumber_url & tanggal pengambilan',
+      },
+      'GET /api/referensi/cari': {
+        deskripsi:
+          'Pencarian referensi pasar hybrid (Gemini Google Search Grounding -> Tavily -> fallback katalog & acuan bunga KPR 2026) read-only dengan tautan sumber',
       },
       'GET /api/rencana/:id/ringkasan-keluarga': {
         deskripsi: 'Ringkasan kesepakatan siap cetak/PDF untuk keluarga (tanpa batas_rahasia)',

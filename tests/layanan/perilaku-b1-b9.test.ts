@@ -68,7 +68,7 @@ describe('Uji Perilaku Wajib Backend & API (B1-B9 + End-to-End)', () => {
 
     const kontrak = await reqJson(app, '/api/kontrak');
     expect(kontrak.status).toBe(200);
-    expect(kontrak.json.data?.versi_kontrak).toBe('2.1.0');
+    expect(kontrak.json.data?.versi_kontrak).toBe('2.2.0');
 
     // Origin diizinkan menerima header ACAO
     const corsOk = await app.request('/api/kesehatan', {

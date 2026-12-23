@@ -1,0 +1,475 @@
+import { GoogleGenAI } from '@google/genai';
+import { bacaEnv } from '../basisdata/env.js';
+import { bacaCsvHarga } from '../basisdata/harga-csv.js';
+import { bacaKatalogRumah } from '../basisdata/rumah-csv.js';
+import { formatRupiah } from '../kontrak/umum.js';
+
+export type TopikPencarianPasar = 'rumah' | 'vendor_pesta' | 'bunga_kpr' | 'umum';
+
+export interface SumberReferensiPasar {
+  judul: string;
+  url: string;
+  domain: string;
+}
+
+export interface HasilPencarianPasarLive {
+  kueri: string;
+  topik: TopikPencarianPasar;
+  wilayah: string | null;
+  ringkasan: string;
+  sumber: SumberReferensiPasar[];
+  sumber_mesin:
+    | 'gemini_google_search'
+    | 'tavily_search'
+    | 'katalog_terkurasi_lokal';
+  mode_cadangan: boolean;
+  diambil_pada: string;
+  catatan_verifikasi: string;
+}
+
+export interface AntarmukaPencariPasar {
+  cari(input: {
+    kueri: string;
+    topik?: TopikPencarianPasar;
+    wilayah?: string;
+  }): Promise<HasilPencarianPasarLive>;
+}
+
+interface AcuanBungaKpr {
+  bank: string;
+  jenis: string;
+  ringkasan: string;
+  url: string;
+}
+
+/** Acuan resmi suku bunga KPR bank di Indonesia 2026 (fallback deterministik saat pencarian live offline). */
+export const ACUAN_BUNGA_KPR_2026: readonly AcuanBungaKpr[] = [
+  {
+    bank: 'BP Tapera (FLPP Subsidi)',
+    jenis: 'KPR Subsidi',
+    ringkasan:
+      'Bunga tetap 5% p.a. hingga 20 tahun, DP mulai 1%, batas harga Jabodetabek Rp185.000.000 (Kepmen PUPR No. 689/KPTS/M/2023).',
+    url: 'https://sikumbang.tapera.go.id/',
+  },
+  {
+    bank: 'BCA',
+    jenis: 'KPR Komersial',
+    ringkasan:
+      'Promo fixed 1 tahun mulai kisaran 2,49%–2,7% p.a., fixed 3 tahun mulai kisaran 3,90% p.a.; bunga floating pasca-promo kisaran 11,00% p.a.',
+    url: 'https://www.bca.co.id/id/Individu/produk/pinjaman/KPR',
+  },
+  {
+    bank: 'Bank Mandiri',
+    jenis: 'KPR Komersial',
+    ringkasan:
+      'Promo fixed 1 tahun mulai kisaran 2,70% p.a. dan fixed 2–3 tahun kisaran 2,76%–6,25% p.a.; bunga floating kisaran 11,00%–13,00% p.a.',
+    url: 'https://www.bankmandiri.co.id/kpr',
+  },
+  {
+    bank: 'BRI',
+    jenis: 'KPR Komersial',
+    ringkasan:
+      'Promo fixed awal mulai kisaran 1,75%–3,00% p.a. pada event atau developer rekanan; bunga floating komersial kisaran 13,25% p.a.',
+    url: 'https://bri.co.id/kpr',
+  },
+  {
+    bank: 'BTN',
+    jenis: 'KPR Komersial & Subsidi',
+    ringkasan:
+      'Promo fixed tematik kisaran 2,80%–4,50% p.a. di tahun pertama (reguler berjenjang ~6,99% p.a.); floating non-subsidi kisaran 11,50%–13,25% p.a.',
+    url: 'https://www.btn.co.id/id/Conventional/Product-Links/Produk-BTN/Kredit-Pemilikan-Rumah',
+  },
+];
+
+const KATA_WILAYAH_JABODETABEK = [
+  'Kab. Bogor',
+  'Kota Bogor',
+  'Kota Depok',
+  'Kota Bekasi',
+  'Kab. Bekasi',
+  'Kota Tangerang Selatan',
+  'Kota Tangerang',
+  'Kab. Tangerang',
+  'DKI Jakarta',
+] as const;
+
+export function sanitasiKueriPublik(kueri: string): string {
+  return kueri
+    .replace(/\b(batas[_\s]?rahasia|tabungan\s+pribadi|gaji\s+gabungan|gaji\s+pasangan|cicilan\s+lain)\b/gi, '')
+    .replace(/Rp\s?\d{1,3}(?:[.\s]\d{3}){2,}/gi, '')
+    .replace(/\b\d{8,12}\b/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function ekstrakDomain(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '');
+  } catch {
+    return url;
+  }
+}
+
+function saringDanDeduplikasiSumber(
+  daftar: Array<{ judul?: string | null; url?: string | null }>,
+  maks = 5,
+): SumberReferensiPasar[] {
+  const sudah = new Set<string>();
+  const hasil: SumberReferensiPasar[] = [];
+
+  for (const item of daftar) {
+    const url = (item.url ?? '').trim();
+    if (!url.startsWith('https://')) continue;
+    if (sudah.has(url)) continue;
+    sudah.add(url);
+    const domain = ekstrakDomain(url);
+    hasil.push({
+      judul: (item.judul ?? '').trim() || domain,
+      url,
+      domain,
+    });
+    if (hasil.length >= maks) break;
+  }
+  return hasil;
+}
+
+function denganBatasWaktu<T>(
+  janji: Promise<T>,
+  batasMs: number,
+  label: string,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const pengatur = setTimeout(() => {
+      reject(new Error(`${label} melewati batas waktu ${batasMs}ms.`));
+    }, batasMs);
+    janji
+      .then((hasil) => {
+        clearTimeout(pengatur);
+        resolve(hasil);
+      })
+      .catch((err) => {
+        clearTimeout(pengatur);
+        reject(err);
+      });
+  });
+}
+
+function deteksiTopikDariKueri(kueri: string, topikBawaan?: TopikPencarianPasar): TopikPencarianPasar {
+  if (topikBawaan && topikBawaan !== 'umum') return topikBawaan;
+  const teks = kueri.toLowerCase();
+  if (/(bunga|promo\s+kpr|flpp|bca|mandiri|bri|btn|bsi|floating|fixed)/.test(teks)) {
+    return 'bunga_kpr';
+  }
+  if (/(katering|catering|gedung|venue|dekorasi|wo|wedding|pernikahan|rias|dokumentasi)/.test(teks)) {
+    return 'vendor_pesta';
+  }
+  if (/(rumah|cluster|kpr|apartemen|tipe\s+\d{2}\/|second|indent|subsidi)/.test(teks)) {
+    return 'rumah';
+  }
+  return 'umum';
+}
+
+function deteksiWilayahJabodetabek(teks: string): string | null {
+  const rendah = teks.toLowerCase();
+  return (
+    KATA_WILAYAH_JABODETABEK.find((w) =>
+      rendah.includes(w.toLowerCase().replace(/^(kota|kab\.)\s+/i, '')),
+    ) ?? null
+  );
+}
+
+interface ResponsGeminiGrounding {
+  text: string;
+  sumber: SumberReferensiPasar[];
+}
+
+interface ResponsTavily {
+  answer: string;
+  sumber: SumberReferensiPasar[];
+}
+
+export interface OpsiPencariPasar {
+  aktifkanLive?: boolean;
+  pengujiGeminiSearch?: (prompt: string) => Promise<ResponsGeminiGrounding>;
+  pengujiTavily?: (kueri: string) => Promise<ResponsTavily>;
+}
+
+/**
+ * Layanan Pencarian Referensi Pasar Hybrid (3 tingkat, read-only, tanpa scraping HTML):
+ * Tier 1: Gemini Google Search Grounding (URL & kutipan resmi langsung dari Google Search)
+ * Tier 2: Tavily Search API (opsional bila TAVILY_API_KEY diisi)
+ * Tier 3: Fallback Lokal Terkurasi (katalog rumah + harga vendor + acuan bunga KPR 2026)
+ */
+export class PencariPasarLive implements AntarmukaPencariPasar {
+  private readonly aktifkanLive: boolean;
+  private readonly pengujiGeminiSearch?: (
+    prompt: string,
+  ) => Promise<ResponsGeminiGrounding>;
+  private readonly pengujiTavily?: (kueri: string) => Promise<ResponsTavily>;
+
+  constructor(opsi: OpsiPencariPasar = {}) {
+    this.aktifkanLive = opsi.aktifkanLive ?? process.env.VITEST !== 'true';
+    this.pengujiGeminiSearch = opsi.pengujiGeminiSearch;
+    this.pengujiTavily = opsi.pengujiTavily;
+  }
+
+  private async panggilGeminiSearch(
+    prompt: string,
+  ): Promise<ResponsGeminiGrounding> {
+    if (this.pengujiGeminiSearch) {
+      return this.pengujiGeminiSearch(prompt);
+    }
+    const env = bacaEnv();
+    if (!env.googleApiKey) {
+      throw new Error('GOOGLE_API_KEY belum diisi untuk Google Search Grounding.');
+    }
+    const ai = new GoogleGenAI({ apiKey: env.googleApiKey });
+    const respons = await denganBatasWaktu(
+      ai.models.generateContent({
+        model: env.modelPencarian,
+        contents: prompt,
+        config: {
+          tools: [{ googleSearch: {} }],
+        },
+      }),
+      12_000,
+      'Gemini Search Grounding',
+    );
+
+    const teks = (respons.text ?? '').trim();
+    const kandidat = respons.candidates?.[0];
+    const chunks = kandidat?.groundingMetadata?.groundingChunks ?? [];
+    const sumber = saringDanDeduplikasiSumber(
+      chunks.map((c) => ({
+        judul: c.web?.title,
+        url: c.web?.uri,
+      })),
+      5,
+    );
+
+    if (!teks) {
+      throw new Error('Gemini Search Grounding mengembalikan jawaban kosong.');
+    }
+    return { text: teks, sumber };
+  }
+
+  private async panggilTavily(kueri: string): Promise<ResponsTavily> {
+    if (this.pengujiTavily) {
+      return this.pengujiTavily(kueri);
+    }
+    const env = bacaEnv();
+    if (!env.tavilyApiKey) {
+      throw new Error('TAVILY_API_KEY belum diisi.');
+    }
+    const res = await fetch('https://api.tavily.com/search', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        api_key: env.tavilyApiKey,
+        query: kueri,
+        search_depth: 'basic',
+        include_answer: true,
+        max_results: 5,
+      }),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    if (!res.ok) {
+      throw new Error(`Tavily Search mengembalikan status ${res.status}.`);
+    }
+
+    const json = (await res.json()) as {
+      answer?: string;
+      results?: Array<{ title?: string; url?: string; content?: string }>;
+    };
+    const sumber = saringDanDeduplikasiSumber(
+      (json.results ?? []).map((r) => ({ judul: r.title, url: r.url })),
+      5,
+    );
+    const ringkasIsi =
+      (json.answer ?? '').trim() ||
+      (json.results ?? [])
+        .slice(0, 3)
+        .map((r) => `${r.title ?? 'Sumber'}: ${(r.content ?? '').slice(0, 140)}`)
+        .join(' ');
+    if (!ringkasIsi) {
+      throw new Error('Tavily Search tidak mengembalikan ringkasan.');
+    }
+    return { answer: ringkasIsi, sumber };
+  }
+
+  private bangunFallbackLokal(
+    kueriBersih: string,
+    topik: TopikPencarianPasar,
+    wilayah: string | null,
+    tanggal: string,
+  ): HasilPencarianPasarLive {
+    const teks = kueriBersih.toLowerCase();
+    const kandidatSumber: Array<{ judul: string; url: string }> = [];
+    const kalimat: string[] = [];
+
+    if (topik === 'bunga_kpr') {
+      const bankCocok = ACUAN_BUNGA_KPR_2026.filter((b) =>
+        teks.includes(b.bank.toLowerCase().split(' ')[0] ?? ''),
+      );
+      const daftar = bankCocok.length > 0 ? bankCocok : ACUAN_BUNGA_KPR_2026;
+      kalimat.push(
+        `Pencarian web live sedang memakai mode cadangan terkurasi. Berikut acuan kisaran suku bunga KPR Indonesia 2026 dari bank utama & BP Tapera:`,
+      );
+      for (const b of daftar.slice(0, 4)) {
+        kalimat.push(`- ${b.bank} (${b.jenis}): ${b.ringkasan}`);
+        kandidatSumber.push({ judul: `${b.bank} — ${b.jenis}`, url: b.url });
+      }
+    } else if (topik === 'vendor_pesta') {
+      const semuaHarga = bacaCsvHarga().filter((h) => h.kategori !== 'lain');
+      const wilayahCocok = wilayah ?? deteksiWilayahJabodetabek(kueriBersih);
+      const terfilter = wilayahCocok
+        ? semuaHarga.filter(
+            (h) => h.kota_kab.toLowerCase() === wilayahCocok.toLowerCase(),
+          )
+        : semuaHarga;
+      const sampel = (terfilter.length > 0 ? terfilter : semuaHarga).slice(0, 4);
+
+      if (wilayah && !wilayahCocok) {
+        kalimat.push(
+          `Pencarian live untuk wilayah "${wilayah}" sedang tidak aktif, sehingga sistem menampilkan kisaran acuan vendor pernikahan Jabodetabek terkurasi sebagai pembanding awal:`,
+        );
+      } else {
+        kalimat.push(
+          `Kisaran acuan vendor pernikahan${wilayahCocok ? ` di ${wilayahCocok}` : ' Jabodetabek'} dari dataset terkurasi:`,
+        );
+      }
+      for (const s of sampel) {
+        kalimat.push(
+          `- ${s.nama_item.replace(/\s*\(Contoh\)/i, '')} (${s.kategori}): ${formatRupiah(s.harga_min)}–${formatRupiah(s.harga_maks)} ${s.satuan.replaceAll('_', ' ')}.`,
+        );
+        kandidatSumber.push({
+          judul: `${s.kota_kab} — Acuan ${s.kategori}`,
+          url: s.sumber_url,
+        });
+      }
+    } else {
+      const semuaRumah = bacaKatalogRumah();
+      const wilayahCocok = wilayah ?? deteksiWilayahJabodetabek(kueriBersih);
+      const kondisiCocok = teks.includes('second') || teks.includes('bekas')
+        ? 'rumah_second'
+        : teks.includes('indent')
+          ? 'indent'
+          : teks.includes('jadi')
+            ? 'rumah_jadi'
+            : undefined;
+      const terfilter = semuaRumah.filter((r) => {
+        if (wilayahCocok && r.kota_kab.toLowerCase() !== wilayahCocok.toLowerCase()) {
+          return false;
+        }
+        if (kondisiCocok && r.kondisi !== kondisiCocok) return false;
+        return true;
+      });
+      const sampel = (terfilter.length > 0 ? terfilter : semuaRumah).slice(0, 4);
+
+      if (wilayah && !wilayahCocok) {
+        kalimat.push(
+          `Wilayah "${wilayah}" berada di luar katalog terkurasi Jabodetabek dan pencarian web live sedang tidak aktif. Sebagai pembanding awal, berikut acuan katalog terkurasi Jabodetabek (verifikasi harga wilayah tujuan langsung ke portal resmi):`,
+        );
+      } else {
+        kalimat.push(
+          `Berikut referensi harga rumah${wilayahCocok ? ` di ${wilayahCocok}` : ' Jabodetabek'} dari katalog terkurasi Sejalan:`,
+        );
+      }
+      for (const r of sampel) {
+        kalimat.push(
+          `- Tipe ${r.tipe_rumah} (${r.kota_kab}, ${r.kondisi.replaceAll('_', ' ')}): ${formatRupiah(r.harga_min)}–${formatRupiah(r.harga_maks)}.`,
+        );
+        kandidatSumber.push({
+          judul: `${r.kota_kab} — Tipe ${r.tipe_rumah}`,
+          url: r.sumber_url,
+        });
+      }
+      kandidatSumber.push({
+        judul: 'SiKumbang BP Tapera (Rumah Subsidi FLPP)',
+        url: 'https://sikumbang.tapera.go.id/',
+      });
+    }
+
+    return {
+      kueri: kueriBersih,
+      topik,
+      wilayah: wilayah ?? deteksiWilayahJabodetabek(kueriBersih),
+      ringkasan: kalimat.join('\n'),
+      sumber: saringDanDeduplikasiSumber(kandidatSumber, 5),
+      sumber_mesin: 'katalog_terkurasi_lokal',
+      mode_cadangan: true,
+      diambil_pada: tanggal,
+      catatan_verifikasi:
+        'Angka adalah referensi awal terkurasi (bukan penawaran mengikat). Masukkan angka pilihan ke mesin hitung Sejalan untuk simulasi presisi.',
+    };
+  }
+
+  async cari(input: {
+    kueri: string;
+    topik?: TopikPencarianPasar;
+    wilayah?: string;
+  }): Promise<HasilPencarianPasarLive> {
+    const tanggal = new Date().toISOString().slice(0, 10);
+    const kueriBersih = sanitasiKueriPublik(input.kueri);
+    const topik = deteksiTopikDariKueri(kueriBersih, input.topik);
+    const wilayah = input.wilayah?.trim() || deteksiWilayahJabodetabek(kueriBersih);
+
+    if (kueriBersih.length < 3) {
+      return this.bangunFallbackLokal(input.kueri.trim(), topik, wilayah, tanggal);
+    }
+
+    const promptGrounding = `Kamu adalah peneliti pasar properti dan pernikahan Indonesia untuk aplikasi Sejalan.
+Kueri pengguna: "${kueriBersih}"${wilayah ? `\nWilayah fokus: ${wilayah}` : ''}\nTopik: ${topik}.
+
+ATURAN MUTLAK:
+1. Cari menggunakan Google Search dan rangkum HANYA kisaran harga/suku bunga yang benar-benar muncul di hasil pencarian.
+2. JANGAN mengarang angka atau promo bank yang tidak ada di hasil pencarian.
+3. Jawab singkat dan jelas dalam 3–5 kalimat atau poin bahasa Indonesia sederhana.
+4. Akhiri dengan catatan singkat bahwa angka ini adalah referensi awal untuk disimulasikan kembali di Sejalan.`;
+
+    if (this.aktifkanLive) {
+      // Tier 1: Gemini Google Search Grounding
+      try {
+        const hasilGemini = await this.panggilGeminiSearch(promptGrounding);
+        return {
+          kueri: kueriBersih,
+          topik,
+          wilayah,
+          ringkasan: hasilGemini.text,
+          sumber: hasilGemini.sumber,
+          sumber_mesin: 'gemini_google_search',
+          mode_cadangan: false,
+          diambil_pada: tanggal,
+          catatan_verifikasi:
+            'Diambil langsung melalui Google Search Grounding (read-only). Pastikan memverifikasi penawaran resmi ke bank/vendor sebelum akad.',
+        };
+      } catch {
+        // lanjut ke Tier 2
+      }
+
+      // Tier 2: Tavily Search API (opsional)
+      try {
+        const kueriTavily = wilayah ? `${kueriBersih} ${wilayah} Indonesia` : `${kueriBersih} Indonesia`;
+        const hasilTavily = await this.panggilTavily(kueriTavily);
+        return {
+          kueri: kueriBersih,
+          topik,
+          wilayah,
+          ringkasan: hasilTavily.answer,
+          sumber: hasilTavily.sumber,
+          sumber_mesin: 'tavily_search',
+          mode_cadangan: false,
+          diambil_pada: tanggal,
+          catatan_verifikasi:
+            'Diambil melalui pencarian web Tavily (read-only). Pastikan memverifikasi penawaran resmi ke bank/vendor sebelum akad.',
+        };
+      } catch {
+        // lanjut ke Tier 3
+      }
+    }
+
+    // Tier 3: Fallback Lokal Terkurasi
+    return this.bangunFallbackLokal(kueriBersih, topik, wilayah, tanggal);
+  }
+}

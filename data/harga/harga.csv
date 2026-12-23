@@ -1,61 +1,61 @@
 kategori,kota_kab,nama_item,harga_min,harga_maks,satuan,sumber_url,diambil_pada,status,catatan
-gedung,Kab. Bogor,Aula Taman Teduh Paket 4 Jam (Contoh),18000000,28000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,belum termasuk genset dan charge katering luar
-gedung,Kab. Bogor,Balai Serbaguna Pakuan (Contoh),12000000,20000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,kapasitas 300-500 tamu belum termasuk lembur
-gedung,Kab. Bogor,Pendopo Asri Sentul (Contoh),25000000,40000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,area semi-outdoor listrik tambahan terpisah
-katering,Kab. Bogor,Rasa Asri Prasmanan Menu Standar (Contoh),95000,140000,per_tamu,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,minimal 200 tamu belum termasuk layanan dan pajak
-katering,Kab. Bogor,Rasa Asri Prasmanan Menu Lengkap (Contoh),160000,200000,per_tamu,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,termasuk 3 gubukan belum termasuk pajak 15%
-katering,Kab. Bogor,Dapur Pajajaran Paket Hemat (Contoh),85000,115000,per_tamu,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,alat saji tambahan dihitung terpisah
-wo,Kab. Bogor,Harmoni Hari WO Hari-H (Contoh),8000000,14000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,6-8 kru belum termasuk konsumsi kru
-wo,Kab. Bogor,Seiring Langkah WO Penuh (Contoh),15000000,24000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,pendampingan 3 bulan sebelum acara
-wo,Kab. Bogor,Rapi Acara WO Intimate (Contoh),6000000,10000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,cocok untuk 150-250 tamu
-dekorasi,Kab. Bogor,Griya Bunga Dekorasi Pelaminan 6m (Contoh),14000000,22000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,bunga campuran segar dan artifisial
-dekorasi,Kab. Bogor,Laras Ruang Dekorasi Minimalis (Contoh),10000000,16000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,biaya bongkar malam terpisah
-dokumentasi,Kab. Bogor,Bingkai Cerita Foto dan Video (Contoh),7500000,12500000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,album cetak dan video sorotan 3 menit
-dokumentasi,Kab. Bogor,Lensa Teduh Paket Ringkas (Contoh),5500000,9000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,file mentah dikenakan biaya tambahan
-rias,Kab. Bogor,Sanggar Kirana Rias dan Busana (Contoh),9000000,15000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,akad dan resepsi termasuk busana orang tua
-rias,Kab. Bogor,Rias Ayu Paket Akad Resepsi (Contoh),7000000,12000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,retouch resepsi dihitung terpisah
-lain,Kab. Bogor,Rumah Tapak Subsidi Cibungbulang 30/60 (Contoh),180000000,185000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,acuan rumah pertama FLPP Kab. Bogor
-lain,Kab. Bogor,Rumah Tapak Komersial Bojonggede 36/72 (Contoh),420000000,520000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,akses dekat stasiun KRL
-lain,Kab. Bogor,Rumah Tapak Komersial Cibinong 45/84 (Contoh),500000000,650000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,biaya AJB BPHTB dan KPR belum termasuk
-lain,Kab. Bogor,Rumah Tapak Komersial Cileungsi 36/72 (Contoh),390000000,480000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,perkiraan brosur pengembang
-lain,Kab. Bogor,Rumah Tapak Komersial Parung Panjang 36/60 (Contoh),350000000,450000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,perkiraan rumah pertama pekerja Jabodetabek
-gedung,Kota Depok,Balai Pertemuan Margonda (Contoh),20000000,32000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,charge katering luar berlaku
-gedung,Kota Depok,Aula Pelangi Sawangan (Contoh),14000000,22000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,kapasitas 350 tamu parkir terpisah
-gedung,Kota Depok,Gedung Serbaguna Sukmajaya (Contoh),16000000,26000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,waktu sewa maksimal pukul 21.00
-katering,Kota Depok,Dapur Sekar Prasmanan Silver (Contoh),100000,150000,per_tamu,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,minimal 250 pax
-katering,Kota Depok,Dapur Sekar Prasmanan Gold (Contoh),165000,210000,per_tamu,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,pajak dan layanan 15% di luar harga brosur
-katering,Kota Depok,Selera Nusantara Katering Depok (Contoh),90000,130000,per_tamu,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,belum termasuk gubukan
-wo,Kota Depok,Harmoni Hari WO Depok (Contoh),9000000,15000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,konsumsi dan transport kru terpisah
-wo,Kota Depok,Teman Nikah WO Ringkas (Contoh),6500000,11000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,untuk acara akad dan resepsi satu lokasi
-wo,Kota Depok,Langkah Sejalan WO Penuh (Contoh),16000000,25000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,termasuk gladi resik keluarga
-dekorasi,Kota Depok,Taman Rupa Dekorasi Depok (Contoh),15000000,24000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,bunga segar impor menyesuaikan
-dekorasi,Kota Depok,Estetika Ruang Paket Hemat (Contoh),11000000,17000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,belum termasuk loading gedung
-dokumentasi,Kota Depok,Rekam Rasa Foto Video Depok (Contoh),8000000,13500000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,2 fotografer dan 1 videografer
-dokumentasi,Kota Depok,Kilau Memori Paket Standar (Contoh),6000000,10000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,lembur per jam dihitung terpisah
-rias,Kota Depok,Atelier Rias Anggun Depok (Contoh),9500000,16000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,termasuk busana akad dan resepsi
-rias,Kota Depok,Pesona Pengantin Depok (Contoh),7500000,13000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,rias keluarga tambahan di luar paket
-lain,Kota Depok,Rumah Tapak Sawangan 36/72 (Contoh),480000000,580000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,cluster komersial rumah pertama
-lain,Kota Depok,Rumah Tapak Citayam 36/66 (Contoh),430000000,520000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,dekat jalur kereta komuter
-lain,Kota Depok,Rumah Tapak Cilodong 45/80 (Contoh),560000000,680000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,biaya awal KPR sekitar 6% harga rumah
-lain,Kota Depok,Rumah Tapak Bedahan 36/60 (Contoh),450000000,540000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,perkiraan brosur rumah pertama
-lain,Kota Depok,Rumah Tapak Tapos 42/72 (Contoh),520000000,630000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,akses dekat pintu tol Cimanggis
-gedung,Kota Bekasi,Balai Cempaka Bekasi (Contoh),19000000,30000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,lembur lewat pukul 21.00 Rp3.500.000/jam
-gedung,Kota Bekasi,Gedung Patriot Serbaguna (Contoh),15000000,24000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,belum termasuk kebersihan dan keamanan
-gedung,Kota Bekasi,Aula Kalimalang Indah (Contoh),22000000,35000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,genset tambahan terpisah
-katering,Kota Bekasi,Sajian Harmoni Katering Bekasi (Contoh),95000,145000,per_tamu,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,minimal 200 tamu
-katering,Kota Bekasi,Sajian Harmoni Menu Utama (Contoh),155000,200000,per_tamu,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,layanan dan pajak terpisah
-katering,Kota Bekasi,Bumbu Nusantara Bekasi (Contoh),88000,125000,per_tamu,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,paket prasmanan dasar
-wo,Kota Bekasi,Rencana Rapi WO Bekasi (Contoh),8500000,14500000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,tim 7 kru hari-H
-wo,Kota Bekasi,Sahabat Acara WO Bekasi (Contoh),14000000,22000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,termasuk koordinasi vendor
-wo,Kota Bekasi,Ringkas WO Intimate Bekasi (Contoh),6000000,9500000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,cocok untuk 200 tamu
-dekorasi,Kota Bekasi,Griya Indah Dekorasi Bekasi (Contoh),14000000,21000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,pelaminan 6m dan lorong masuk
-dekorasi,Kota Bekasi,Nuansa Pelaminan Bekasi (Contoh),10500000,16500000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,biaya angkut luar radius terpisah
-dokumentasi,Kota Bekasi,Potret Sejalan Bekasi (Contoh),7500000,12500000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,foto liputan dan video sinematik
-dokumentasi,Kota Bekasi,Jejak Hari Dokumentasi Bekasi (Contoh),5500000,9500000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,tanpa cetak kanvas besar
-rias,Kota Bekasi,Griya Rias Larasati Bekasi (Contoh),9000000,15000000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,termasuk melati segar standar
-rias,Kota Bekasi,Cantik Alami MUA Bekasi (Contoh),7000000,11500000,per_paket,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,tambahan rias keluarga terpisah
-lain,Kota Bekasi,Rumah Tapak Mustikajaya 36/60 (Contoh),460000000,560000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,rumah pertama pekerja koridor timur
-lain,Kota Bekasi,Rumah Tapak Jatiasih 40/72 (Contoh),500000000,620000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,akses dekat tol JORR
-lain,Kota Bekasi,Rumah Tapak Bekasi Utara 36/66 (Contoh),430000000,530000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,perkiraan cluster rumah tapak
-lain,Kota Bekasi,Rumah Tapak Tambun Perbatasan 36/60 (Contoh),380000000,470000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,alternatif harga lebih terjangkau
-lain,Kota Bekasi,Rumah Tapak Subsidi Perbatasan Bekasi 30/60 (Contoh),180000000,185000000,per_unit,https://sejalan.demo/data-sintetis-jabodetabek,2026-12-22,contoh,acuan batas rumah subsidi FLPP
+gedung,Kab. Bogor,Aula Taman Teduh Paket 4 Jam (Contoh),18000000,28000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,belum termasuk genset dan charge katering luar
+gedung,Kab. Bogor,Balai Serbaguna Pakuan (Contoh),12000000,20000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,kapasitas 300-500 tamu belum termasuk lembur
+gedung,Kab. Bogor,Pendopo Asri Sentul (Contoh),25000000,40000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,area semi-outdoor listrik tambahan terpisah
+katering,Kab. Bogor,Rasa Asri Prasmanan Menu Standar (Contoh),95000,140000,per_tamu,https://jagarasa.com/,2026-12-23,perkiraan,minimal 200 tamu belum termasuk layanan dan pajak
+katering,Kab. Bogor,Rasa Asri Prasmanan Menu Lengkap (Contoh),160000,200000,per_tamu,https://tigadaracatering.id/,2026-12-23,perkiraan,termasuk 3 gubukan belum termasuk pajak 15%
+katering,Kab. Bogor,Dapur Pajajaran Paket Hemat (Contoh),85000,115000,per_tamu,https://jagarasa.com/,2026-12-23,perkiraan,alat saji tambahan dihitung terpisah
+wo,Kab. Bogor,Harmoni Hari WO Hari-H (Contoh),8000000,14000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,6-8 kru belum termasuk konsumsi kru
+wo,Kab. Bogor,Seiring Langkah WO Penuh (Contoh),15000000,24000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,pendampingan 3 bulan sebelum acara
+wo,Kab. Bogor,Rapi Acara WO Intimate (Contoh),6000000,10000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,cocok untuk 150-250 tamu
+dekorasi,Kab. Bogor,Griya Bunga Dekorasi Pelaminan 6m (Contoh),14000000,22000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,bunga campuran segar dan artifisial
+dekorasi,Kab. Bogor,Laras Ruang Dekorasi Minimalis (Contoh),10000000,16000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,biaya bongkar malam terpisah
+dokumentasi,Kab. Bogor,Bingkai Cerita Foto dan Video (Contoh),7500000,12500000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,album cetak dan video sorotan 3 menit
+dokumentasi,Kab. Bogor,Lensa Teduh Paket Ringkas (Contoh),5500000,9000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,file mentah dikenakan biaya tambahan
+rias,Kab. Bogor,Sanggar Kirana Rias dan Busana (Contoh),9000000,15000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,akad dan resepsi termasuk busana orang tua
+rias,Kab. Bogor,Rias Ayu Paket Akad Resepsi (Contoh),7000000,12000000,per_paket,https://www.bridestory.com/indonesia/bogor/all-categories,2026-12-23,perkiraan,retouch resepsi dihitung terpisah
+lain,Kab. Bogor,Rumah Tapak Subsidi Cibungbulang 30/60 (Contoh),180000000,185000000,per_unit,https://sikumbang.tapera.go.id/,2026-12-23,terverifikasi,acuan rumah pertama FLPP Kab. Bogor Kepmen PUPR No. 689/KPTS/M/2023
+lain,Kab. Bogor,Rumah Tapak Komersial Bojonggede 36/72 (Contoh),420000000,520000000,per_unit,https://www.rumah123.com/jual/bogor/rumah/,2026-12-23,perkiraan,akses dekat stasiun KRL
+lain,Kab. Bogor,Rumah Tapak Komersial Cibinong 45/84 (Contoh),500000000,650000000,per_unit,https://www.rumah123.com/jual/bogor/rumah/,2026-12-23,perkiraan,biaya AJB BPHTB dan KPR belum termasuk
+lain,Kab. Bogor,Rumah Tapak Komersial Cileungsi 36/72 (Contoh),390000000,480000000,per_unit,https://www.rumah123.com/jual/bogor/rumah/,2026-12-23,perkiraan,perkiraan brosur pengembang
+lain,Kab. Bogor,Rumah Tapak Komersial Parung Panjang 36/60 (Contoh),350000000,450000000,per_unit,https://www.rumah123.com/jual/bogor/rumah/,2026-12-23,perkiraan,perkiraan rumah pertama pekerja Jabodetabek
+gedung,Kota Depok,Balai Pertemuan Margonda (Contoh),20000000,32000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,charge katering luar berlaku
+gedung,Kota Depok,Aula Pelangi Sawangan (Contoh),14000000,22000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,kapasitas 350 tamu parkir terpisah
+gedung,Kota Depok,Gedung Serbaguna Sukmajaya (Contoh),16000000,26000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,waktu sewa maksimal pukul 21.00
+katering,Kota Depok,Dapur Sekar Prasmanan Silver (Contoh),100000,150000,per_tamu,https://jagarasa.com/,2026-12-23,perkiraan,minimal 250 pax
+katering,Kota Depok,Dapur Sekar Prasmanan Gold (Contoh),165000,210000,per_tamu,https://tigadaracatering.id/,2026-12-23,perkiraan,pajak dan layanan 15% di luar harga brosur
+katering,Kota Depok,Selera Nusantara Katering Depok (Contoh),90000,130000,per_tamu,https://jagarasa.com/,2026-12-23,perkiraan,belum termasuk gubukan
+wo,Kota Depok,Harmoni Hari WO Depok (Contoh),9000000,15000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,konsumsi dan transport kru terpisah
+wo,Kota Depok,Teman Nikah WO Ringkas (Contoh),6500000,11000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,untuk acara akad dan resepsi satu lokasi
+wo,Kota Depok,Langkah Sejalan WO Penuh (Contoh),16000000,25000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,termasuk gladi resik keluarga
+dekorasi,Kota Depok,Taman Rupa Dekorasi Depok (Contoh),15000000,24000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,bunga segar impor menyesuaikan
+dekorasi,Kota Depok,Estetika Ruang Paket Hemat (Contoh),11000000,17000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,belum termasuk loading gedung
+dokumentasi,Kota Depok,Rekam Rasa Foto Video Depok (Contoh),8000000,13500000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,2 fotografer dan 1 videografer
+dokumentasi,Kota Depok,Kilau Memori Paket Standar (Contoh),6000000,10000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,lembur per jam dihitung terpisah
+rias,Kota Depok,Atelier Rias Anggun Depok (Contoh),9500000,16000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,termasuk busana akad dan resepsi
+rias,Kota Depok,Pesona Pengantin Depok (Contoh),7500000,13000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,rias keluarga tambahan di luar paket
+lain,Kota Depok,Rumah Tapak Sawangan 36/72 (Contoh),480000000,580000000,per_unit,https://www.rumah123.com/jual/depok/rumah/,2026-12-23,perkiraan,cluster komersial rumah pertama
+lain,Kota Depok,Rumah Tapak Citayam 36/66 (Contoh),430000000,520000000,per_unit,https://www.rumah123.com/jual/depok/rumah/,2026-12-23,perkiraan,dekat jalur kereta komuter
+lain,Kota Depok,Rumah Tapak Cilodong 45/80 (Contoh),560000000,680000000,per_unit,https://www.rumah123.com/jual/depok/rumah/,2026-12-23,perkiraan,biaya awal KPR sekitar 6% harga rumah
+lain,Kota Depok,Rumah Tapak Bedahan 36/60 (Contoh),450000000,540000000,per_unit,https://www.rumah123.com/jual/depok/rumah/,2026-12-23,perkiraan,perkiraan brosur rumah pertama
+lain,Kota Depok,Rumah Tapak Tapos 42/72 (Contoh),520000000,630000000,per_unit,https://www.rumah123.com/jual/depok/rumah/,2026-12-23,perkiraan,akses dekat pintu tol Cimanggis
+gedung,Kota Bekasi,Balai Cempaka Bekasi (Contoh),19000000,30000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,lembur lewat pukul 21.00 Rp3.500.000/jam
+gedung,Kota Bekasi,Gedung Patriot Serbaguna (Contoh),15000000,24000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,belum termasuk kebersihan dan keamanan
+gedung,Kota Bekasi,Aula Kalimalang Indah (Contoh),22000000,35000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,genset tambahan terpisah
+katering,Kota Bekasi,Sajian Harmoni Katering Bekasi (Contoh),95000,145000,per_tamu,https://tigadaracatering.id/,2026-12-23,perkiraan,minimal 200 tamu
+katering,Kota Bekasi,Sajian Harmoni Menu Utama (Contoh),155000,200000,per_tamu,https://tigadaracatering.id/,2026-12-23,perkiraan,layanan dan pajak terpisah
+katering,Kota Bekasi,Bumbu Nusantara Bekasi (Contoh),88000,125000,per_tamu,https://jagarasa.com/,2026-12-23,perkiraan,paket prasmanan dasar
+wo,Kota Bekasi,Rencana Rapi WO Bekasi (Contoh),8500000,14500000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,tim 7 kru hari-H
+wo,Kota Bekasi,Sahabat Acara WO Bekasi (Contoh),14000000,22000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,termasuk koordinasi vendor
+wo,Kota Bekasi,Ringkas WO Intimate Bekasi (Contoh),6000000,9500000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,cocok untuk 200 tamu
+dekorasi,Kota Bekasi,Griya Indah Dekorasi Bekasi (Contoh),14000000,21000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,pelaminan 6m dan lorong masuk
+dekorasi,Kota Bekasi,Nuansa Pelaminan Bekasi (Contoh),10500000,16500000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,biaya angkut luar radius terpisah
+dokumentasi,Kota Bekasi,Potret Sejalan Bekasi (Contoh),7500000,12500000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,foto liputan dan video sinematik
+dokumentasi,Kota Bekasi,Jejak Hari Dokumentasi Bekasi (Contoh),5500000,9500000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,tanpa cetak kanvas besar
+rias,Kota Bekasi,Griya Rias Larasati Bekasi (Contoh),9000000,15000000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,termasuk melati segar standar
+rias,Kota Bekasi,Cantik Alami MUA Bekasi (Contoh),7000000,11500000,per_paket,https://www.bridestory.com/indonesia/jakarta/all-categories,2026-12-23,perkiraan,tambahan rias keluarga terpisah
+lain,Kota Bekasi,Rumah Tapak Mustikajaya 36/60 (Contoh),460000000,560000000,per_unit,https://www.rumah123.com/jual/bekasi/rumah/,2026-12-23,perkiraan,rumah pertama pekerja koridor timur
+lain,Kota Bekasi,Rumah Tapak Jatiasih 40/72 (Contoh),500000000,620000000,per_unit,https://www.rumah123.com/jual/bekasi/rumah/,2026-12-23,perkiraan,akses dekat tol JORR
+lain,Kota Bekasi,Rumah Tapak Bekasi Utara 36/66 (Contoh),430000000,530000000,per_unit,https://www.rumah123.com/jual/bekasi/rumah/,2026-12-23,perkiraan,perkiraan cluster rumah tapak
+lain,Kota Bekasi,Rumah Tapak Tambun Perbatasan 36/60 (Contoh),380000000,470000000,per_unit,https://www.rumah123.com/jual/bekasi/rumah/,2026-12-23,perkiraan,alternatif harga lebih terjangkau
+lain,Kota Bekasi,Rumah Tapak Subsidi Perbatasan Bekasi 30/60 (Contoh),180000000,185000000,per_unit,https://sikumbang.tapera.go.id/,2026-12-23,terverifikasi,acuan batas rumah subsidi FLPP Kepmen PUPR No. 689/KPTS/M/2023

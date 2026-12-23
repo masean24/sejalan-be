@@ -33,6 +33,7 @@ import {
   profilDanaSchema,
   queryHargaSchema,
   queryKatalogRumahSchema,
+  queryReferensiPasarSchema,
   rencanaKprSchema,
   tanyaAgenSchema,
   webhookEmailVendorSchema,
@@ -40,12 +41,14 @@ import {
 import { GalatAplikasi, uuidSchema } from './kontrak/umum.js';
 import { cekStatusResend, verifikasiRahasiaWebhookEmail } from './layanan/email-resend.js';
 import { LayananSejalan } from './layanan/inti.js';
+import type { AntarmukaPencariPasar } from './layanan/pencarian-pasar.js';
 import type { AntarmukaPenyimpanan, KonteksAkses } from './layanan/penyimpanan.js';
 import { bacaJsonValid, parseDenganSkema, sukses } from './rute/bantu.js';
 
 export interface OpsiAplikasi {
   penyimpanan?: AntarmukaPenyimpanan;
   llm?: KlienLlmAbstrak;
+  pencariPasar?: AntarmukaPencariPasar;
   verifikasiToken?: (token: string) => Promise<IdentitasPengguna>;
   asalDiizinkan?: string[];
 }
@@ -58,7 +61,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   const env = bacaEnv();
   const penyimpanan = opsi.penyimpanan ?? new PenyimpananSupabase();
   const llm = opsi.llm ?? new PenyediaLlmGanda();
-  const layanan = new LayananSejalan(penyimpanan, llm);
+  const layanan = new LayananSejalan(penyimpanan, llm, opsi.pencariPasar);
   const agen = new PengaturAgenSejalan(layanan, llm);
   const verifikasiToken = opsi.verifikasiToken ?? verifikasiTokenPengguna;
   const asalDiizinkan = opsi.asalDiizinkan ?? env.asalWebsite;
@@ -112,10 +115,11 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   app.get('/', (c) =>
     sukses(c, {
       layanan: 'Sejalan Backend API',
-      versi_aplikasi: '0.3.0',
+      versi_aplikasi: '0.5.0',
       kesehatan: '/api/kesehatan',
       kontrak: '/api/kontrak',
       katalog_rumah: '/api/rumah/katalog',
+      referensi_cari: '/api/referensi/cari',
     }),
   );
 
@@ -123,7 +127,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     const db = await penyimpanan.cekKesehatan();
     const muatan = {
       status: db.ok ? 'sehat' : 'terganggu',
-      versi_aplikasi: '0.4.0',
+      versi_aplikasi: '0.5.0',
       basisdata: db,
       email_resend: cekStatusResend(),
       waktu: new Date().toISOString(),
@@ -148,6 +152,13 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   app.get('/api/rumah/katalog', (c) => {
     const query = parseDenganSkema(c.req.query(), queryKatalogRumahSchema);
     const hasil = layanan.cariKatalogRumah(query);
+    return sukses(c, hasil);
+  });
+
+  // Pencarian referensi pasar hybrid (Gemini Search Grounding -> Tavily -> Fallback katalog & bunga KPR 2026)
+  app.get('/api/referensi/cari', async (c) => {
+    const query = parseDenganSkema(c.req.query(), queryReferensiPasarSchema);
+    const hasil = await layanan.cariReferensiPasarLive(query);
     return sukses(c, hasil);
   });
 
@@ -205,6 +216,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     '/api/kesehatan',
     '/api/kontrak',
     '/api/rumah/katalog',
+    '/api/referensi/cari',
     '/api/keluarga/masukan',
     '/api/portal-vendor/ruang',
     '/api/portal-vendor/balas',

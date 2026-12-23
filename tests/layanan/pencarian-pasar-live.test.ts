@@ -1,0 +1,254 @@
+import { describe, expect, it } from 'vitest';
+import { PenyediaLlmGanda } from '../../src/agen/penyedia-llm.js';
+import { buatAplikasi } from '../../src/app.js';
+import { bacaCsvHarga } from '../../src/basisdata/harga-csv.js';
+import { PenyimpananMemori } from '../../src/basisdata/penyimpanan-memori.js';
+import { bacaKatalogRumah } from '../../src/basisdata/rumah-csv.js';
+import {
+  PencariPasarLive,
+  sanitasiKueriPublik,
+} from '../../src/layanan/pencarian-pasar.js';
+
+function buatAppUji(pencariPasar?: PencariPasarLive) {
+  const penyimpanan = new PenyimpananMemori();
+  const app = buatAplikasi({
+    penyimpanan,
+    pencariPasar,
+    llm: new PenyediaLlmGanda(
+      async () => {
+        throw new Error('Agnes offline di CI');
+      },
+      async () => {
+        throw new Error('Gemini offline di CI');
+      },
+      false,
+    ),
+    verifikasiToken: async (token) => ({
+      userId: token,
+      isAnonymous: true,
+    }),
+    asalDiizinkan: ['http://localhost:3000'],
+  });
+  return { app, penyimpanan };
+}
+
+describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
+  it('seluruh 34 baris katalog-rumah.csv memiliki sumber_url https valid & 3 FLPP terverifikasi', () => {
+    const katalog = bacaKatalogRumah();
+    expect(katalog).toHaveLength(34);
+
+    for (const item of katalog) {
+      expect(item.sumber_url.startsWith('https://')).toBe(true);
+      expect(item.diambil_pada).toBe('2026-12-23');
+      expect(item.harga_maks).toBeGreaterThanOrEqual(item.harga_min);
+    }
+
+    const subsidi = katalog.filter((x) => x.status === 'terverifikasi');
+    expect(subsidi).toHaveLength(3);
+    for (const s of subsidi) {
+      expect(s.sumber_url).toBe('https://sikumbang.tapera.go.id/');
+      expect(s.cocok_skema).toContain('subsidi');
+    }
+  });
+
+  it('seluruh 60 baris harga.csv tidak memakai URL placeholder sejalan.demo', () => {
+    const harga = bacaCsvHarga();
+    expect(harga).toHaveLength(60);
+
+    for (const baris of harga) {
+      expect(baris.sumber_url.startsWith('https://')).toBe(true);
+      expect(baris.sumber_url).not.toContain('sejalan.demo');
+      expect(baris.diambil_pada).toBe('2026-12-23');
+      expect(baris.harga_maks).toBeGreaterThanOrEqual(baris.harga_min);
+    }
+
+    const terverifikasi = harga.filter((h) => h.status === 'terverifikasi');
+    expect(terverifikasi.length).toBeGreaterThanOrEqual(2);
+    for (const v of terverifikasi) {
+      expect(v.sumber_url).toBe('https://sikumbang.tapera.go.id/');
+    }
+  });
+
+  it('sanitasiKueriPublik menghapus kata dan nominal sensitif sebelum pencarian eksternal', () => {
+    const hasil = sanitasiKueriPublik(
+      'promo KPR BCA batas_rahasia Rp125.000.000 tabungan pribadi 180000000',
+    );
+    expect(hasil).not.toMatch(/batas_rahasia/i);
+    expect(hasil).not.toMatch(/tabungan\s+pribadi/i);
+    expect(hasil).not.toContain('125.000.000');
+    expect(hasil).not.toContain('180000000');
+    expect(hasil).toContain('promo KPR BCA');
+  });
+
+  it('PencariPasarLive Tier 1 memakai Gemini Google Search Grounding dan mendeduplikasi sumber', async () => {
+    const pencari = new PencariPasarLive({
+      aktifkanLive: true,
+      pengujiGeminiSearch: async () => ({
+        text: 'Promo KPR BCA fixed 1 tahun mulai 2,49% p.a. dengan floating sekitar 11%.',
+        sumber: [
+          {
+            judul: 'BCA KPR',
+            url: 'https://www.bca.co.id/id/Individu/produk/pinjaman/KPR',
+            domain: 'bca.co.id',
+          },
+        ],
+      }),
+    });
+
+    const hasil = await pencari.cari({
+      kueri: 'promo bunga KPR BCA 2026',
+      topik: 'bunga_kpr',
+    });
+    expect(hasil.sumber_mesin).toBe('gemini_google_search');
+    expect(hasil.mode_cadangan).toBe(false);
+    expect(hasil.sumber[0]?.url).toBe(
+      'https://www.bca.co.id/id/Individu/produk/pinjaman/KPR',
+    );
+  });
+
+  it('PencariPasarLive Tier 2 otomatis failover ke Tavily saat Gemini gagal', async () => {
+    const pencari = new PencariPasarLive({
+      aktifkanLive: true,
+      pengujiGeminiSearch: async () => {
+        throw new Error('Kuota Gemini habis');
+      },
+      pengujiTavily: async () => ({
+        answer: 'Kisaran rumah tipe 36/72 di Bandung sekitar Rp450 juta–Rp650 juta.',
+        sumber: [
+          {
+            judul: 'Indeks Rumah Bandung',
+            url: 'https://www.rumah123.com/jual/bandung/rumah/',
+            domain: 'rumah123.com',
+          },
+        ],
+      }),
+    });
+
+    const hasil = await pencari.cari({
+      kueri: 'harga rumah tipe 36 Bandung',
+      topik: 'rumah',
+      wilayah: 'Bandung',
+    });
+    expect(hasil.sumber_mesin).toBe('tavily_search');
+    expect(hasil.mode_cadangan).toBe(false);
+    expect(hasil.sumber[0]?.domain).toBe('rumah123.com');
+  });
+
+  it('PencariPasarLive Tier 3 fallback ke acuan lokal terkurasi saat semua live search gagal', async () => {
+    const pencari = new PencariPasarLive({
+      aktifkanLive: true,
+      pengujiGeminiSearch: async () => {
+        throw new Error('Offline');
+      },
+      pengujiTavily: async () => {
+        throw new Error('Offline');
+      },
+    });
+
+    const hasil = await pencari.cari({
+      kueri: 'cek promo suku bunga KPR BCA Mandiri BTN',
+      topik: 'bunga_kpr',
+    });
+    expect(hasil.sumber_mesin).toBe('katalog_terkurasi_lokal');
+    expect(hasil.mode_cadangan).toBe(true);
+    expect(hasil.sumber.length).toBeGreaterThanOrEqual(2);
+    expect(hasil.ringkasan).toContain('BCA');
+  });
+
+  it('GET /api/referensi/cari (publik) & Ko-Pilot memanggil cari_referensi_pasar_live tanpa membocorkan batas_rahasia', async () => {
+    const pencari = new PencariPasarLive({
+      aktifkanLive: true,
+      pengujiGeminiSearch: async () => ({
+        text: 'Promo KPR BCA fixed 1 tahun mulai 2,49%, Mandiri mulai 2,70%, BTN mulai 2,80%.',
+        sumber: [
+          {
+            judul: 'BCA KPR Resmi',
+            url: 'https://www.bca.co.id/id/Individu/produk/pinjaman/KPR',
+            domain: 'bca.co.id',
+          },
+          {
+            judul: 'BTN KPR Resmi',
+            url: 'https://www.btn.co.id/',
+            domain: 'btn.co.id',
+          },
+        ],
+      }),
+    });
+
+    const { app } = buatAppUji(pencari);
+
+    // Publik tanpa token Bearer
+    const resCari = await app.request(
+      '/api/referensi/cari?kueri=promo%20bunga%20KPR%20BCA%202026&topik=bunga_kpr',
+    );
+    expect(resCari.status).toBe(200);
+    const jsonCari = (await resCari.json()) as {
+      ok: boolean;
+      data: { sumber_mesin: string; sumber: Array<{ url: string }> };
+    };
+    expect(jsonCari.ok).toBe(true);
+    expect(jsonCari.data.sumber_mesin).toBe('gemini_google_search');
+    expect(jsonCari.data.sumber).toHaveLength(2);
+
+    // Buat rencana dengan batas_rahasia unik
+    const resBuat = await app.request('/api/rencana', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer tamu-ref-live',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ contoh: true }),
+    });
+    const jsonBuat = (await resBuat.json()) as {
+      data: { id: string; pihak: Array<{ id: string; peran: string }> };
+    };
+    const rencanaId = jsonBuat.data.id;
+    const calonA = jsonBuat.data.pihak.find((p) => p.peran === 'calon_a')!;
+
+    await app.request(`/api/rencana/${rencanaId}/masukan`, {
+      method: 'PUT',
+      headers: {
+        Authorization: 'Bearer tamu-ref-live',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        pihak_id: calonA.id,
+        wajib: ['Akad pagi'],
+        bisa_ditawar: [],
+        batas_rahasia: 117_777_777,
+      }),
+    });
+
+    // Tanya Ko-Pilot soal promo bunga KPR
+    const resTanya = await app.request(`/api/rencana/${rencanaId}/agen/tanya`, {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer tamu-ref-live',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        pertanyaan: 'Cek promo bunga KPR BCA Mandiri BTN terbaru',
+      }),
+    });
+    expect(resTanya.status).toBe(200);
+    const teksMentah = await resTanya.text();
+    expect(teksMentah).not.toContain('117777777');
+    expect(teksMentah).not.toContain('batas_rahasia');
+
+    const jsonTanya = JSON.parse(teksMentah) as {
+      ok: boolean;
+      data: {
+        alat_dipanggil: Array<{ alat: string }>;
+        sumber_referensi: Array<{ url: string; domain: string }>;
+      };
+    };
+    expect(jsonTanya.ok).toBe(true);
+    expect(
+      jsonTanya.data.alat_dipanggil.some(
+        (a) => a.alat === 'cari_referensi_pasar_live',
+      ),
+    ).toBe(true);
+    expect(jsonTanya.data.sumber_referensi.length).toBeGreaterThanOrEqual(2);
+    expect(jsonTanya.data.sumber_referensi[0]?.url).toContain('bca.co.id');
+  });
+});
