@@ -7,12 +7,13 @@ import {
   uuidSchema,
 } from './umum.js';
 
+/**
+ * Hasil alat ini disimpan sebagai skenario pasangan, jadi LLM tidak boleh mengisi angka uang.
+ * Harga per tamu dan kebutuhan lain selalu dibaca dari rencana di basis data.
+ */
 export const alatHitungSkenarioSchema = z.object({
   rencana_id: uuidSchema,
-  jumlah_tamu: z.number().int().min(0).max(5000),
-  harga_per_tamu: rupiahSchema.default(200_000),
-  kebutuhan_lain: rupiahSchema.default(60_000_000),
-  biaya_tambahan: rupiahSchema.default(0),
+  jumlah_tamu: z.number().int().min(0).max(5000).optional(),
 });
 
 export const alatHitungKprSchema = z.object({
@@ -127,7 +128,7 @@ export const alatCariReferensiPasarLiveSchema = z.object({
 export const DAFTAR_SKEMA_ALAT = {
   hitung_skenario: {
     deskripsi:
-      'Menghitung biaya pesta, sisa dana, dan waktu menunggu dana awal rumah secara akurat dengan fungsi murni (tanpa tebakan AI).',
+      'Menghitung biaya pesta, sisa dana, dan waktu menunggu dana awal rumah dengan fungsi murni. Harga selalu diambil dari rencana pasangan, jadi tidak perlu dan tidak bisa diisi.',
     skema: alatHitungSkenarioSchema,
   },
   hitung_kpr: {
