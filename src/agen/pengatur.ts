@@ -867,10 +867,23 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
       }
 
       const komparasiSkema = await this.layanan.komparasiSkemaHunian(akses, rencanaId);
-      const katalogCocok = this.layanan.cariKatalogRumah({
-        kota_kab: rencana.kota_kab,
-        harga_maks: kpr ? Math.round(kpr.harga_rumah * 1.15) : undefined,
-      });
+      const tRumah = Date.now();
+      const rumahTerdekat = await this.layanan.rumahTerdekat(akses, rencanaId);
+      const rumahTarget =
+        rumahTerdekat.pilihan.find((p) => p.jumlah_tamu === targetTamu) ?? rumahTerdekat.pilihan[0];
+      const rumahPertamaTerdekat = rumahTarget?.rumah[0];
+      await catat(
+        'Mencari rumah yang masih terjangkau setelah pesta',
+        'cari_katalog_rumah',
+        { rencana_id: rencanaId, target_tamu: targetTamu },
+        {
+          jumlah_katalog: rumahTerdekat.jumlah_katalog,
+          jumlah_terjangkau: rumahTarget?.jumlah_terjangkau ?? 0,
+        },
+        Date.now() - tRumah,
+        'orkestrator_deterministik',
+        loopLlm.modeCadangan,
+      );
 
       await kirimAcara({
         tipe: 'sub_agen',
@@ -946,7 +959,10 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
           temuan_angka: [
             `Biaya acuan ${targetTamu} tamu: ${formatRupiah(solusiKompromi.kondisi_saat_ini.biaya_pesta)} (siap dana rumah ${solusiKompromi.kondisi_saat_ini.bulan_menunggu ?? '?'} bulan)`,
             solusiKompromi.jalur_tahan_bunga_floating.ringkasan,
-            `Skema hunian paling layak saat ini: ${komparasiSkema.rekomendasi_terbaik.replace('_', ' ')} (${katalogCocok.jumlah} opsi rumah cocok di ${rencana.kota_kab})`,
+            `Skema hunian paling layak saat ini: ${komparasiSkema.rekomendasi_terbaik.replace('_', ' ')}`,
+            rumahPertamaTerdekat
+              ? `Rumah terdekat setelah pesta ${targetTamu} tamu: tipe ${rumahPertamaTerdekat.tipe_rumah} di ${rumahPertamaTerdekat.kota_kab}, sampai ${formatRupiah(rumahPertamaTerdekat.harga_acuan)}`
+              : `Belum ada rumah di katalog yang terjangkau setelah pesta ${targetTamu} tamu`,
           ],
           rekomendasi_utama: solusiKompromi.jalur_tamu_optimal.ringkasan,
         },
@@ -1006,7 +1022,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
           benturan: hasilBenturan.benturan,
           solusi_kompromi: solusiKompromi,
           komparasi_skema_hunian: komparasiSkema,
-          katalog_rumah_cocok: katalogCocok.daftar.slice(0, 4),
+          rumah_terdekat: rumahTerdekat,
         },
       };
 

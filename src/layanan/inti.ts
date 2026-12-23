@@ -17,6 +17,7 @@ import {
   hitungPersenBasisPoin,
   hitungSkenarioPesta,
 } from '../hitung/pesta.js';
+import { cariRumahTerdekat } from '../hitung/rumah-terdekat.js';
 import { cekKelayakanKprSubsidi, type StatusNikah } from '../hitung/subsidi.js';
 import type {
   BuatPesanInput,
@@ -613,6 +614,73 @@ export class LayananSejalan {
 
   cariKatalogRumah(filter: FilterKatalogRumah) {
     return cariKatalogRumahCsv(filter);
+  }
+
+  /** Rumah yang masih terjangkau setelah tiap pilihan pesta dibayar. Tidak bergantung pada harga rumah yang diketik. */
+  async rumahTerdekat(akses: KonteksAkses, rencanaId: string) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    const profil = rencana.profil_dana;
+    const kpr = rencana.rencana_kpr;
+    if (!profil || !kpr) {
+      throw new GalatAplikasi('DATA_TIDAK_VALID', 'Isi profil dana dan rencana hunian terlebih dahulu.', 400);
+    }
+
+    const terkini = rencana.skenario.filter((s) => s.versi === rencana.versi);
+    const pesta = terkini.length
+      ? terkini.map((s) => ({
+          skenario_id: String(s.id) as string | null,
+          jumlah_tamu: Number(s.jumlah_tamu),
+          biaya_pesta: Number(s.biaya_pesta),
+        }))
+      : [
+          {
+            skenario_id: null,
+            jumlah_tamu: rencana.target_tamu,
+            biaya_pesta: hitungBiayaPesta({
+              jumlahTamu: rencana.target_tamu,
+              hargaPerTamu: rencana.harga_per_tamu,
+              kebutuhanLain: rencana.kebutuhan_lain,
+            }),
+          },
+        ];
+    const katalog = cariKatalogRumahCsv().daftar;
+
+    return {
+      rencana_id: rencanaId,
+      versi: rencana.versi,
+      kota_kab: rencana.kota_kab,
+      batas_tunggu_bulan: rencana.batas_tunggu_bulan,
+      batas_rasio_bp: kpr.batas_rasio_bp,
+      uang_muka_bp: kpr.uang_muka_bp,
+      jumlah_katalog: katalog.length,
+      pilihan: pesta
+        .sort((a, b) => a.jumlah_tamu - b.jumlah_tamu)
+        .map((p) => ({
+          ...p,
+          ...cariRumahTerdekat({
+            katalog,
+            kotaKab: rencana.kota_kab,
+            jenisHunian: kpr.jenis,
+            uangMukaBp: kpr.uang_muka_bp,
+            tenorTahun: kpr.tenor_tahun,
+            tenorBulan: kpr.tenor_bulan,
+            bungaPromoBp: kpr.bunga_promo_bp,
+            lamaPromoTahun: kpr.lama_promo_tahun,
+            bungaLanjutBp: kpr.bunga_lanjut_bp,
+            batasRasioBp: kpr.batas_rasio_bp,
+            tabungan: profil.tabungan,
+            danaDarurat: profil.dana_darurat,
+            setoranBulanan: profil.setoran_bulanan,
+            gajiGabungan: profil.gaji_gabungan,
+            cicilanLain: profil.cicilan_lain,
+            biayaPesta: p.biaya_pesta,
+            batasTungguBulan: rencana.batas_tunggu_bulan,
+          }),
+        })),
+    };
   }
 
   async cariReferensiPasarLive(input: {
