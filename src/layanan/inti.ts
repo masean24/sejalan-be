@@ -39,6 +39,7 @@ import {
 } from '../kontrak/umum.js';
 import { buatBalasanVendorSimulasi } from '../vendor-simulasi/pemuat.js';
 import {
+  adalahBiayaPokok,
   ekstrakBiayaDeterministik,
   validasiBiayaTerhadapKutipan,
   type ButirBiayaTerbongkar,
@@ -1225,7 +1226,7 @@ export class LayananSejalan {
         kebutuhanLain: rencana.kebutuhan_lain,
       });
       const biayaTambahan = biayaTersimpan
-        .filter((b) => b.jenis !== 'katering' && b.jenis !== 'sewa_gedung' && b.nilai !== null)
+        .filter((b) => !adalahBiayaPokok(b.jenis) && b.nilai !== null)
         .reduce((acc, b) => acc + (b.nilai ?? 0), 0);
 
       const sebelum = hitungSkenarioPesta({
