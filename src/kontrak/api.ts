@@ -267,6 +267,10 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
         deskripsi:
           'Komparasi 4 cara beli rumah: KPR Komersial, KPR Subsidi FLPP, Cash Bertahap (0% bunga), dan Cash Keras (tunai)',
       },
+      'GET /api/rencana/:id/rumah-terdekat': {
+        deskripsi:
+          'Rumah katalog yang masih terjangkau setelah tiap skenario pesta (dana awal siap sebelum batas menunggu dan cicilan di bawah batas rasio), dari yang harganya paling dekat dengan batas kemampuan',
+      },
       'GET /api/rumah/katalog': {
         deskripsi:
           'Katalog rentang harga tipe rumah Jabodetabek menurut kota, ukuran/tipe, kondisi (baru/jadi/second/indent), dan skema bayar beserta sumber_url & tanggal pengambilan',

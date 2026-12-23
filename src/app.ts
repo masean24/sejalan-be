@@ -338,6 +338,11 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     return sukses(c, hasil);
   });
 
+  app.get('/api/rencana/:id/rumah-terdekat', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    return sukses(c, await layanan.rumahTerdekat(c.get('akses'), id));
+  });
+
   app.get('/api/rencana/:id/ringkasan-keluarga', async (c) => {
     const id = parseDenganSkema(c.req.param('id'), uuidSchema);
     const hasil = await layanan.ringkasanKeluarga(c.get('akses'), id);
