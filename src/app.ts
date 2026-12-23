@@ -11,14 +11,17 @@ import {
 } from './basisdata/klien.js';
 import { PenyimpananSupabase } from './basisdata/penyimpanan-supabase.js';
 import {
+  buatPesanNegoSchema,
   buatPesanSchema,
   buatRencanaSchema,
   buatTautanKeluargaSchema,
   cekSubsidiQuerySchema,
   eksporKontrakJsonSchema,
+  gabungPasanganSchema,
   hitungSkenarioRequestSchema,
   jalankanAgenSchema,
   kirimMasukanKeluargaSchema,
+  kirimPesanOpsiSchema,
   komparasiDpQuerySchema,
   komparasiSkemaRumahQuerySchema,
   kunciRencanaSchema,
@@ -26,13 +29,16 @@ import {
   penawaranManualSchema,
   pengaturanPestaSchema,
   persetujuanSchema,
+  portalBalasVendorSchema,
   profilDanaSchema,
   queryHargaSchema,
   queryKatalogRumahSchema,
   rencanaKprSchema,
   tanyaAgenSchema,
+  webhookEmailVendorSchema,
 } from './kontrak/api.js';
 import { GalatAplikasi, uuidSchema } from './kontrak/umum.js';
+import { cekStatusResend, verifikasiRahasiaWebhookEmail } from './layanan/email-resend.js';
 import { LayananSejalan } from './layanan/inti.js';
 import type { AntarmukaPenyimpanan, KonteksAkses } from './layanan/penyimpanan.js';
 import { bacaJsonValid, parseDenganSkema, sukses } from './rute/bantu.js';
@@ -117,8 +123,9 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     const db = await penyimpanan.cekKesehatan();
     const muatan = {
       status: db.ok ? 'sehat' : 'terganggu',
-      versi_aplikasi: '0.3.0',
+      versi_aplikasi: '0.4.0',
       basisdata: db,
+      email_resend: cekStatusResend(),
       waktu: new Date().toISOString(),
     };
     if (!db.ok) {
@@ -155,12 +162,53 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     return sukses(c, hasil);
   });
 
+  // Endpoint publik Portal Cosplay Vendor (/portal-vendor) — 0% data keuangan/rahasia
+  app.get('/api/portal-vendor/ruang', async (c) => {
+    const kode = c.req.query('kode') ?? '';
+    if (kode.trim().length < 8) {
+      throw new GalatAplikasi('DATA_TIDAK_VALID', 'Parameter kode portal wajib diisi.', 400);
+    }
+    const ruang = await layanan.ambilRuangPortalVendor(kode);
+    return sukses(c, ruang);
+  });
+
+  app.post('/api/portal-vendor/balas', async (c) => {
+    const body = await bacaJsonValid(c, portalBalasVendorSchema);
+    const hasil = await layanan.terimaBalasanPortalVendor(body);
+    return sukses(c, hasil, 201);
+  });
+
+  // Endpoint publik Webhook Email Masuk Vendor (Resend / Email Inbound)
+  app.post('/api/webhook/email-vendor', async (c) => {
+    const teksMentah = await c.req.text();
+    const sah = verifikasiRahasiaWebhookEmail(
+      c.req.header('x-sejalan-webhook-secret'),
+      c.req.header('x-webhook-signature'),
+      teksMentah,
+    );
+    if (!sah) {
+      throw new GalatAplikasi('TIDAK_BERWENANG', 'Tanda tangan webhook email tidak valid.', 401);
+    }
+    let jsonMentah: unknown;
+    try {
+      jsonMentah = JSON.parse(teksMentah);
+    } catch {
+      throw new GalatAplikasi('DATA_TIDAK_VALID', 'Body webhook harus berupa JSON valid.', 400);
+    }
+    const body = parseDenganSkema(jsonMentah, webhookEmailVendorSchema);
+    const hasil = await layanan.terimaWebhookEmailVendor(body);
+    return sukses(c, hasil, 201);
+  });
+
   // 4. Middleware otorisasi Bearer Supabase Anonymous Auth untuk semua endpoint lain
   const jalurPublik = new Set([
     '/api/kesehatan',
     '/api/kontrak',
     '/api/rumah/katalog',
     '/api/keluarga/masukan',
+    '/api/portal-vendor/ruang',
+    '/api/portal-vendor/balas',
+    '/api/webhook/email-vendor',
   ]);
 
   app.use('/api/*', async (c, next) => {
@@ -201,6 +249,24 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   app.post('/api/rencana', async (c) => {
     const body = await bacaJsonValid(c, buatRencanaSchema);
     const hasil = await layanan.buatRencana(c.get('akses'), body);
+    return sukses(c, hasil, 201);
+  });
+
+  app.post('/api/rencana/gabung', async (c) => {
+    const body = await bacaJsonValid(c, gabungPasanganSchema);
+    const hasil = await layanan.gabungPasangan(c.get('akses'), body.kode, body.nama_baru);
+    return sukses(c, hasil);
+  });
+
+  app.post('/api/rencana/:id/undangan-pasangan', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    const hasil = await layanan.buatUndanganPasangan(c.get('akses'), id);
+    return sukses(c, hasil, 201);
+  });
+
+  app.post('/api/rencana/:id/portal-vendor/kode', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    const hasil = await layanan.buatKodePortalVendor(c.get('akses'), id);
     return sukses(c, hasil, 201);
   });
 
@@ -311,13 +377,31 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     return sukses(c, hasil, 201);
   });
 
+  app.post('/api/rencana/:id/pesan/nego', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    const body = await bacaJsonValid(c, buatPesanNegoSchema);
+    const hasil = await layanan.buatDrafNegosiasiLanjutan(c.get('akses'), id, body);
+    return sukses(c, hasil, 201);
+  });
+
   app.post('/api/pesan/:id/kirim', async (c) => {
     const pesanId = parseDenganSkema(c.req.param('id'), uuidSchema);
     const kunciIdempoten = c.req.header('Idempotency-Key') ?? '';
+    const teksBody = await c.req.text();
+    let bodyMentah: unknown = {};
+    if (teksBody.trim().length > 0) {
+      try {
+        bodyMentah = JSON.parse(teksBody);
+      } catch {
+        throw new GalatAplikasi('DATA_TIDAK_VALID', 'Body JSON kirim pesan tidak valid.', 400);
+      }
+    }
+    const body = parseDenganSkema(bodyMentah, kirimPesanOpsiSchema);
     const hasil = await layanan.kirimPesan(
       c.get('akses'),
       pesanId,
       kunciIdempoten,
+      body,
     );
     return sukses(c, hasil);
   });

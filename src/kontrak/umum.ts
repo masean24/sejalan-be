@@ -64,6 +64,12 @@ export type Keputusan = (typeof KEPUTUSAN)[number];
 export const STATUS_PESAN = ['draf', 'terkirim', 'ditolak'] as const;
 export type StatusPesan = (typeof STATUS_PESAN)[number];
 
+export const SALURAN_PESAN = ['simulasi', 'portal_vendor', 'email_resend'] as const;
+export type SaluranPesan = (typeof SALURAN_PESAN)[number];
+
+export const ARAH_PESAN = ['keluar', 'masuk'] as const;
+export type ArahPesan = (typeof ARAH_PESAN)[number];
+
 export const KODE_GALAT = [
   'STATUS_TIDAK_SAH',
   'VERSI_BERUBAH',
@@ -83,9 +89,9 @@ export const PERPINDAHAN_STATUS_SAH: Record<StatusRencana, readonly StatusRencan
   MENUNGGU_BATAS: ['MENYUSUN_PESAN', 'DRAF'],
   MENYUSUN_PESAN: ['MENUNGGU_IZIN_KIRIM'],
   MENUNGGU_IZIN_KIRIM: ['MENUNGGU_BALASAN', 'MENYUSUN_PESAN'],
-  MENUNGGU_BALASAN: ['MEMERIKSA_BIAYA'],
-  MEMERIKSA_BIAYA: ['MENUNGGU_KUNCI', 'MENUNGGU_BATAS'],
-  MENUNGGU_KUNCI: ['TERKUNCI', 'MEMERIKSA_BIAYA'],
+  MENUNGGU_BALASAN: ['MEMERIKSA_BIAYA', 'MENUNGGU_IZIN_KIRIM'],
+  MEMERIKSA_BIAYA: ['MENUNGGU_KUNCI', 'MENUNGGU_BATAS', 'MENUNGGU_IZIN_KIRIM'],
+  MENUNGGU_KUNCI: ['TERKUNCI', 'MEMERIKSA_BIAYA', 'MENUNGGU_IZIN_KIRIM'],
   TERKUNCI: ['DRAF'],
 };
 
@@ -121,6 +127,7 @@ export const statusDataSchema = z.enum(STATUS_DATA);
 export const objekSetujuSchema = z.enum(OBJEK_SETUJU);
 export const keputusanSchema = z.enum(KEPUTUSAN);
 export const statusPesanSchema = z.enum(STATUS_PESAN);
+export const saluranPesanSchema = z.enum(SALURAN_PESAN);
 
 /** Semua angka uang adalah bilangan bulat rupiah tidak negatif. */
 export const rupiahSchema = z

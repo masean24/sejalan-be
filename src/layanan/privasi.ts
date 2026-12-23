@@ -5,6 +5,7 @@ export interface DataPihakLengkap {
   rencana_id: string;
   peran: PeranPihak;
   nama: string;
+  pengguna_id?: string | null;
   berlaku_sampai: string | null;
   masukan: {
     wajib: string[];
@@ -18,6 +19,7 @@ export interface DataPihakTersaring {
   rencana_id: string;
   peran: PeranPihak;
   nama: string;
+  terhubung_perangkat: boolean;
   masukan: {
     wajib: string[];
     bisa_ditawar: string[];
@@ -28,6 +30,7 @@ export interface DataPihakTersaring {
 export interface RencanaLengkapInternal {
   id: string;
   pemilik: string;
+  mode_demo: boolean;
   status: string;
   versi: number;
   kota_kab: string;
@@ -89,28 +92,50 @@ export interface BenturanRencana {
 export function tampilanUntuk(
   rencana: RencanaLengkapInternal,
   pihakAktifId?: string | null,
+  penggunaAktifId?: string | null,
 ): Omit<RencanaLengkapInternal, 'pihak'> & {
   sebagai_pihak_id: string | null;
+  peran_saya: PeranPihak | null;
   pihak: DataPihakTersaring[];
 } {
+  const pihakPengguna = penggunaAktifId
+    ? rencana.pihak.find((p) => p.pengguna_id === penggunaAktifId)
+    : undefined;
+  const peranSaya: PeranPihak | null =
+    pihakPengguna?.peran ??
+    (penggunaAktifId && rencana.pemilik === penggunaAktifId ? 'calon_a' : null);
+
+  // Di Mode Nyata (mode_demo = false), sudut pandang rahasia dikunci keras ke pihak milik perangkat ini
+  const pihakEfektifId = !rencana.mode_demo
+    ? (pihakPengguna?.id ??
+      (penggunaAktifId && rencana.pemilik === penggunaAktifId
+        ? rencana.pihak.find((p) => p.peran === 'calon_a')?.id ?? null
+        : null))
+    : (pihakAktifId ?? null);
+
   const pihakTersaring: DataPihakTersaring[] = rencana.pihak.map((p) => {
+    const terhubungPerangkat = Boolean(
+      p.pengguna_id || (p.peran === 'calon_a' && rencana.pemilik),
+    );
     if (!p.masukan) {
       return {
         id: p.id,
         rencana_id: p.rencana_id,
         peran: p.peran,
         nama: p.nama,
+        terhubung_perangkat: terhubungPerangkat,
         masukan: null,
       };
     }
 
-    const adalahPemilikRahasia = Boolean(pihakAktifId && p.id === pihakAktifId);
+    const adalahPemilikRahasia = Boolean(pihakEfektifId && p.id === pihakEfektifId);
     if (adalahPemilikRahasia) {
       return {
         id: p.id,
         rencana_id: p.rencana_id,
         peran: p.peran,
         nama: p.nama,
+        terhubung_perangkat: terhubungPerangkat,
         masukan: {
           wajib: [...p.masukan.wajib],
           bisa_ditawar: [...p.masukan.bisa_ditawar],
@@ -125,6 +150,7 @@ export function tampilanUntuk(
       rencana_id: p.rencana_id,
       peran: p.peran,
       nama: p.nama,
+      terhubung_perangkat: terhubungPerangkat,
       masukan: {
         wajib: [...p.masukan.wajib],
         bisa_ditawar: [...p.masukan.bisa_ditawar],
@@ -135,6 +161,7 @@ export function tampilanUntuk(
   return {
     id: rencana.id,
     pemilik: rencana.pemilik,
+    mode_demo: rencana.mode_demo,
     status: rencana.status,
     versi: rencana.versi,
     kota_kab: rencana.kota_kab,
@@ -145,7 +172,8 @@ export function tampilanUntuk(
     jumlah_susun_ulang: rencana.jumlah_susun_ulang,
     kedaluwarsa: rencana.kedaluwarsa,
     dibuat: rencana.dibuat,
-    sebagai_pihak_id: pihakAktifId ?? null,
+    sebagai_pihak_id: pihakEfektifId,
+    peran_saya: peranSaya,
     pihak: pihakTersaring,
     profil_dana: rencana.profil_dana ? { ...rencana.profil_dana } : null,
     rencana_kpr: rencana.rencana_kpr ? { ...rencana.rencana_kpr } : null,

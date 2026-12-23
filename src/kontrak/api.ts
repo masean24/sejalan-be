@@ -7,6 +7,7 @@ import {
   kondisiRumahSchema,
   objekSetujuSchema,
   rupiahSchema,
+  saluranPesanSchema,
   uuidSchema,
 } from './umum.js';
 
@@ -130,9 +131,50 @@ export const queryHargaSchema = z.object({
 });
 
 export const buatPesanSchema = z.object({
-  vendor_id: uuidSchema,
+  vendor_id: uuidSchema.nullable().optional(),
+  vendor_nama_bebas: z.string().trim().min(2).max(100).optional(),
+  email_tujuan: z.string().trim().email('Format email vendor tidak valid.').optional(),
+  saluran: saluranPesanSchema.optional().default('simulasi'),
   isi: z.string().trim().min(10, 'Isi pesan terlalu singkat.').max(2000),
   jumlah_tamu: z.number().int().min(0).max(5000).optional(),
+});
+
+export const kirimPesanOpsiSchema = z.object({
+  saluran: saluranPesanSchema.optional(),
+  email_tujuan: z.string().trim().email('Format email vendor tidak valid.').optional(),
+  vendor_nama_bebas: z.string().trim().min(2).max(100).optional(),
+});
+
+export const buatPesanNegoSchema = z.object({
+  penawaran_id: uuidSchema.optional(),
+  nada: z
+    .enum(['sopan_tegas', 'hemat_maksimal', 'minta_rincian'])
+    .optional()
+    .default('sopan_tegas'),
+  catatan_tambahan: z.string().trim().max(400).optional(),
+  saluran: saluranPesanSchema.optional().default('portal_vendor'),
+  email_tujuan: z.string().trim().email('Format email vendor tidak valid.').optional(),
+});
+
+export const gabungPasanganSchema = z.object({
+  kode: z.string().trim().min(8).max(128),
+  nama_baru: z.string().trim().min(1).max(60).optional(),
+});
+
+export const portalBalasVendorSchema = z.object({
+  kode: z.string().trim().min(8).max(128),
+  vendor_nama: z.string().trim().min(2).max(100).default('Vendor Katering'),
+  kategori: kategoriVendorSchema.default('katering'),
+  isi_balasan: z.string().trim().min(5, 'Isi balasan terlalu singkat.').max(6000),
+});
+
+export const webhookEmailVendorSchema = z.object({
+  rencana_id: uuidSchema.optional(),
+  from: z.string().trim().min(3).max(200),
+  to: z.union([z.string(), z.array(z.string())]).optional(),
+  subject: z.string().trim().max(300).optional().default(''),
+  text: z.string().trim().min(5).max(10_000),
+  kategori: kategoriVendorSchema.optional().default('katering'),
 });
 
 export const penawaranManualSchema = z.object({
@@ -196,10 +238,14 @@ export type QueryKatalogRumahInput = z.infer<typeof queryKatalogRumahSchema>;
 /** Mengembalikan skema JSON untuk endpoint GET /api/kontrak bagi tim Frontend. */
 export function eksporKontrakJsonSchema(): Record<string, unknown> {
   return {
-    versi_kontrak: '2.0.0',
+    versi_kontrak: '2.1.0',
     endpoint: {
-      'GET /api/rencana': { deskripsi: 'Daftar rencana milik sesi pengguna aktif' },
+      'GET /api/rencana': { deskripsi: 'Daftar rencana milik sesi pengguna aktif (calon_a maupun calon_b)' },
       'POST /api/rencana': z.toJSONSchema(buatRencanaSchema),
+      'POST /api/rencana/:id/undangan-pasangan': {
+        deskripsi: 'Buat kode undangan 2 perangkat agar pasangan bergabung sebagai calon_b (Mode Nyata)',
+      },
+      'POST /api/rencana/gabung': z.toJSONSchema(gabungPasanganSchema),
       'PUT /api/rencana/:id/pesta': z.toJSONSchema(pengaturanPestaSchema),
       'PUT /api/rencana/:id/profil': z.toJSONSchema(profilDanaSchema),
       'PUT /api/rencana/:id/kpr': z.toJSONSchema(rencanaKprSchema),
@@ -220,6 +266,16 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
         deskripsi: 'Ringkasan kesepakatan siap cetak/PDF untuk keluarga (tanpa batas_rahasia)',
       },
       'POST /api/rencana/:id/pesan': z.toJSONSchema(buatPesanSchema),
+      'POST /api/rencana/:id/pesan/nego': z.toJSONSchema(buatPesanNegoSchema),
+      'POST /api/pesan/:id/kirim': z.toJSONSchema(kirimPesanOpsiSchema),
+      'POST /api/rencana/:id/portal-vendor/kode': {
+        deskripsi: 'Buat kode ruang Portal Cosplay Vendor (/portal-vendor) untuk demo saling balas live',
+      },
+      'GET /api/portal-vendor/ruang': {
+        deskripsi: 'Publik via kode portal: ambil thread pesan aman untuk cosplay vendor (0% data rahasia)',
+      },
+      'POST /api/portal-vendor/balas': z.toJSONSchema(portalBalasVendorSchema),
+      'POST /api/webhook/email-vendor': z.toJSONSchema(webhookEmailVendorSchema),
       'POST /api/rencana/:id/penawaran-manual': z.toJSONSchema(penawaranManualSchema),
       'POST /api/rencana/:id/persetujuan': z.toJSONSchema(persetujuanSchema),
       'POST /api/rencana/:id/kunci': z.toJSONSchema(kunciRencanaSchema),

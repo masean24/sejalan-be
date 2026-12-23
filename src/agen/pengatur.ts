@@ -1107,6 +1107,8 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
 
       const draf = await this.layanan.buatDrafPesan(akses, rencanaId, {
         vendor_id: vendorDipilih.id,
+        vendor_nama_bebas: vendorDipilih.nama,
+        saluran: rencana.mode_demo ? 'simulasi' : 'portal_vendor',
         jumlah_tamu: targetTamu,
         isi: isiPesanBersih,
       });

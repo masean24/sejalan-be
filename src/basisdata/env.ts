@@ -9,6 +9,10 @@ export interface KonfigurasiEnv {
   googleApiKey: string;
   modelUtama: string;
   modelCadangan: string;
+  resendApiKey: string;
+  resendFromEmail: string;
+  resendReplyDomain: string;
+  resendWebhookSecret: string;
 }
 
 export function bacaEnv(): KonfigurasiEnv {
@@ -29,5 +33,9 @@ export function bacaEnv(): KonfigurasiEnv {
     googleApiKey: process.env.GOOGLE_API_KEY ?? '',
     modelUtama: process.env.MODEL_UTAMA ?? 'agnes-3.0-flash',
     modelCadangan: process.env.MODEL_CADANGAN ?? 'gemini-3.8-flash',
+    resendApiKey: process.env.RESEND_API_KEY ?? '',
+    resendFromEmail: process.env.RESEND_FROM_EMAIL ?? '',
+    resendReplyDomain: process.env.RESEND_REPLY_DOMAIN ?? '',
+    resendWebhookSecret: process.env.RESEND_WEBHOOK_SECRET ?? '',
   };
 }

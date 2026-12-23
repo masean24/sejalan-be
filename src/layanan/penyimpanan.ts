@@ -1,10 +1,12 @@
 import type {
+  ArahPesan,
   JenisKpr,
   KategoriVendor,
   Keputusan,
   KondisiRumah,
   ObjekSetuju,
   PeranPihak,
+  SaluranPesan,
   StatusData,
   StatusPesan,
   StatusRencana,
@@ -26,11 +28,17 @@ export interface BarisVendor {
 export interface BarisPesanVendor {
   id: string;
   rencana_id: string;
-  vendor_id: string;
+  vendor_id: string | null;
   versi_rencana: number;
   jumlah_tamu: number;
   isi: string;
   status: StatusPesan;
+  arah: ArahPesan;
+  putaran: number;
+  saluran: SaluranPesan;
+  email_tujuan: string | null;
+  vendor_nama_bebas: string | null;
+  email_message_id: string | null;
   kunci_idempoten: string | null;
   dikirim_pada: string | null;
   dibuat: string;
@@ -42,7 +50,7 @@ export interface BarisPenawaran {
   pesan_id: string | null;
   vendor_nama: string;
   kategori: KategoriVendor;
-  sumber: 'simulasi' | 'manual';
+  sumber: 'simulasi' | 'manual' | 'portal_vendor' | 'email_resend';
   isi_asli: string;
   diterima_pada: string;
   biaya: Array<ButirBiayaTerbongkar & { id: string }>;
@@ -87,6 +95,7 @@ export type JenisKuota = 'panggilan_ai' | 'pesan_terkirim' | 'atur_ulang';
 
 export interface RingkasanRencanaMilik {
   id: string;
+  mode_demo: boolean;
   status: StatusRencana;
   versi: number;
   kota_kab: string;
@@ -103,6 +112,7 @@ export interface AntarmukaPenyimpanan {
   buatRencana(
     akses: KonteksAkses,
     data: {
+      mode_demo?: boolean;
       kota_kab: string;
       batas_tunggu_bulan: number;
       target_tamu?: number;
@@ -234,12 +244,26 @@ export interface AntarmukaPenyimpanan {
     akses: KonteksAkses,
     data: {
       rencana_id: string;
-      vendor_id: string;
+      vendor_id: string | null;
       versi_rencana: number;
       jumlah_tamu: number;
       isi: string;
+      putaran?: number;
+      saluran?: SaluranPesan;
+      email_tujuan?: string | null;
+      vendor_nama_bebas?: string | null;
     },
   ): Promise<BarisPesanVendor>;
+
+  perbaruiMetadataPesan(
+    pesanId: string,
+    meta: {
+      saluran?: SaluranPesan;
+      email_tujuan?: string | null;
+      vendor_nama_bebas?: string | null;
+      email_message_id?: string | null;
+    },
+  ): Promise<void>;
 
   ambilPesanById(
     akses: KonteksAkses,
@@ -259,7 +283,7 @@ export interface AntarmukaPenyimpanan {
       pesan_id: string | null;
       vendor_nama: string;
       kategori: KategoriVendor;
-      sumber: 'simulasi' | 'manual';
+      sumber: 'simulasi' | 'manual' | 'portal_vendor' | 'email_resend';
       isi_asli: string;
     },
   ): Promise<BarisPenawaran>;
@@ -351,6 +375,45 @@ export interface AntarmukaPenyimpanan {
     wajib: string[],
     bisaDitawar: string[],
   ): Promise<{ rencana_id: string; pihak_id: string; nama: string }>;
+
+  simpanKodeUndanganPasangan(
+    akses: KonteksAkses,
+    rencanaId: string,
+    kodeHash: string,
+  ): Promise<{ pihak_id: string; nama: string }>;
+
+  gabungPasanganDenganKode(
+    akses: KonteksAkses,
+    kodeHash: string,
+    namaBaru?: string,
+  ): Promise<{ rencana_id: string; pihak_id: string; peran: 'calon_b'; nama: string }>;
+
+  simpanKodePortalVendor(
+    akses: KonteksAkses,
+    rencanaId: string,
+    kodeHash: string,
+  ): Promise<void>;
+
+  ambilRuangPortalVendor(kodeHash: string): Promise<{
+    rencana_id: string;
+    status: StatusRencana;
+    kota_kab: string;
+    target_tamu: number;
+    nama_pasangan: string;
+    pesan: BarisPesanVendor[];
+  } | null>;
+
+  simpanBalasanVendorMasuk(data: {
+    rencana_id: string;
+    vendor_nama: string;
+    kategori: KategoriVendor;
+    sumber: 'portal_vendor' | 'email_resend';
+    isi_asli: string;
+    putaran: number;
+    email_pengirim?: string | null;
+  }): Promise<{ pesan: BarisPesanVendor; penawaran: BarisPenawaran }>;
+
+  cariRencanaIdDariPrefix(prefix: string): Promise<string | null>;
 }
 
 export type StatusAturanData = StatusData;
