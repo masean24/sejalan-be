@@ -151,8 +151,10 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     });
     expect(hasil.sumber_mesin).toBe('katalog_terkurasi_lokal');
     expect(hasil.mode_cadangan).toBe(true);
-    expect(hasil.sumber.length).toBeGreaterThanOrEqual(2);
+    expect(hasil.sumber.length).toBeGreaterThanOrEqual(3);
     expect(hasil.ringkasan).toContain('BCA');
+    expect(hasil.ringkasan).toContain('Mandiri');
+    expect(hasil.ringkasan).toContain('BTN');
   });
 
   it('GET /api/referensi/cari (publik) & Ko-Pilot memanggil cari_referensi_pasar_live tanpa membocorkan batas_rahasia', async () => {

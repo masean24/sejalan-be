@@ -309,9 +309,12 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
     const kalimat: string[] = [];
 
     if (topik === 'bunga_kpr') {
-      const bankCocok = ACUAN_BUNGA_KPR_2026.filter((b) =>
-        teks.includes(b.bank.toLowerCase().split(' ')[0] ?? ''),
-      );
+      const bankCocok = ACUAN_BUNGA_KPR_2026.filter((b) => {
+        const nama = b.bank.toLowerCase();
+        if (nama.includes('mandiri')) return teks.includes('mandiri');
+        if (nama.includes('tapera')) return /(tapera|flpp|subsidi)/.test(teks);
+        return teks.includes(nama.split(' ')[0] ?? '');
+      });
       const daftar = bankCocok.length > 0 ? bankCocok : ACUAN_BUNGA_KPR_2026;
       kalimat.push(
         `Pencarian web live sedang memakai mode cadangan terkurasi. Berikut acuan kisaran suku bunga KPR Indonesia 2026 dari bank utama & BP Tapera:`,
