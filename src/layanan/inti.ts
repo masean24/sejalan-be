@@ -113,7 +113,7 @@ export function dataContohDemoPrd(): Parameters<AntarmukaPenyimpanan['buatRencan
     pihak: [
       {
         peran: 'calon_a',
-        nama: 'Dina',
+        nama: 'Perempuan',
         masukan: {
           wajib: ['Dana darurat Rp30 juta tidak boleh terpakai', 'KPR siap maksimal 20 bulan'],
           bisa_ditawar: ['Jumlah tamu 200-300 orang', 'Dekorasi sederhana'],
@@ -122,7 +122,7 @@ export function dataContohDemoPrd(): Parameters<AntarmukaPenyimpanan['buatRencan
       },
       {
         peran: 'calon_b',
-        nama: 'Raka',
+        nama: 'Laki-Laki',
         masukan: {
           wajib: ['Cicilan KPR setelah promo tidak lewat 30% gaji'],
           bisa_ditawar: ['Acara selesai sebelum pukul 21.00 tanpa lembur'],
@@ -378,7 +378,7 @@ export class LayananSejalan {
       tenorBulan: acuanHunian.tenorBulan,
       lamaPromoBulan: kpr.jenis === 'biasa' ? Math.min(kpr.lama_promo_tahun * 12, acuanHunian.tenorBulan) : acuanHunian.tenorBulan,
       cicilanAwal: acuanHunian.cicilanAwal,
-      sisaPinjamanSetelahPromo: acuanHunian.pinjaman,
+      sisaPinjamanSetelahPromo: acuanHunian.sisaPinjamanSetelahPromo,
       cicilanLanjut: acuanHunian.cicilanLanjut,
       rasioAwalBp: acuanHunian.rasioAwalBp,
       rasioLanjutBp: acuanHunian.rasioLanjutBp,

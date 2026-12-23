@@ -1,7 +1,7 @@
 # Panduan Integrasi & Handoff Backend → Frontend (`sejalan-be` → `sejalan-fe`)
 
 - **Tanggal Pembaruan:** 23 Desember 2026
-- **Status Backend:** **LIVE & SIAP PAKAI 100%** (Kontrak API **v2.1.0**, **41 endpoint** aktif — termasuk **Mode Nyata 2 Perangkat**, **Portal Cosplay Vendor Live**, **Email Asli Resend**, **Dewan 3 Sub-Agen**, **Live SSE Streaming**, **Ko-Pilot What-If & Negosiasi**, **Self-Correction Loop**, serta **Opsi Hunian Fleksibel + Katalog Rumah Jabodetabek**)
+- **Status Backend:** **LIVE & SIAP PAKAI 100%** (Kontrak API **v2.2.0**, **42 endpoint** aktif — termasuk **4 perbaikan audit FE**, **dataset bersumber nyata & `cari_referensi_pasar_live`**, **Mode Nyata 2 Perangkat**, **Portal Cosplay Vendor Live**, **Email Asli Resend**, **Dewan 3 Sub-Agen**, **Live SSE Streaming**, **Ko-Pilot What-If & Negosiasi**, **Self-Correction Loop**, serta **Opsi Hunian Fleksibel + Katalog Rumah Jabodetabek**)
 - **Base URL Produksi (Publik, Region Singapore `sin1`):** `https://sejalan-be.vercel.app`
   - Cek Kesehatan: `GET https://sejalan-be.vercel.app/api/kesehatan`
   - JSON Schema Otomatis (Zod): `GET https://sejalan-be.vercel.app/api/kontrak`
@@ -9,7 +9,8 @@
 - **Proyek Supabase Aktif (`sejalan`, Singapore):** `https://chsbukpwomjynfmhomge.supabase.co` *(minta `SUPABASE_PUBLISHABLE_KEY` secara privat ke Raihan — jangan pernah memakai `SUPABASE_SECRET_KEY` di Frontend)*
 
 > **Dokumen Handoff Terbaru (23 Desember 2026):**
-> - **[`docs/HANDOFF-PERUBAHAN-TIM-2026-12-23.md`](./HANDOFF-PERUBAHAN-TIM-2026-12-23.md)** — Ringkasan penuh seluruh perubahan BE v0.4.0 (Kontrak v2.1.0) & FE branch `fitur/agen-v2-mode-nyata`, panduan demo 2 perangkat, Portal Cosplay Vendor, dan setup Email Resend.
+> - **[`docs/HANDOFF-FE-BALASAN-2026-12-23.md`](./HANDOFF-FE-BALASAN-2026-12-23.md)** — **Balasan resmi audit tim FE** (4 perbaikan selesai + bukti tes, sinkronisasi 60 baris `public.harga` Supabase, dan penegasan pembagian peran kembali ke BE Engineer).
+> - **[`docs/HANDOFF-PERUBAHAN-TIM-2026-12-23.md`](./HANDOFF-PERUBAHAN-TIM-2026-12-23.md)** — Ringkasan penuh seluruh perubahan BE v0.5.0 (Kontrak v2.2.0) & FE branch `fitur/agen-v2-mode-nyata`, panduan demo 2 perangkat, Portal Cosplay Vendor, dan setup Email Resend.
 > - **[`docs/HANDOFF-FE-2026-12-23.md`](./HANDOFF-FE-2026-12-23.md)** — Referensi kontrak endpoint v2.0.0, SSE streaming, dan payload katalog/komparasi hunian.
 
 > Dokumen ini **sudah lengkap dari A–Z** untuk tim Frontend (`Next.js`) mulai integrasi dari nol: setup `.env.local`, autentikasi tanpa login, pembungkus `fetch`, aturan format angka, diagram status (*state machine*), daftar seluruh **33 endpoint (v2.0.0)** beserta payload & responsnya, kode galat, hingga pemetaan ke 5 layar UI + rubrik Guidebook.

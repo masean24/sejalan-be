@@ -357,6 +357,24 @@ function buatAksiDariSolver(
   return aksi;
 }
 
+export function bersihkanFormatTeksPonsel(teks: string): string {
+  return teks
+    .split(/\r?\n/)
+    .filter((baris) => !/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/.test(baris))
+    .map((baris) =>
+      baris
+        .replace(/^\s*#{1,6}\s+/, '')
+        .replace(/\*\*([^*]+)\*\*/g, '$1')
+        .replace(/__([^_]+)__/g, '$1')
+        .replace(/\p{Extended_Pictographic}/gu, '')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim(),
+    )
+    .filter((baris, idx, arr) => baris.length > 0 || (idx > 0 && arr[idx - 1] !== ''))
+    .join('\n')
+    .trim();
+}
+
 /**
  * Orkestrator Agen AI Multi-Spesialis Sejalan (v2.0):
  * 1. Dewan 3 Sub-Agen (Penjaga Hunian, Mediator Zero-Knowledge, Auditor & Negosiator Vendor)
@@ -1699,7 +1717,7 @@ ATURAN MUTLAK:
    - Soal nego vendor / buat balasan WA / cek biaya tersembunyi -> WAJIB panggil \`susun_balasan_negosiasi\` dan/atau \`bandingkan_vendor_kota\`.
    - Soal KPR Subsidi FLPP -> WAJIB panggil \`cek_kpr_subsidi\`.
 2. JANGAN PERNAH menyebut, menebak, atau membocorkan nominal \`batas_rahasia\`.
-3. Jawab terstruktur, ringkas (3-6 kalimat atau poin jelas), memakai angka persis hasil alat dalam bahasa Indonesia natural.`,
+3. Jawab dengan teks biasa yang pendek (maksimal 4–6 kalimat atau poin strip \`-\`) dalam bahasa Indonesia natural agar rapi dibaca di ponsel. JANGAN pakai judul Markdown (\`#\`), JANGAN pakai tabel (\`|---|\`), JANGAN pakai bold (\`**\`), dan JANGAN pakai emoji.`,
       promptPengguna: `Status rencana: ${rencana.status} (versi ${rencana.versi})
 Kota: ${rencana.kota_kab}, target tamu: ${rencana.target_tamu}, harga/tamu: ${rencana.harga_per_tamu}, kebutuhan lain: ${rencana.kebutuhan_lain}, batas tunggu: ${rencana.batas_tunggu_bulan} bulan.
 Profil dana: tabungan ${rencana.profil_dana?.tabungan ?? 0}, dana darurat ${rencana.profil_dana?.dana_darurat ?? 0}, setoran/bln ${rencana.profil_dana?.setoran_bulanan ?? 0}, gaji gabungan ${rencana.profil_dana?.gaji_gabungan ?? 0}, cicilan lain ${rencana.profil_dana?.cicilan_lain ?? 0}.
@@ -2011,10 +2029,11 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
       );
     }
 
-    const jawabanAkhir =
+    const jawabanAkhir = bersihkanFormatTeksPonsel(
       loop.ringkasan ||
-      bagianFallback.join(' ') ||
-      'Simulasi selesai dihitung. Silakan cek rincian angka atau pilih salah satu tombol aksi di bawah.';
+        bagianFallback.join(' ') ||
+        'Simulasi selesai dihitung. Silakan cek rincian angka atau pilih salah satu tombol aksi di bawah.',
+    );
 
     const hasil: HasilTanyaKopilot = {
       rencana_id: rencanaId,

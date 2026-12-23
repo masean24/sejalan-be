@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { bersihkanFormatTeksPonsel } from '../../src/agen/pengatur.js';
 import { PenyediaLlmGanda } from '../../src/agen/penyedia-llm.js';
 import { buatAplikasi } from '../../src/app.js';
 import { PenyimpananMemori } from '../../src/basisdata/penyimpanan-memori.js';
@@ -405,5 +406,70 @@ describe('Endpoint Katalog Rumah, Komparasi 4 Skema, SSE Streaming, & Ko-Pilot I
     expect(teksSse).toContain('event: gerbang_manusia');
     expect(teksSse).toContain('skor_transparansi');
     expect(teksSse).toContain('draf_balasan_wa');
+  });
+
+  it('regresi audit FE: cash_bertahap tidak disebut aman, sisaPinjamanSetelahPromo akurat, nama Perempuan/Laki-Laki, dan format teks biasa', async () => {
+    // 1. cariSolusiKompromi pada cash_bertahap 36 bulan (cicilan Rp11.111.112 / gaji Rp13.500.000)
+    const solusi = cariSolusiKompromi({
+      tabungan: 180_000_000,
+      danaDarurat: 30_000_000,
+      setoranBulanan: 5_000_000,
+      gajiGabungan: 13_500_000,
+      cicilanLain: 0,
+      jenisHunian: 'cash_bertahap',
+      hargaRumah: 500_000_000,
+      biayaAwal: 30_000_000,
+      uangMukaBp: 2000,
+      tenorTahun: 3,
+      tenorBulan: 36,
+      bungaPromoBp: 0,
+      lamaPromoTahun: 0,
+      bungaLanjutBp: 0,
+      batasRasioBp: 3000,
+      targetTamuSaatIni: 300,
+      hargaPerTamu: 200_000,
+      kebutuhanLain: 60_000_000,
+      batasTungguBulan: 20,
+    });
+    expect(solusi.kondisi_saat_ini.lewat_batas_rasio).toBe(true);
+    expect(solusi.jalur_tamu_optimal.ringkasan.toLowerCase()).not.toContain('aman');
+    expect(solusi.jalur_tamu_optimal.ringkasan).toMatch(/harga rumah|uang muka|tenor/i);
+
+    // 2. sisaPinjamanSetelahPromo dari hitungKpr (Rp369.339.177, bukan Rp400.000.000) & nama demo Perempuan/Laki-Laki
+    const { app } = buatAppUji();
+    const token = 'uji-regresi-audit-fe';
+    const resBuat = await app.request('/api/rencana', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contoh: true }),
+    });
+    const buatJson = (await resBuat.json()) as {
+      data: { id: string; pihak: Array<{ peran: string; nama: string }> };
+    };
+    const calonA = buatJson.data.pihak.find((p) => p.peran === 'calon_a');
+    const calonB = buatJson.data.pihak.find((p) => p.peran === 'calon_b');
+    expect(calonA?.nama).toBe('Perempuan');
+    expect(calonB?.nama).toBe('Laki-Laki');
+
+    const resSkenario = await app.request(`/api/rencana/${buatJson.data.id}/skenario`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const skenarioJson = (await resSkenario.json()) as {
+      data: { kpr: { pinjaman: number; sisaPinjamanSetelahPromo: number } };
+    };
+    expect(skenarioJson.data.kpr.pinjaman).toBe(400_000_000);
+    expect(skenarioJson.data.kpr.sisaPinjamanSetelahPromo).toBe(369_339_177);
+
+    // 3. bersihkanFormatTeksPonsel membuang heading Markdown, garis tabel, bold, dan emoji
+    const kotor = '## Ringkasan 🎯\n**Hasil:** Rp120 juta\n|---|---|\n- Aman untuk 250 tamu ✅';
+    const bersih = bersihkanFormatTeksPonsel(kotor);
+    expect(bersih).not.toContain('##');
+    expect(bersih).not.toContain('**');
+    expect(bersih).not.toContain('|---|');
+    expect(bersih).not.toContain('🎯');
+    expect(bersih).not.toContain('✅');
+    expect(bersih).toContain('Hasil: Rp120 juta');
   });
 });

@@ -213,6 +213,7 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
       const tervalidasi = hitungUlangNominalSatuanDanPersen(
         validasiBiayaTerhadapKutipan(isiAsli, terparse.daftar_biaya),
         jumlahTamu,
+        isiAsli,
       );
       return {
         biaya: tervalidasi,
@@ -235,6 +236,7 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
       const tervalidasi = hitungUlangNominalSatuanDanPersen(
         validasiBiayaTerhadapKutipan(isiAsli, terparse.daftar_biaya),
         jumlahTamu,
+        isiAsli,
       );
       return {
         biaya: tervalidasi,
@@ -269,7 +271,7 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
     modeCadangan: boolean;
   }> {
     const promptSistem =
-      'Kamu adalah agen asisten Sejalan. Jelaskan hasil hitungan sistem dalam 2 kalimat bahasa Indonesia sederhana tanpa mengubah angka sedikit pun dan tanpa membocorkan batas rahasia.';
+      'Kamu adalah agen asisten Sejalan. Jelaskan hasil hitungan sistem dalam 2 kalimat teks biasa bahasa Indonesia sederhana (tanpa Markdown, tanpa tabel, tanpa emoji), tanpa mengubah angka sedikit pun dan tanpa membocorkan batas rahasia.';
     const promptPengguna = `Status: ${konteks.status}\nData terverifikasi: ${konteks.ringkasanData}\nInstruksi: ${konteks.instruksi}`;
 
     try {

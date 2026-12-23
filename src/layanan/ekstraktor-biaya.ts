@@ -78,21 +78,26 @@ export function validasiBiayaTerhadapKutipan(
 export function hitungUlangNominalSatuanDanPersen(
   daftarBiaya: ButirBiayaTerbongkar[],
   jumlahTamu: number,
+  isiAsli?: string,
 ): ButirBiayaTerbongkar[] {
-  // Tahap 1: Kalikan komponen per-tamu / per-pax jika LLM mengembalikan harga satuan
+  // Tahap 1: Kalikan komponen per-tamu / per-pax selalu dari angka satuan di kutipan
   let basisKatering = 0;
   const tahap1 = daftarBiaya.map((item) => {
     const adalahPerTamu = /per\s*(?:tamu|pax|porsi|orang)/i.test(item.kutipan);
     let nilaiBaru = item.nilai;
 
-    if (
-      adalahPerTamu &&
-      nilaiBaru !== null &&
-      jumlahTamu > 1 &&
-      nilaiBaru > 0 &&
-      nilaiBaru <= 2_000_000
-    ) {
-      nilaiBaru = nilaiBaru * jumlahTamu;
+    if (adalahPerTamu && jumlahTamu > 0) {
+      const satuanKutipan = parseNominalDalamFrasa(item.kutipan);
+      if (satuanKutipan !== null && satuanKutipan > 0 && satuanKutipan <= 2_000_000) {
+        nilaiBaru = satuanKutipan * jumlahTamu;
+      } else if (
+        nilaiBaru !== null &&
+        jumlahTamu > 1 &&
+        nilaiBaru > 0 &&
+        nilaiBaru <= 2_000_000
+      ) {
+        nilaiBaru = nilaiBaru * jumlahTamu;
+      }
     }
 
     if (
@@ -106,19 +111,14 @@ export function hitungUlangNominalSatuanDanPersen(
     return { ...item, nilai: nilaiBaru };
   });
 
-  // Tahap 2: Hitung komponen persentase (pajak / layanan / service) dari basis katering secara deterministik
+  // Tahap 2: Hitung ulang SEMUA komponen persentase (pajak / layanan / service) dari basis katering secara deterministik
   const tahap2 = tahap1.map((item) => {
     const cocokPersen = item.kutipan.match(/(\d{1,2})\s*%/);
     const adalahPajakLayanan =
       /(pajak|layanan|service)/i.test(item.jenis) ||
       /(pajak|layanan|service)/i.test(item.kutipan);
 
-    if (
-      cocokPersen?.[1] &&
-      adalahPajakLayanan &&
-      basisKatering > 0 &&
-      (item.nilai === null || item.nilai <= 100)
-    ) {
+    if (cocokPersen?.[1] && adalahPajakLayanan && basisKatering > 0) {
       const persen = Number(cocokPersen[1]);
       return {
         ...item,
@@ -130,6 +130,37 @@ export function hitungUlangNominalSatuanDanPersen(
 
     return { ...item, jenis: seragamkanJenisBiaya(item) };
   });
+
+  // Tahap 3: Lengkapi biaya pajak/layanan berpersen dari isiAsli jika AI melewatkannya
+  if (isiAsli && isiAsli.trim().length > 0) {
+    const sudahAdaPajak = tahap2.some(
+      (item) =>
+        item.jenis === 'layanan_pajak' ||
+        (/(pajak|layanan|service)/i.test(item.jenis) && /\d{1,2}\s*%/.test(item.kutipan)),
+    );
+    if (!sudahAdaPajak) {
+      const det = ekstrakBiayaDeterministik(isiAsli, jumlahTamu);
+      for (const d of det.biaya) {
+        const cocokPersen = d.kutipan.match(/(\d{1,2})\s*%/);
+        const adalahPajakPersen =
+          Boolean(cocokPersen?.[1]) &&
+          /(pajak|layanan|service)/i.test(`${d.jenis} ${d.kutipan}`);
+        if (!adalahPajakPersen) continue;
+        const persen = Number(cocokPersen![1]);
+        const nilaiPajak =
+          basisKatering > 0
+            ? hitungPersenBasisPoin(basisKatering, persen * 100)
+            : d.nilai;
+        tahap2.push({
+          ...d,
+          jenis: seragamkanJenisBiaya(d),
+          nilai: nilaiPajak,
+          perlu_ditanyakan: nilaiPajak === null,
+        });
+      }
+    }
+  }
+
   return buangBiayaGanda(tahap2);
 }
 
@@ -247,7 +278,7 @@ function parseNominalDalamFrasa(frasa: string): number | null {
 
 function deteksiJenisBiaya(frasa: string): string {
   const f = frasa.toLowerCase();
-  if (/layanan.*pajak|pajak.*layanan|service\s*charge|layanan\s+dan\s+pajak/.test(f)) {
+  if (/layanan.*pajak|pajak.*layanan|service\s*charge|layanan\s+dan\s+pajak|\bpajak\b/.test(f)) {
     return 'layanan_pajak';
   }
   if (/layanan.*kebersihan|kebersihan.*layanan/.test(f)) return 'layanan_kebersihan';

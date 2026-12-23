@@ -428,7 +428,7 @@ Kueri pengguna: "${kueriBersih}"${wilayah ? `\nWilayah fokus: ${wilayah}` : ''}\
 ATURAN MUTLAK:
 1. Cari menggunakan Google Search dan rangkum HANYA kisaran harga/suku bunga yang benar-benar muncul di hasil pencarian.
 2. JANGAN mengarang angka atau promo bank yang tidak ada di hasil pencarian.
-3. Jawab singkat dan jelas dalam 3–5 kalimat atau poin bahasa Indonesia sederhana.
+3. Jawab dengan teks biasa yang pendek (maksimal 4–5 kalimat atau poin strip \`-\`) dalam bahasa Indonesia sederhana. JANGAN pakai judul Markdown (#), tabel (|---|), bold (**), atau emoji.
 4. Akhiri dengan catatan singkat bahwa angka ini adalah referensi awal untuk disimulasikan kembali di Sejalan.`;
 
     if (this.aktifkanLive) {

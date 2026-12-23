@@ -41,6 +41,7 @@ export interface HasilHitungHunian {
   uangMuka: number;
   danaAwalTotal: number;
   pinjaman: number;
+  sisaPinjamanSetelahPromo: number;
   tenorBulan: number;
   cicilanAwal: number;
   cicilanLanjut: number;
@@ -211,6 +212,7 @@ export function hitungPembelianRumah(
       uangMuka: masukan.hargaRumah,
       danaAwalTotal: masukan.hargaRumah + biayaAwalDanRenovasi,
       pinjaman: 0,
+      sisaPinjamanSetelahPromo: 0,
       tenorBulan: 0,
       cicilanAwal: 0,
       cicilanLanjut: 0,
@@ -262,6 +264,7 @@ export function hitungPembelianRumah(
       uangMuka: hasilPesta.uangMuka,
       danaAwalTotal: hasilPesta.danaAwalKpr,
       pinjaman,
+      sisaPinjamanSetelahPromo: 0,
       tenorBulan,
       cicilanAwal: cicilan,
       cicilanLanjut: cicilan,
@@ -320,6 +323,7 @@ export function hitungPembelianRumah(
     uangMuka: hasilPesta.uangMuka,
     danaAwalTotal: hasilPesta.danaAwalKpr,
     pinjaman,
+    sisaPinjamanSetelahPromo: hasilKpr.sisaPinjamanSetelahPromo,
     tenorBulan: hasilKpr.tenorBulan,
     cicilanAwal: hasilKpr.cicilanAwal,
     cicilanLanjut: hasilKpr.cicilanLanjut,
@@ -717,12 +721,13 @@ export function cariSolusiKompromi(
       pengurangan_tamu: penguranganTamu,
       biaya_pesta_optimal: biayaAman,
       bulan_menunggu_optimal: bulanAman,
-      ringkasan:
-        tamuAman === null
-          ? 'Bahkan dengan 0 tamu, kebutuhan lain + dana rumah masih melewati batas tunggu; perlu menyesuaikan kebutuhan lain, tipe rumah, atau batas tunggu.'
+      ringkasan: evalSaatIni.lewatBatasRasio
+        ? `Rasio cicilan hunian (${formatRupiah(evalSaatIni.cicilanLanjut)}/bulan, ${((evalSaatIni.rasioLanjutBp ?? 0) / 100).toFixed(1)}% gaji) melewati batas ${(masukan.batasRasioBp / 100).toFixed(0)}% gaji. Mengurangi jumlah tamu tidak menurunkan cicilan; sesuaikan harga rumah, uang muka, atau tenor/skema pembelian rumah.`
+        : tamuAman === null
+          ? 'Bahkan dengan 0 tamu, kebutuhan lain dan dana rumah masih melewati batas tunggu; sesuaikan kebutuhan lain, tipe rumah, atau batas tunggu.'
           : penguranganTamu === 0
-            ? `Jumlah ${tamuAman} tamu sudah aman (${bulanAman ?? 0} bulan tunggu, tanpa lembur opsional).`
-            : `Batas tamu maksimal yang aman untuk target ${masukan.batasTungguBulan} bulan adalah ${tamuAman} tamu (kurangi ${penguranganTamu} tamu, biaya ${formatRupiah(biayaAman ?? 0)}, siap dalam ${bulanAman ?? 0} bulan).`,
+            ? `Jumlah ${tamuAman} tamu sesuai batas dana dan waktu tunggu (${bulanAman ?? 0} bulan, tanpa lembur opsional).`
+            : `Jumlah tamu yang sesuai target ${masukan.batasTungguBulan} bulan adalah ${tamuAman} tamu (kurangi ${penguranganTamu} tamu, biaya ${formatRupiah(biayaAman ?? 0)}, siap dalam ${bulanAman ?? 0} bulan).`,
     },
     jalur_tambah_setoran: {
       tambahan_setoran_bulanan: tambahanSetoran,

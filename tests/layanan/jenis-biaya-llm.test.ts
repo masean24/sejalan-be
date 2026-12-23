@@ -104,4 +104,48 @@ describe('Nama jenis biaya bebas dari LLM', () => {
     const h = await layanan.terimaPenawaranManual(akses, r.id, { vendor_nama: 'Uji', kategori: 'katering', isi_chat_penawaran: isi });
     expect(h.dampak_kpr?.selisihBiayaPesta).toBe(2_500_000);
   });
+
+  it('menghitung ulang pajak berpersen dan harga per tamu yang salah dari AI serta melengkapi pajak yang terlewat', () => {
+    const isi = 'Katering Rp200.000 per tamu, belum termasuk pajak 15% dari total katering.';
+    const butir = (jenis: string, nilai: number | null, kutipan: string) => ({ jenis, nilai, kutipan, perlu_ditanyakan: false });
+
+    // Kasus 1: AI mengisi pajak Rp11.250.000 -> wajib dikoreksi jadi Rp9.000.000
+    const kasus1 = hitungUlangNominalSatuanDanPersen(
+      [
+        butir('katering', 60_000_000, 'Katering Rp200.000 per tamu'),
+        butir('layanan_pajak', 11_250_000, 'pajak 15% dari total katering'),
+      ],
+      300,
+      isi,
+    );
+    expect(kasus1.map((b) => [b.jenis, b.nilai])).toEqual([
+      ['katering', 60_000_000],
+      ['layanan_pajak', 9_000_000],
+    ]);
+
+    // Kasus 2: AI melewatkan pajak sama sekali -> pajak Rp9.000.000 dilengkapi dari isiAsli
+    const kasus2 = hitungUlangNominalSatuanDanPersen(
+      [butir('katering', 200_000, 'Katering Rp200.000 per tamu')],
+      300,
+      isi,
+    );
+    expect(kasus2.map((b) => [b.jenis, b.nilai])).toEqual([
+      ['katering', 60_000_000],
+      ['layanan_pajak', 9_000_000],
+    ]);
+
+    // Kasus 3: AI mengisi harga paket Rp75.000.000 -> wajib dikoreksi jadi Rp60.000.000 (pajak tetap Rp9.000.000)
+    const kasus3 = hitungUlangNominalSatuanDanPersen(
+      [
+        butir('katering', 75_000_000, 'Katering Rp200.000 per tamu'),
+        butir('layanan_pajak', 11_250_000, 'pajak 15% dari total katering'),
+      ],
+      300,
+      isi,
+    );
+    expect(kasus3.map((b) => [b.jenis, b.nilai])).toEqual([
+      ['katering', 60_000_000],
+      ['layanan_pajak', 9_000_000],
+    ]);
+  });
 });

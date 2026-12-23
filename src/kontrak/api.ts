@@ -18,8 +18,8 @@ export const buatRencanaSchema = z.object({
   target_tamu: z.number().int().min(0).max(5000).optional().default(300),
   harga_per_tamu: rupiahSchema.optional().default(200_000),
   kebutuhan_lain: rupiahSchema.optional().default(60_000_000),
-  nama_calon_a: z.string().trim().min(1).max(60).optional().default('Dina'),
-  nama_calon_b: z.string().trim().min(1).max(60).optional().default('Raka'),
+  nama_calon_a: z.string().trim().min(1).max(60).optional().default('Perempuan'),
+  nama_calon_b: z.string().trim().min(1).max(60).optional().default('Laki-Laki'),
 });
 
 export const pengaturanPestaSchema = z.object({
