@@ -3,7 +3,7 @@
 - **Tanggal:** 23 Desember 2026
 - **Menjawab:** Audit FE `Handoff Frontend ke Backend (23 Desember 2026)` terhadap `sejalan-be` `32da308`
 - **Status Backend:** **LIVE & TERVERIFIKASI** (`https://sejalan-be.vercel.app`, versi aplikasi `0.5.0`, kontrak API `2.2.0`)
-- **CI Backend:** `lint` ✓ · `typecheck` ✓ · **`65/65` tes lulus (7 berkas)** ✓ · `build` ✓
+- **CI Backend:** `lint` ✓ · `typecheck` ✓ · **`66/66` tes lulus (7 berkas)** ✓ · `build` ✓
 - **Supabase Hosted `sejalan`:** Migrasi `001`–`008` aktif (0 temuan fungsi Security Advisor) + **60 baris `public.harga`** sudah diperbarui dengan `sumber_url` nyata (**58 `perkiraan` + 2 `terverifikasi`**, **0 baris `sejalan.demo`**)
 
 ---
@@ -44,6 +44,10 @@
 - **Dataset `public.harga` Supabase Hosted (60 baris):** sudah disegarkan lewat `npm run muat-harga` dengan `sumber_url` nyata (`sikumbang.tapera.go.id` untuk 2 baris FLPP `terverifikasi`, serta `rumah123.com`, `bridestory.com`, `jagarasa.com`, `tigadaracatering.id` untuk 58 baris `perkiraan`). **0 baris `sejalan.demo`.**
 - **Katalog Rumah Jabodetabek (34 baris, 17 kolom):** `GET /api/rumah/katalog` menyertakan `sumber_url`, `diambil_pada`, dan `status`.
 - **Alat ke-15 `cari_referensi_pasar_live` & Endpoint Publik `GET /api/referensi/cari`:** pencarian 3 tingkat *read-only* (Gemini Google Search Grounding → Tavily Search opsional → fallback katalog & acuan suku bunga KPR 2026 BCA/Mandiri/BRI/BTN/FLPP).
+- **AI Vendor Simulator Persona (Negosiasi *Agent-to-Agent* di saluran `simulasi`):**
+  - Putaran #1 Mode Demo tetap deterministik sesuai templat PRD (`Rp135 jt / 23 bln`).
+  - Pada Putaran #2+ (`POST /pesan/nego` → 2 calon setuju → `POST /pesan/:id/kirim` dengan `saluran: 'simulasi'`) atau Mode Nyata, **Agen Simulator Vendor** (`susunBalasanVendorSimulator`) otomatis berperan sebagai admin/sales vendor nyata yang membaca argumen negosiasi pasangan (0% `batas_rahasia`), membalas dengan penawaran baru/diskon *all-in* (Agnes AI → Gemini → fallback deterministik), menyimpannya ke thread `pesan_vendor` & `penawaran`, dan menggerakkan status ke `MEMERIKSA_BIAYA` untuk diaudit ulang oleh Agen Utama.
+  - Sekaligus memperbaiki klasifikasi kalimat paket *all-in* (`"per tamu sudah termasuk pajak dan layanan"`) agar tidak salah dianggap biaya pajak tambahan (`biaya_tambahan_rupiah === 0`).
 - **Mode Nyata 2 Perangkat, Thread Vendor Multi-Putaran, Portal Cosplay Vendor, & Email Resend:** kontrak penuh **v2.2.0** sudah aktif di produksi beserta migrasi SQL `007` & `008` (hardening schema `private`, 0 peringatan fungsi Security Advisor).
 
 ---

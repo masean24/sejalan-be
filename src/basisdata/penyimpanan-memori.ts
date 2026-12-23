@@ -589,6 +589,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     this.ambilRencanaMilik(akses.userId, rencanaId);
     return [...this.penawaranMap.values()]
       .filter((p) => p.rencana_id === rencanaId)
+      .reverse()
       .map((p) => structuredClone(p));
   }
 
@@ -965,7 +966,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     rencana_id: string;
     vendor_nama: string;
     kategori: KategoriVendor;
-    sumber: 'portal_vendor' | 'email_resend';
+    sumber: 'simulasi' | 'portal_vendor' | 'email_resend';
     isi_asli: string;
     putaran: number;
     email_pengirim?: string | null;

@@ -64,6 +64,20 @@ export interface KlienLlmAbstrak {
     penyediaDipakai: 'agnes' | 'gemini' | 'cadangan_deterministik';
     modeCadangan: boolean;
   }>;
+  susunBalasanVendorSimulator?(konteks: {
+    vendorNama: string;
+    kategori: string;
+    kotaKab: string;
+    jumlahTamu: number;
+    putaran: number;
+    pesanPasangan: string;
+    penawaranSebelumnya?: string | null;
+    fallback: string;
+  }): Promise<{
+    isi: string;
+    penyediaDipakai: 'agnes' | 'gemini' | 'cadangan_deterministik';
+    modeCadangan: boolean;
+  }>;
   jalankanLoopAlat(opsi: {
     promptSistem: string;
     promptPengguna: string;
@@ -338,6 +352,76 @@ Hal wajib yang ingin dijaga pasangan/keluarga: ${konteks.syaratWajib.join('; ') 
       try {
         const teks = (await this.pengujiGemini(promptSistem, promptPengguna, 10_000)).trim();
         if (teks.length >= 20 && teks.length <= 1800) {
+          return { isi: teks, penyediaDipakai: 'gemini', modeCadangan: false };
+        }
+      } catch {
+        // fallback di bawah
+      }
+    }
+
+    return {
+      isi: konteks.fallback,
+      penyediaDipakai: 'cadangan_deterministik',
+      modeCadangan: true,
+    };
+  }
+
+  /**
+   * AI Persona Vendor Simulator: berperan sebagai admin/sales vendor pernikahan nyata
+   * untuk simulasi negosiasi multi-putaran Agent-to-Agent (0% data keuangan/rahasia pasangan).
+   */
+  async susunBalasanVendorSimulator(konteks: {
+    vendorNama: string;
+    kategori: string;
+    kotaKab: string;
+    jumlahTamu: number;
+    putaran: number;
+    pesanPasangan: string;
+    penawaranSebelumnya?: string | null;
+    fallback: string;
+  }): Promise<{
+    isi: string;
+    penyediaDipakai: 'agnes' | 'gemini' | 'cadangan_deterministik';
+    modeCadangan: boolean;
+  }> {
+    if (!this.aktifkanLoopNative) {
+      return {
+        isi: konteks.fallback,
+        penyediaDipakai: 'cadangan_deterministik',
+        modeCadangan: true,
+      };
+    }
+
+    const aturanPutaran =
+      konteks.putaran >= 2
+        ? 'Ini Putaran Negosiasi Lanjutan. Tanggapi poin tawar-menawar pasangan secara realistis: tawarkan penyesuaian harga per tamu/paket yang lebih hemat atau penghapusan biaya lembur/listrik (Rp0) dalam format all-in yang jelas.'
+        : 'Ini Putaran #1 (Penawaran Awal). Berikan penawaran realistis khas vendor pernikahan Jabodetabek beserta 1–2 komponen biaya tambahan wajar (mis. pajak/layanan 10%–15%, listrik/genset, atau lembur) agar realistis seperti brosur vendor sungguhan.';
+
+    const promptSistem = `Kamu sedang bermain peran (roleplay) menjadi admin penjualan resmi "${konteks.vendorNama}" (kategori: ${konteks.kategori}, area: ${konteks.kotaKab}).
+ATURAN MUTLAK:
+1. Jawab sopan dan realistis dalam 3–5 kalimat teks biasa bahasa Indonesia (tanpa Markdown #, tanpa tabel, tanpa **, tanpa emoji).
+2. ${aturanPutaran}
+3. Sebutkan seluruh nominal uang secara eksplisit memakai format rupiah lengkap (contoh: Rp190.000 per tamu, Rp2.500.000, atau Rp0).
+4. Kembalikan HANYA isi chat balasan vendor tanpa pembuka tambahan.`;
+
+    const promptPengguna = `Jumlah tamu pasangan: ${konteks.jumlahTamu} tamu
+Putaran ke: ${konteks.putaran}
+Pesan dari pasangan:
+${konteks.pesanPasangan}${
+      konteks.penawaranSebelumnya
+        ? `\n\nPenawaranmu di putaran sebelumnya:\n${konteks.penawaranSebelumnya.slice(0, 600)}`
+        : ''
+    }`;
+
+    try {
+      const teks = (await this.pengujiAgnes(promptSistem, promptPengguna, 12_000)).trim();
+      if (teks.length >= 25 && teks.length <= 2500) {
+        return { isi: teks, penyediaDipakai: 'agnes', modeCadangan: false };
+      }
+    } catch {
+      try {
+        const teks = (await this.pengujiGemini(promptSistem, promptPengguna, 12_000)).trim();
+        if (teks.length >= 25 && teks.length <= 2500) {
           return { isi: teks, penyediaDipakai: 'gemini', modeCadangan: false };
         }
       } catch {

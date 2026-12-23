@@ -407,7 +407,7 @@ export interface AntarmukaPenyimpanan {
     rencana_id: string;
     vendor_nama: string;
     kategori: KategoriVendor;
-    sumber: 'portal_vendor' | 'email_resend';
+    sumber: 'simulasi' | 'portal_vendor' | 'email_resend';
     isi_asli: string;
     putaran: number;
     email_pengirim?: string | null;

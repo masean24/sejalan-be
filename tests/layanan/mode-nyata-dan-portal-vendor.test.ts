@@ -276,4 +276,164 @@ describe('Mode Nyata 2 Perangkat, Portal Cosplay Vendor Multi-Putaran, & Webhook
     });
     expect(resWebhook.status).toBe(201);
   });
+
+  it('menjalankan AI Vendor Simulator Persona (Agent-to-Agent Putaran #2) tanpa membocorkan batas_rahasia', async () => {
+    const penyimpanan = new PenyimpananMemori();
+    let promptTerekam = '';
+
+    const llmKustom = {
+      ekstrakPenawaran: async (isiAsli: string, jumlahTamu: number) => {
+        // Simulasi ekstraksi deterministik di LLM kustom
+        const { ekstrakBiayaDeterministik } = await import('../../src/layanan/ekstraktor-biaya.js');
+        const det = ekstrakBiayaDeterministik(isiAsli, jumlahTamu);
+        return {
+          biaya: det.biaya,
+          vendorPenuh: det.vendorPenuh,
+          terdeteksiInjeksi: det.terdeteksiInjeksi,
+          penyediaDipakai: 'agnes' as const,
+          modeCadangan: false,
+        };
+      },
+      susunRingkasanLangkah: async (ctx: { ringkasanData: string }) => ({
+        ringkasan: ctx.ringkasanData,
+        penyediaDipakai: 'agnes' as const,
+        modeCadangan: false,
+      }),
+      jalankanLoopAlat: async () => ({
+        berhasil: false,
+        ringkasan: '',
+        alatDipanggil: [],
+        penyediaDipakai: 'cadangan_deterministik' as const,
+        modeCadangan: true,
+      }),
+      susunBalasanVendorSimulator: async (ctx: {
+        vendorNama: string;
+        jumlahTamu: number;
+        putaran: number;
+        pesanPasangan: string;
+        penawaranSebelumnya?: string | null;
+      }) => {
+        promptTerekam = `${ctx.vendorNama}|${ctx.pesanPasangan}|${ctx.penawaranSebelumnya ?? ''}`;
+        return {
+          isi: `Baik Kak, untuk Putaran #${ctx.putaran} (${ctx.jumlahTamu} tamu), ${ctx.vendorNama} sepakat paket ALL-IN Rp190.000 per tamu sudah termasuk pajak dan layanan. Biaya listrik Rp0 dan lembur Rp0.`,
+          penyediaDipakai: 'agnes' as const,
+          modeCadangan: false,
+        };
+      },
+    };
+
+    const app = buatAplikasi({
+      penyimpanan,
+      llm: llmKustom,
+      verifikasiToken: async (token) => ({ userId: token, isAnonymous: true }),
+      asalDiizinkan: ['http://localhost:3000'],
+    });
+
+    const token = 'uji-simulator-a2a';
+    const resBuat = await app.request('/api/rencana', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contoh: true }),
+    });
+    const r = (
+      (await resBuat.json()) as {
+        data: { id: string; versi: number; pihak: Array<{ id: string; peran: string }> };
+      }
+    ).data;
+    const calonA = r.pihak.find((p) => p.peran === 'calon_a')!;
+    const calonB = r.pihak.find((p) => p.peran === 'calon_b')!;
+
+    // Langkah 1 + Gerbang 1
+    await app.request(`/api/rencana/${r.id}/agen/jalankan`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    for (const p of [calonA, calonB]) {
+      await app.request(`/api/rencana/${r.id}/persetujuan`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pihak_id: p.id, versi: r.versi, objek: 'batas_pesta', keputusan: 'setuju' }),
+      });
+    }
+
+    // Langkah 2: Putaran 1 tetap memakai template PRD deterministik (Rp135 jt / 23 bln konsisten)
+    const resSusun1 = await app.request(`/api/rencana/${r.id}/agen/jalankan`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const pesan1 = (
+      (await resSusun1.json()) as { data: { data: { draf_pesan: { id: string } } } }
+    ).data.data.draf_pesan.id;
+    for (const p of [calonA, calonB]) {
+      await app.request(`/api/rencana/${r.id}/persetujuan`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pihak_id: p.id, versi: r.versi, objek: 'pesan_vendor', objek_id: pesan1, keputusan: 'setuju' }),
+      });
+    }
+    await app.request(`/api/pesan/${pesan1}/kirim`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `k1-${pesan1}` },
+      body: JSON.stringify({ saluran: 'simulasi' }),
+    });
+    await app.request(`/api/rencana/${r.id}/agen/jalankan`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+
+    // Pasangan ajukan nego Putaran #2 pakai saluran 'simulasi' -> AI Vendor Simulator membalas live!
+    const resNego2 = await app.request(`/api/rencana/${r.id}/pesan/nego`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ nada: 'hemat_maksimal', saluran: 'simulasi' }),
+    });
+    expect(resNego2.status).toBe(201);
+    const pesan2 = (
+      (await resNego2.json()) as { data: { putaran: number; draf_pesan: { id: string } } }
+    ).data.draf_pesan.id;
+
+    for (const p of [calonA, calonB]) {
+      await app.request(`/api/rencana/${r.id}/persetujuan`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pihak_id: p.id, versi: r.versi, objek: 'pesan_vendor', objek_id: pesan2, keputusan: 'setuju' }),
+      });
+    }
+
+    const resKirim2 = await app.request(`/api/pesan/${pesan2}/kirim`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'Idempotency-Key': `k2-${pesan2}` },
+      body: JSON.stringify({ saluran: 'simulasi' }),
+    });
+    expect(resKirim2.status).toBe(200);
+    const kirim2Json = (await resKirim2.json()) as {
+      data: {
+        simulator_vendor: { aktif: boolean; putaran: number; penyedia_ai: string };
+        penawaran: { isi_asli: string };
+      };
+    };
+    expect(kirim2Json.data.simulator_vendor).toMatchObject({
+      aktif: true,
+      putaran: 2,
+      penyedia_ai: 'agnes',
+    });
+    expect(kirim2Json.data.penawaran.isi_asli).toContain('Rp190.000 per tamu');
+    expect(promptTerekam).not.toContain('125000000');
+    expect(promptTerekam).not.toContain('120000000');
+
+    // Audit AI Putaran #2 membaca balasan Putaran #2 (bukan Putaran #1!)
+    const resAudit2 = await app.request(`/api/rencana/${r.id}/agen/jalankan`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const audit2Json = (await resAudit2.json()) as {
+      data: { status_akhir: string; data: { biaya_tambahan_rupiah: number } };
+    };
+    expect(audit2Json.data.status_akhir).toBe('MENUNGGU_KUNCI');
+    expect(audit2Json.data.data.biaya_tambahan_rupiah).toBe(0);
+  });
 });

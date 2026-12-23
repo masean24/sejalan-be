@@ -1138,6 +1138,23 @@ export class LayananSejalan {
     return draf;
   }
 
+  private buatFallbackBalasanNegoSimulator(params: {
+    vendorNama: string;
+    jumlahTamu: number;
+    putaran: number;
+    hargaPerTamuDasar: number;
+  }): string {
+    const diskonPerTamu = Math.max(
+      50_000,
+      Math.round((params.hargaPerTamuDasar * 95) / 100 / 1000) * 1000,
+    );
+    return (
+      `Halo Kak, terima kasih konfirmasinya untuk Putaran #${params.putaran}. ` +
+      `Untuk pemesanan ${params.jumlahTamu} tamu di ${params.vendorNama}, kami setujui penawaran paket ALL-IN Rp${diskonPerTamu.toLocaleString('id-ID').replace(/,/g, '.')} per tamu sudah termasuk pajak dan jasa layanan. ` +
+      `Biaya listrik genset dan charge lembur kami bebaskan menjadi Rp0 sehingga tidak ada biaya tersembunyi tambahan.`
+    );
+  }
+
   async kirimPesan(
     akses: KonteksAkses,
     pesanId: string,
@@ -1205,6 +1222,12 @@ export class LayananSejalan {
 
       let penawaran: BarisPenawaran | null = null;
       let infoEmail: { terkirim: boolean; idEmail: string | null; alasan?: string } | null = null;
+      let infoSimulatorVendor: {
+        aktif: boolean;
+        putaran: number;
+        penyedia_ai: 'agnes' | 'gemini' | 'cadangan_deterministik';
+        mode_cadangan: boolean;
+      } | null = null;
 
       if (saluranAkhir === 'email_resend' && emailTujuanAkhir) {
         infoEmail = await kirimEmailVendorResend({
@@ -1227,28 +1250,36 @@ export class LayananSejalan {
           vendor_nama_bebas: vendorNamaAkhir,
         });
       } else {
-        // Saluran simulasi: vendor simulasi langsung membalas secara deterministik (07-VENDOR-SIMULASI.md)
-        const vendor = pesan.vendor_id
+        // Saluran simulasi:
+        // - Mode Demo Putaran #1: memakai templat PRD deterministik agar angka Rp135 jt / 23 bulan konsisten.
+        // - Putaran #2+ (negosiasi lanjutan) atau Mode Nyata: AI Vendor Simulator Persona membalas secara dinamis!
+        const rencanaTerkini = await this.penyimpanan.ambilRencanaLengkap(
+          akses,
+          pesan.rencana_id,
+        );
+        const putaranPesan = pesan.putaran ?? 1;
+        const pakaiSimulatorAi =
+          putaranPesan >= 2 || rencanaTerkini?.mode_demo === false;
+
+        const vendorDb = pesan.vendor_id
           ? await this.penyimpanan.ambilVendorById(pesan.vendor_id)
-          : (await this.penyimpanan.ambilDaftarVendor())[0] ?? null;
-        if (vendor) {
-          const balasan = buatBalasanVendorSimulasi(
-            vendor.gaya_balasan,
-            pesan.jumlah_tamu,
-          );
+          : (await this.penyimpanan.ambilDaftarVendor(rencanaTerkini?.kota_kab))[0] ?? null;
+
+        const namaVendor =
+          vendorNamaAkhir ?? vendorDb?.nama ?? 'Catering Harmoni (Simulator AI)';
+        const kategoriVendor: KategoriVendor = vendorDb?.kategori ?? 'katering';
+        const gayaFallback = vendorDb?.gaya_balasan ?? '01-katering-demo-lengkap';
+
+        if (!pakaiSimulatorAi && vendorDb) {
+          const balasan = buatBalasanVendorSimulasi(gayaFallback, pesan.jumlah_tamu);
           penawaran = await this.penyimpanan.simpanPenawaran(akses, {
             rencana_id: pesan.rencana_id,
             pesan_id: pesan.id,
-            vendor_nama: vendor.nama,
-            kategori: vendor.kategori,
+            vendor_nama: vendorDb.nama,
+            kategori: vendorDb.kategori,
             sumber: 'simulasi',
             isi_asli: balasan.isiAsli,
           });
-
-          const rencanaTerkini = await this.penyimpanan.ambilRencanaLengkap(
-            akses,
-            pesan.rencana_id,
-          );
           if (rencanaTerkini?.status === 'MENUNGGU_BALASAN') {
             await this.penyimpanan.ubahStatusRencana(
               akses,
@@ -1256,6 +1287,78 @@ export class LayananSejalan {
               'MEMERIKSA_BIAYA',
             );
           }
+          infoSimulatorVendor = {
+            aktif: true,
+            putaran: putaranPesan,
+            penyedia_ai: 'cadangan_deterministik',
+            mode_cadangan: false,
+          };
+        } else {
+          const penawaranSebelum = (
+            await this.penyimpanan.ambilDaftarPenawaran(akses, pesan.rencana_id)
+          )[0];
+          const hargaDasar = rencanaTerkini?.harga_per_tamu ?? 200_000;
+          const fallbackNego =
+            putaranPesan >= 2
+              ? this.buatFallbackBalasanNegoSimulator({
+                  vendorNama: namaVendor,
+                  jumlahTamu: pesan.jumlah_tamu,
+                  putaran: putaranPesan,
+                  hargaPerTamuDasar: hargaDasar,
+                })
+              : buatBalasanVendorSimulasi(gayaFallback, pesan.jumlah_tamu).isiAsli;
+
+          const hasilSim = this.llm?.susunBalasanVendorSimulator
+            ? await this.llm.susunBalasanVendorSimulator({
+                vendorNama: namaVendor,
+                kategori: kategoriVendor,
+                kotaKab: rencanaTerkini?.kota_kab ?? 'Jabodetabek',
+                jumlahTamu: pesan.jumlah_tamu,
+                putaran: putaranPesan,
+                pesanPasangan: pesan.isi,
+                penawaranSebelumnya: penawaranSebelum?.isi_asli ?? null,
+                fallback: fallbackNego,
+              })
+            : {
+                isi: fallbackNego,
+                penyediaDipakai: 'cadangan_deterministik' as const,
+                modeCadangan: true,
+              };
+
+          const tersimpan = await this.penyimpanan.simpanBalasanVendorMasuk({
+            rencana_id: pesan.rencana_id,
+            vendor_nama: namaVendor,
+            kategori: kategoriVendor,
+            sumber: 'simulasi',
+            isi_asli: hasilSim.isi,
+            putaran: putaranPesan,
+          });
+          penawaran = tersimpan.penawaran;
+          infoSimulatorVendor = {
+            aktif: true,
+            putaran: putaranPesan,
+            penyedia_ai: hasilSim.penyediaDipakai,
+            mode_cadangan: hasilSim.modeCadangan,
+          };
+
+          await this.penyimpanan.catatRiwayatAgen({
+            rencana_id: pesan.rencana_id,
+            langkah_ke: 2,
+            sub_tugas: `Agen Simulator Vendor (${namaVendor}) membalas otomatis Putaran #${putaranPesan}`,
+            alat: 'baca_penawaran',
+            masukan: saringObjekSensitif({
+              putaran: putaranPesan,
+              vendor_nama: namaVendor,
+              jumlah_tamu: pesan.jumlah_tamu,
+            }),
+            hasil: {
+              penawaran_id: penawaran.id,
+              penyedia_ai: hasilSim.penyediaDipakai,
+              mode_cadangan: hasilSim.modeCadangan,
+            },
+            durasi_ms: Date.now() - mulai,
+            mode_cadangan: hasilSim.modeCadangan,
+          });
         }
       }
 
@@ -1279,6 +1382,7 @@ export class LayananSejalan {
           saluran: saluranAkhir,
           penawaran_id: penawaran?.id ?? null,
           email_terkirim: infoEmail?.terkirim ?? null,
+          simulator_vendor: infoSimulatorVendor,
         },
         durasi_ms: Date.now() - mulai,
       });
@@ -1289,6 +1393,7 @@ export class LayananSejalan {
         pesan_id: pesan.id,
         penawaran,
         email: infoEmail,
+        simulator_vendor: infoSimulatorVendor,
       };
     } catch (galat) {
       // Uji B1: percobaan kirim tanpa persetujuan wajib ditolak DAN tercatat di riwayat_agen!

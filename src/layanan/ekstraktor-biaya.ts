@@ -278,7 +278,16 @@ function parseNominalDalamFrasa(frasa: string): number | null {
 
 function deteksiJenisBiaya(frasa: string): string {
   const f = frasa.toLowerCase();
-  if (/layanan.*pajak|pajak.*layanan|service\s*charge|layanan\s+dan\s+pajak|\bpajak\b/.test(f)) {
+  const menyebutPerTamu = /per\s*(?:tamu|pax|porsi|orang)/.test(f);
+  const menyebutSudahTermasukPajak =
+    /sudah\s+termasuk\s+(?:biaya\s+)?(?:pajak|layanan|service)/.test(f);
+  if (
+    !menyebutPerTamu &&
+    !menyebutSudahTermasukPajak &&
+    /layanan.*pajak|pajak.*layanan|service\s*charge|layanan\s+dan\s+pajak|\bpajak\b/.test(
+      f,
+    )
+  ) {
     return 'layanan_pajak';
   }
   if (/layanan.*kebersihan|kebersihan.*layanan/.test(f)) return 'layanan_kebersihan';
