@@ -940,7 +940,7 @@ export class LayananSejalan {
     const deteksiLokal = {
       terdeteksiInjeksi: deteksi.some((d) => d.terdeteksiInjeksi),
       vendorPenuh: gabungkanBacaan(
-        dinilai.map((p, i) => ({ biaya: p.biaya, vendorPenuh: deteksi[i]?.vendorPenuh ?? false })),
+        dinilai.map((p, i) => ({ ...p, vendorPenuh: deteksi[i]?.vendorPenuh ?? false })),
       ).vendorPenuh,
     };
     const skor = hitungSkorTransparansiVendor({
@@ -1806,7 +1806,7 @@ export class LayananSejalan {
     const idDihitung = new Set(dihitung.map((p) => p.id));
     const idBerlaku = new Set(
       gabungkanBacaan(
-        dihitung.map((p) => ({ biaya: p.biaya, vendorPenuh: vendorMenyatakanPenuh(p.isi_asli) })),
+        dihitung.map((p) => ({ ...p, vendorPenuh: vendorMenyatakanPenuh(p.isi_asli) })),
       ).biaya.map((b) => b.id),
     );
     return daftar.map((p) => {

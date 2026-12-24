@@ -112,6 +112,92 @@ export function vendorMenyatakanPenuh(teks: string): boolean {
   ].some((pola) => pola.test(bersih));
 }
 
+const POLA_GRATIS =
+  /\b(?:di)?gratis(?:kan|in)?\b|\bfree\b|\b(?:tanpa|bebas|tidak\s+(?:ada|dikenakan|kena))\s+(?:biaya|charge)\b|\b(?:dihapus|dihilangkan|ditiadakan)\b/i;
+const POLA_BUKAN_GRATIS =
+  /\b(?:tidak|bukan|belum|nggak|ngga|gak|ga|tdk|blm)\s+(?:(?:bisa|jadi|lagi|termasuk|kami|dapat)\s+)*(?:di)?(?:gratis|free|hapus|hilang)\w*/i;
+/** Gratis dengan syarat atau hanya sebagian ("gratis kalau minimal 500 tamu", "gratis 2 jam pertama"). */
+const POLA_GRATIS_BERSYARAT =
+  /\b(?:kalau|kalo|jika|bila|apabila|asal(?:kan)?|syarat|minimal|maksimal|min|maks|selama|pertama|hingga|sampai|tergantung)\b|\d+\s*(?:jam|unit|orang|pax|porsi|tamu|meter|hari)\b|\?/i;
+/** "Genset Rp5.000.000 jadi gratis", tetapi bukan "Genset Rp5.000.000 dan kebersihan jadi gratis". */
+const POLA_ANGKA_LALU_GRATIS =
+  /\d(?:(?!\b(?:dan|sama|serta|tapi|tetapi|sedangkan|plus)\b|[&+,;])\D)*?\b(?:(?:jadi|kami|aku|saya|kita)\s+(?:di)?gratis(?:kan|in)?|digratis(?:kan|in)?|dihapus|dihilangkan|ditiadakan)\b/i;
+/** Potongan kalimat yang punya keterangan sendiri, jadi tidak ikut gratis bersama potongan di sebelahnya. */
+const POLA_KETERANGAN_LAIN =
+  /\d|\b(?:tetap|masih|belum|tidak|tdk|nggak|ngga|gak|ga|bayar|kena|dikenakan|ditagih|menyusul|menyesuaikan|termasuk|terpisah|sendiri|nanti|cek|tanya|info)\b/i;
+/** "Gratis genset" menerangkan genset, sedangkan "gratis ya Kak" menerangkan nama biaya di depannya. */
+const POLA_AWALAN_GRATIS = /^(?:(?:kami|untuk)\s+)?(?:gratis|free|tanpa|bebas|tidak\s+ada)\b/i;
+const POLA_HANYA_GRATIS = /^(?:gratis|free)(?:\s+(?:ya|kak|kakak|kok|deh|aja|saja|semua|semuanya|untuk|buat))*[.!]*$/i;
+const POLA_SEMUA_SISANYA = /\b(?:sisanya|selebihnya|lainnya|semuanya|semua\s+biaya(?:\s+tambahan)?)\b/i;
+
+/** Penanda bahwa semua biaya tambahan yang disebut sebelumnya digratiskan ("sisanya gratis"). */
+export const SEMUA_BIAYA_TAMBAHAN = '*';
+
+/**
+ * Vendor menulis bahwa biaya di potongan ini tidak ditagih. Yang bersyarat tidak dihitung gratis,
+ * supaya biaya tidak terlihat lebih murah dari yang mungkin ditagih.
+ */
+function biayaDigratiskan(potongan: string, kalimat = potongan): boolean {
+  if (!POLA_GRATIS.test(potongan) || POLA_BUKAN_GRATIS.test(potongan)) return false;
+  if (POLA_GRATIS_BERSYARAT.test(kalimat)) return false;
+  const adaAngka = parseNominalDalamFrasa(potongan) !== null || /\d\s*%/.test(potongan);
+  return !adaAngka || (!adalahHargaPerTamu(potongan) && POLA_ANGKA_LALU_GRATIS.test(potongan));
+}
+
+export function pecahKalimat(teks: string): string[] {
+  return teks
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((k) => k.trim())
+    .filter((k) => k.length > 0);
+}
+
+/** Kalimat asal sebuah kutipan, atau kutipannya sendiri bila tidak ditemukan utuh di satu kalimat. */
+function kalimatAsal(isiAsli: string, kutipan: string): string {
+  const dicari = normalisasiSpasi(kutipan);
+  return pecahKalimat(isiAsli).find((k) => normalisasiSpasi(k).includes(dicari)) ?? kutipan;
+}
+
+/**
+ * Biaya tambahan yang digratiskan di sebuah balasan, termasuk yang disebut tanpa angka
+ * ("genset dan kebersihan jadi gratis"). Harga paket utama tidak pernah dianggap gratis.
+ */
+export function biayaTambahanGratis(isiAsli: string): Array<{ jenis: string; kutipan: string }> {
+  const hasil: Array<{ jenis: string; kutipan: string }> = [];
+  const catat = (kutipan: string) => {
+    const jenis = POLA_SEMUA_SISANYA.test(kutipan) ? SEMUA_BIAYA_TAMBAHAN : deteksiJenisBiaya(kutipan);
+    if (jenis !== 'biaya_lain' && !adalahBiayaPokok(jenis)) hasil.push({ jenis, kutipan });
+  };
+
+  for (const kalimat of pecahKalimat(isiAsli)) {
+    if (!POLA_GRATIS.test(kalimat) || bersihkanDariPerintahInjeksi(kalimat)) continue;
+    let menunggu: string[] = [];
+    let sesudahKataGratis = false;
+    const daftarPotongan = kalimat
+      .split(/\s*(?:,(?!\d)|[;&+]|\b(?:dan|sama|serta|plus|tapi|tetapi|sedangkan)\b)\s*/i)
+      .filter((p) => p.length > 0);
+    for (const potongan of daftarPotongan) {
+      const hanyaNamaBiaya =
+        !POLA_KETERANGAN_LAIN.test(potongan) &&
+        !POLA_GRATIS.test(potongan) &&
+        potongan.split(/\s+/).length <= 3;
+      if (biayaDigratiskan(potongan, kalimat)) {
+        sesudahKataGratis = POLA_AWALAN_GRATIS.test(potongan) && !POLA_HANYA_GRATIS.test(potongan);
+        if (!sesudahKataGratis) menunggu.forEach(catat);
+        catat(potongan);
+        menunggu = [];
+      } else if (hanyaNamaBiaya && sesudahKataGratis) {
+        catat(potongan);
+      } else if (hanyaNamaBiaya) {
+        menunggu.push(potongan);
+      } else {
+        menunggu = [];
+        sesudahKataGratis = false;
+      }
+    }
+  }
+  return hasil;
+}
+
 function normalisasiSpasi(teks: string): string {
   return teks.replace(/\s+/g, ' ').trim().toLowerCase();
 }
@@ -196,6 +282,15 @@ export function hitungUlangNominalSatuanDanPersen(
     const adalahPerTamu = adalahHargaPerTamu(`${item.jenis.replaceAll('_', ' ')} ${item.kutipan}`);
     let nilaiBaru = item.nilai;
 
+    const kalimat = isiAsli ? kalimatAsal(isiAsli, item.kutipan) : item.kutipan;
+    if (!adalahBiayaPokok(seragamkanJenisBiaya(item)) && biayaDigratiskan(item.kutipan, kalimat)) {
+      return { ...item, nilai: 0, perlu_ditanyakan: false };
+    }
+    // AI bisa memberi Rp0 untuk gratis yang bersyarat. Biayanya masih mungkin ditagih, jadi ditanyakan.
+    if (item.nilai === 0 && POLA_GRATIS.test(item.kutipan)) {
+      return { ...item, nilai: null, perlu_ditanyakan: true };
+    }
+
     if (!adalahPerTamu && POLA_PER_TAMU.test(item.kutipan)) {
       return { ...item, nilai: nominalSelainHargaSatuan(item.kutipan), perlu_ditanyakan: true };
     }
@@ -241,7 +336,7 @@ export function hitungUlangNominalSatuanDanPersen(
     .map((item) => {
       const cocokPersen = item.kutipan.match(/(\d{1,2})\s*%/);
 
-      if (cocokPersen?.[1] && adalahButirPajak(item) && basisKatering > 0) {
+      if (cocokPersen?.[1] && adalahButirPajak(item) && basisKatering > 0 && item.nilai !== 0) {
         const persen = Number(cocokPersen[1]);
         return {
           ...item,
@@ -552,6 +647,15 @@ export function ekstrakBiayaDeterministik(
       // Abaikan klausa syarat porsi darurat agar tidak menimpa harga katering utama
       if (/porsi darurat|melebihi pesanan/i.test(klausa)) {
         continue;
+      }
+
+      // "Biaya genset yang Rp5.000.000 jadi gratis": angkanya harga lama, bukan tagihan
+      if (/\d/.test(klausa) && biayaDigratiskan(klausa, kalimat)) {
+        const jenisGratis = deteksiJenisBiaya(klausa);
+        if (!adalahBiayaPokok(jenisGratis)) {
+          hasil.push({ jenis: jenisGratis, nilai: 0, kutipan: klausa, perlu_ditanyakan: false });
+          continue;
+        }
       }
 
       // Cek persentase layanan/pajak (mis. "layanan dan pajak 15%")

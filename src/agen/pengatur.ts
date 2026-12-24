@@ -218,7 +218,8 @@ function klasifikasiBiayaTambahan(
   let totalTambahanPenuh = 0;
 
   for (const item of biaya) {
-    if (item.nilai === null) continue;
+    // Tanpa angka, atau digratiskan vendor
+    if (!item.nilai) continue;
     const jenis = item.jenis.toLowerCase();
     // Harga paket utama bukan "biaya tambahan"
     if (adalahBiayaPokok(jenis)) continue;
@@ -590,6 +591,8 @@ export class PengaturAgenSejalan {
     if (!terbaru && balasan.biaya.length > 0) {
       const lokal = ekstrakBiayaDeterministik(balasan.isi_asli, jumlahTamu);
       return {
+        isi_asli: balasan.isi_asli,
+        kategori: balasan.kategori,
         biaya: beriAsal(balasan.biaya),
         vendorPenuh: lokal.vendorPenuh,
         terdeteksiInjeksi: lokal.terdeteksiInjeksi,
@@ -606,7 +609,12 @@ export class PengaturAgenSejalan {
     });
     const tersimpan =
       biaya.length > 0 ? await this.layanan.simpanBiaya(akses, balasan.id, biaya) : [];
-    return { ...hasil, biaya: beriAsal(tersimpan) };
+    return {
+      ...hasil,
+      isi_asli: balasan.isi_asli,
+      kategori: balasan.kategori,
+      biaya: beriAsal(tersimpan),
+    };
   }
 
   /** Menjalankan AI, lalu membuang kalimat berisi rupiah yang tidak berasal dari data rencana, pertanyaan, atau hasil alat. */
