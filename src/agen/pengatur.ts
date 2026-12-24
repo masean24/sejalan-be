@@ -1398,12 +1398,22 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
 
         // Iterasi 2: Pangkas biaya lembur/opsional & negosiasi tambahan
         if (klasifikasi.biayaLembur > 0 || skenarioTengah) {
-          const biayaIt2 =
+          // Biaya dan waktu tunggu harus dari hitungan yang sama: jumlah tamu tetap, tanpa lembur
+          const tanpaLembur =
             klasifikasi.biayaLembur > 0
-              ? Math.max(0, biayaPenuh - klasifikasi.biayaLembur)
-              : (skenarioTengah?.biaya_pesta ?? biayaPenuh);
-          const bulanIt2 =
-            skenarioTengah?.bulan_menunggu ?? bulanPenuh;
+              ? (
+                  await this.layanan.cariSolusiKompromiRencana(akses, rencanaId, {
+                    target_tamu: targetTamu,
+                    persen_pajak_bp: klasifikasi.persenPajakBp,
+                    biaya_tetap_tambahan: klasifikasi.biayaTetapTambahan,
+                    biaya_lembur: 0,
+                  })
+                ).kondisi_saat_ini
+              : null;
+          const biayaIt2 = (tanpaLembur ?? skenarioTengah)?.biaya_pesta ?? biayaPenuh;
+          const bulanIt2 = tanpaLembur
+            ? tanpaLembur.bulan_menunggu
+            : (skenarioTengah?.bulan_menunggu ?? bulanPenuh);
           const it2: JejakKoreksiMandiri = {
             iterasi: 2,
             strategi:
@@ -1421,25 +1431,31 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
           await kirimAcara({ tipe: 'revisi_mandiri', data: it2 });
         }
 
-        // Iterasi 3: Goal-seeking solver mencari batas tamu optimal matematis
-        const tamuOpt = solverPascaVendor.jalur_tamu_optimal.jumlah_tamu_maksimal_aman;
-        const biayaOpt = solverPascaVendor.jalur_tamu_optimal.biaya_pesta_optimal;
-        const bulanOpt = solverPascaVendor.jalur_tamu_optimal.bulan_menunggu_optimal;
-        const it3: JejakKoreksiMandiri = {
-          iterasi: jejakKoreksi.length + 1,
-          strategi:
-            tamuOpt !== null
-              ? `Goal-Seeking Solver: sesuaikan ke ${tamuOpt} tamu (tanpa lembur) agar target hunian tetap ≤ ${rencana.batas_tunggu_bulan} bulan`
-              : `Perlu kombinasi negosiasi harga vendor (${formatRupiah(solverPascaVendor.jalur_hemat_biaya_pesta.target_penghematan_rupiah)}) atau ubah skema rumah`,
-          biaya_sebelum: jejakKoreksi[jejakKoreksi.length - 1]?.biaya_sesudah ?? biayaPenuh,
-          biaya_sesudah: biayaOpt ?? biayaPenuh,
-          bulan_sebelum: jejakKoreksi[jejakKoreksi.length - 1]?.bulan_sesudah ?? bulanPenuh,
-          bulan_sesudah: bulanOpt,
-          lolos_batas:
-            bulanOpt !== null && bulanOpt <= rencana.batas_tunggu_bulan,
-        };
-        jejakKoreksi.push(it3);
-        await kirimAcara({ tipe: 'revisi_mandiri', data: it3 });
+        // Iterasi 3: Goal-seeking solver mencari batas tamu optimal matematis, hanya jika putaran sebelumnya belum lolos
+        if (!jejakKoreksi[jejakKoreksi.length - 1]?.lolos_batas) {
+          const tamuOpt = solverPascaVendor.jalur_tamu_optimal.jumlah_tamu_maksimal_aman;
+          const biayaOpt = solverPascaVendor.jalur_tamu_optimal.biaya_pesta_optimal;
+          const bulanOpt = solverPascaVendor.jalur_tamu_optimal.bulan_menunggu_optimal;
+          const it3: JejakKoreksiMandiri = {
+            iterasi: jejakKoreksi.length + 1,
+            strategi:
+              tamuOpt !== null
+                ? `Goal-Seeking Solver: sesuaikan ke ${tamuOpt} tamu (tanpa lembur) agar target hunian tetap ≤ ${rencana.batas_tunggu_bulan} bulan`
+                : `Perlu kombinasi negosiasi harga vendor (${formatRupiah(solverPascaVendor.jalur_hemat_biaya_pesta.target_penghematan_rupiah)}) atau ubah skema rumah`,
+            biaya_sebelum: jejakKoreksi[jejakKoreksi.length - 1]?.biaya_sesudah ?? biayaPenuh,
+            biaya_sesudah:
+              biayaOpt ?? jejakKoreksi[jejakKoreksi.length - 1]?.biaya_sesudah ?? biayaPenuh,
+            bulan_sebelum: jejakKoreksi[jejakKoreksi.length - 1]?.bulan_sesudah ?? bulanPenuh,
+            bulan_sesudah:
+              biayaOpt !== null
+                ? bulanOpt
+                : (jejakKoreksi[jejakKoreksi.length - 1]?.bulan_sesudah ?? bulanPenuh),
+            lolos_batas:
+              bulanOpt !== null && bulanOpt <= rencana.batas_tunggu_bulan,
+          };
+          jejakKoreksi.push(it3);
+          await kirimAcara({ tipe: 'revisi_mandiri', data: it3 });
+        }
       }
 
       const vendorAlternatif = hasilEkstrak.vendorPenuh

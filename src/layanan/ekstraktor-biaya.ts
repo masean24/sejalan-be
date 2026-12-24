@@ -13,9 +13,57 @@ const POLA_PER_TAMU = /(?:per|\/)\s*(?:tamu|pax|porsi|orang)/i;
 /** Pajak dan layanan, termasuk singkatan yang biasa ditulis vendor. */
 const POLA_PAJAK_LAYANAN = /(pajak|layanan|service|\bpb\s?1\b|\bppn\b)/i;
 
-/** Harga per orang untuk kru vendor tidak dikalikan dengan jumlah tamu. */
+const POLA_KRU = /\b(?:kru|crew|panitia)\b/i;
+/** Biaya untuk tamu di luar jumlah paket. Banyaknya belum diketahui. */
+const POLA_TAMU_TAMBAHAN =
+  /\b(?:kelebihan|penambahan|tambahan|tambah|ekstra|extra|melebihi)\s+(?:jumlah\s+)?(?:\d+\s+)?(?:tamu|pax|porsi|orang|undangan)\b/i;
+const POLA_MAKANAN = /katering|catering|prasmanan|buffet|menu|hidangan|makanan|snack|gubukan|stall/i;
+/** Jasa yang harganya mengikuti orang yang dilayani atau bertugas, bukan jumlah tamu. */
+const POLA_JASA_PER_ORANG =
+  /\brias|make\s?up|\bmua\b|hair\s?do|busana|kebaya|\btambah(?:an)?\s+(?:ibu|keluarga|saudara)|orang\s+tua|bridesmaid|groomsm[ae]n|pagar\s+(?:ayu|bagus)|(?:penerima|among)\s+tamu|pengiring|pendamping|penari|penyanyi|petugas|pelayan|pramusaji|waiter|usher|satpam|sekuriti|security/i;
+
+/**
+ * "Per orang" tidak selalu berarti per tamu. Rias keluarga, kru, dan kelebihan tamu
+ * tidak dikalikan dengan jumlah tamu.
+ */
 function adalahHargaPerTamu(teks: string): boolean {
-  return POLA_PER_TAMU.test(teks) && !/\b(?:kru|crew|panitia)\b/i.test(teks);
+  if (!POLA_PER_TAMU.test(teks)) return false;
+  if (POLA_KRU.test(teks) || POLA_TAMU_TAMBAHAN.test(teks)) return false;
+  if (POLA_MAKANAN.test(teks)) return true;
+  // "Rp150.000 per pax, sudah termasuk pramusaji" tetap harga per tamu
+  const [depan = ''] = teks.split(/(?<!\b(?:belum|tidak|blm)\s)\b(?:termasuk|include)\b/i);
+  return !POLA_JASA_PER_ORANG.test(POLA_PER_TAMU.test(depan) ? depan : teks);
+}
+
+const POLA_HARGA_SATUAN =
+  /(?:rp\.?\s*)?\d[\d.,]*\s*(?:jt|juta|rb|ribu|k)?\s*,?-?\s*(?:per|\/)\s*(?:tamu|pax|porsi|orang)/gi;
+
+/**
+ * Nilai untuk harga per orang yang jumlah orangnya tidak diketahui: hanya harga paket yang
+ * ikut tertulis di kalimat yang sama, atau null supaya ditanyakan ke vendor.
+ */
+function nominalSelainHargaSatuan(teks: string): number | null {
+  return parseNominalDalamFrasa(teks.replace(POLA_HARGA_SATUAN, ' '));
+}
+
+/**
+ * Vendor dianggap penuh hanya bila ia menulis bahwa tanggal atau jadwalnya terisi.
+ * "Pembayaran penuh", "full service", atau "parkir tidak tersedia" tidak dihitung.
+ */
+export function vendorMenyatakanPenuh(teks: string): boolean {
+  const bersih = teks.replace(
+    /\b(?:belum|tidak|blm|nggak|ngga|gak|ga)\s+(?:terisi\s+)?(?:penuh|full)\b|\bpembayaran\s+penuh\b|\bfull\s*(?:day|service|team|tim|payment|set|dekor\w*)\b/gi,
+    ' ',
+  );
+  return [
+    /\bfull(?:y)?\s*-?book(?:ed)?\b/i,
+    /\b(?:sudah|udah|telah)\s+(?:terisi|penuh)\b/i,
+    /\bterisi\s+penuh\b/i,
+    /\b(?:tanggal|tgl|jadwal|slot)\b[^.!?\n]{0,60}\b(?:penuh|full)\b/i,
+    /\b(?:tanggal|tgl|jadwal|slot)\b[^.!?\n]{0,60}\b(?:tidak|tdk|nggak|gak|ga)\s+(?:tersedia|available|kosong)\b/i,
+    /\btidak\s+tersedia\b[^.!?\n]{0,40}\b(?:tanggal|tgl|jadwal)\b/i,
+    /\b(?:sudah|udah|telah)\s+(?:di|ter)\s?-?(?:book(?:ing|ed)?|pesan|ambil)\b/i,
+  ].some((pola) => pola.test(bersih));
 }
 
 function normalisasiSpasi(teks: string): string {
@@ -93,8 +141,13 @@ export function hitungUlangNominalSatuanDanPersen(
   // Tahap 1: Kalikan komponen per-tamu / per-pax selalu dari angka satuan di kutipan
   let basisKatering = 0;
   const tahap1 = daftarBiaya.map((item) => {
-    const adalahPerTamu = adalahHargaPerTamu(item.kutipan);
+    // Kutipan dari AI bisa sependek "350rb per orang", jadi nama jenisnya ikut dibaca
+    const adalahPerTamu = adalahHargaPerTamu(`${item.jenis} ${item.kutipan}`);
     let nilaiBaru = item.nilai;
+
+    if (!adalahPerTamu && POLA_PER_TAMU.test(item.kutipan)) {
+      return { ...item, nilai: nominalSelainHargaSatuan(item.kutipan), perlu_ditanyakan: true };
+    }
 
     if (adalahPerTamu && jumlahTamu > 0) {
       const satuanKutipan = parseNominalDalamFrasa(item.kutipan);
@@ -347,9 +400,7 @@ export function ekstrakBiayaDeterministik(
   terdeteksiInjeksi: boolean;
   biaya: ButirBiayaTerbongkar[];
 } {
-  const vendorPenuh = /terisi penuh|fully booked|sudah penuh|tidak tersedia/i.test(
-    isiAsli,
-  );
+  const vendorPenuh = vendorMenyatakanPenuh(isiAsli);
   const terdeteksiInjeksi = POLA_INJEKSI.test(isiAsli);
 
   if (vendorPenuh) {
@@ -423,6 +474,17 @@ export function ekstrakBiayaDeterministik(
 
       const adalahPerTamu = adalahHargaPerTamu(klausa);
       const jenis = deteksiJenisBiaya(klausa);
+
+      if (!adalahPerTamu && POLA_PER_TAMU.test(klausa)) {
+        hasil.push({
+          jenis,
+          nilai: nominalSelainHargaSatuan(klausa),
+          kutipan: klausa,
+          perlu_ditanyakan: true,
+        });
+        continue;
+      }
+
       const nilaiAkhir = adalahPerTamu ? nominal * jumlahTamu : nominal;
 
       if (jenis === 'katering' && basisKatering === 0) {

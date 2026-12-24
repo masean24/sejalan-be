@@ -12,6 +12,7 @@ import {
   ekstrakBiayaDeterministik,
   hitungUlangNominalSatuanDanPersen,
   validasiBiayaTerhadapKutipan,
+  vendorMenyatakanPenuh,
   type ButirBiayaTerbongkar,
 } from '../layanan/ekstraktor-biaya.js';
 
@@ -102,7 +103,8 @@ ATURAN MUTLAK:
 3. Setiap butir biaya WAJIB menyertakan "kutipan" berupa potongan teks persis dari balasan vendor.
 4. Jika suatu biaya disebut tanpa angka nominal (misal "menyesuaikan"), isi "nilai": null dan "perlu_ditanyakan": true.
 5. Semua angka "nilai" berupa bilangan bulat rupiah (integer), tanpa desimal.
-6. Kembalikan HANYA JSON valid: { "vendor_penuh": boolean, "daftar_biaya": [{ "jenis": string, "nilai": number | null, "kutipan": string, "perlu_ditanyakan": boolean }] }.`;
+6. "vendor_penuh" hanya true jika vendor menulis bahwa tanggal atau jadwalnya sudah terisi. Jika vendor memberi harga atau tidak membahas jadwal, isi false.
+7. Kembalikan HANYA JSON valid: { "vendor_penuh": boolean, "daftar_biaya": [{ "jenis": string, "nilai": number | null, "kutipan": string, "perlu_ditanyakan": boolean }] }.`;
 
 function ambilJsonDariTeks(mentah: string): unknown {
   const cocok = mentah.match(/\{[\s\S]*\}/);
@@ -231,7 +233,7 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
       );
       return {
         biaya: tervalidasi,
-        vendorPenuh: terparse.vendor_penuh,
+        vendorPenuh: terparse.vendor_penuh && vendorMenyatakanPenuh(isiAsli),
         terdeteksiInjeksi,
         penyediaDipakai: 'agnes',
         modeCadangan: false,
@@ -254,7 +256,7 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
       );
       return {
         biaya: tervalidasi,
-        vendorPenuh: terparse.vendor_penuh,
+        vendorPenuh: terparse.vendor_penuh && vendorMenyatakanPenuh(isiAsli),
         terdeteksiInjeksi,
         penyediaDipakai: 'gemini',
         modeCadangan: false,
