@@ -59,9 +59,9 @@ describe('Harga satuan dengan garis miring, misalnya Rp185.000/pax', () => {
     expect(ringkas(ekstrakBiayaDeterministik(teks, 300).biaya)).toEqual([['katering', 55_500_000]]);
   });
 
-  it('harga per orang untuk kru vendor tidak dikalikan jumlah tamu', () => {
+  it('harga per orang untuk kru vendor tidak dikalikan jumlah tamu, tetapi ditanyakan', () => {
     expect(ringkas(ekstrakBiayaDeterministik('Konsumsi kru Rp50.000/orang.', 300).biaya)).toEqual([
-      ['konsumsi_kru', 50_000],
+      ['konsumsi_kru', null],
     ]);
   });
 
