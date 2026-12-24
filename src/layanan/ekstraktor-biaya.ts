@@ -29,6 +29,15 @@ function adalahHargaPerTamu(teks: string): boolean {
   return POLA_PER_TAMU.test(teks) && !POLA_KRU.test(bagianHargaUtama(teks));
 }
 
+/** "Rp200.000 per tamu sudah termasuk pajak" adalah harga paket, apa pun nama jenis yang diberikan AI. */
+function adalahHargaPaketPerTamu(kutipan: string): boolean {
+  return (
+    adalahHargaPerTamu(kutipan) &&
+    !POLA_PAJAK_LAYANAN.test(bagianHargaUtama(kutipan)) &&
+    adalahBiayaPokok(deteksiJenisBiaya(kutipan))
+  );
+}
+
 /** Pemisah dua persentase dalam satu kalimat, mis. "service charge 11% dan PB1 10%". */
 const PEMISAH_PERSEN = /(?<=%)\s*(?:dan|serta|&|\+|,)\s*(?=[^,.]*\d{1,2}\s*%)/i;
 
@@ -131,6 +140,11 @@ export function hitungUlangNominalSatuanDanPersen(
   jumlahTamu: number,
   isiAsli?: string,
 ): ButirBiayaTerbongkar[] {
+  // AI kadang tidak mengembalikan butir apa pun walau vendor menulis harga
+  if (daftarBiaya.length === 0 && isiAsli) {
+    return ekstrakBiayaDeterministik(isiAsli, jumlahTamu).biaya;
+  }
+
   // Tahap 1: Kalikan komponen per-tamu / per-pax selalu dari angka satuan di kutipan
   let basisKatering = 0;
   const tahap1 = daftarBiaya.map((item) => {
@@ -165,11 +179,8 @@ export function hitungUlangNominalSatuanDanPersen(
   // Tahap 2: Hitung ulang SEMUA komponen persentase (pajak / layanan / service) dari basis katering secara deterministik
   const adalahButirPajak = (item: ButirBiayaTerbongkar): boolean => {
     if (!/\d{1,2}\s*%/.test(item.kutipan)) return false;
-    // "Rp185.000/pax belum termasuk service 11%" adalah harga paket, bukan butir pajaknya
-    const adalahHargaPaket =
-      adalahHargaPerTamu(item.kutipan) && adalahBiayaPokok(deteksiJenisBiaya(item.jenis.replace(/_/g, ' ')));
     return (
-      !adalahHargaPaket &&
+      !adalahHargaPaketPerTamu(item.kutipan) &&
       (POLA_PAJAK_LAYANAN.test(item.jenis) || POLA_PAJAK_LAYANAN.test(item.kutipan))
     );
   };
@@ -272,6 +283,9 @@ export function adalahBiayaPokok(jenis: string): boolean {
 export function seragamkanJenisBiaya(
   item: Pick<ButirBiayaTerbongkar, 'jenis' | 'kutipan'>,
 ): string {
+  if (POLA_PAJAK_LAYANAN.test(item.jenis) && adalahHargaPaketPerTamu(item.kutipan)) {
+    return deteksiJenisBiaya(item.kutipan);
+  }
   const adaPersen = /\d{1,2}\s*%/.test(item.kutipan);
   if (POLA_PAJAK_LAYANAN.test(item.jenis) && (adaPersen || /pajak/i.test(item.jenis))) {
     return 'layanan_pajak';

@@ -1,4 +1,5 @@
 import { hitungKpr } from '../hitung/kpr.js';
+import { hitungBiayaPesta } from '../hitung/pesta.js';
 import {
   hitungSkorTransparansiVendor,
   type HasilSkorTransparansiVendor,
@@ -257,6 +258,16 @@ function deteksiSubAgenDariAlat(alat: NamaAlatAgen): NamaSubAgen {
     return 'mediator_pasangan';
   }
   return 'penjaga_hunian';
+}
+
+/** Total pesta diberikan jadi ke AI, supaya AI tidak menjumlahkan sendiri dan menghitung kebutuhan lain dua kali. */
+function barisTotalPesta(rencana: RencanaLengkapInternal, jumlahTamu: number): string {
+  const total = hitungBiayaPesta({
+    jumlahTamu,
+    hargaPerTamu: rencana.harga_per_tamu,
+    kebutuhanLain: rencana.kebutuhan_lain,
+  });
+  return `Total biaya pesta ${jumlahTamu} tamu menurut sistem: ${formatRupiah(total)}. Angka ini SUDAH termasuk kebutuhan lain. Jangan menambahkan apa pun dan jangan menghitung ulang.`;
 }
 
 function ekstrakSyaratPihak(rencana: RencanaLengkapInternal): {
@@ -809,6 +820,7 @@ kota_kab: ${rencana.kota_kab}
 target_tamu: ${targetTamu}
 harga_per_tamu: ${rencana.harga_per_tamu}
 kebutuhan_lain: ${rencana.kebutuhan_lain}
+${barisTotalPesta(rencana, targetTamu)}
 batas_tunggu_bulan: ${rencana.batas_tunggu_bulan}
 skema_hunian: ${kpr?.jenis ?? 'biasa'} (${kpr?.kondisi_rumah ?? 'baru_developer'}, tipe ${kpr?.tipe_rumah ?? '45/72'})
 gaji_gabungan: ${profil?.gaji_gabungan ?? 0}
@@ -1758,6 +1770,7 @@ ATURAN MUTLAK:
 3. Jawab dengan teks biasa yang pendek (maksimal 4–6 kalimat atau poin strip \`-\`) dalam bahasa Indonesia natural agar rapi dibaca di ponsel. JANGAN pakai judul Markdown (\`#\`), JANGAN pakai tabel (\`|---|\`), JANGAN pakai bold (\`**\`), dan JANGAN pakai emoji.`,
       promptPengguna: `Status rencana: ${rencana.status} (versi ${rencana.versi})
 Kota: ${rencana.kota_kab}, target tamu: ${rencana.target_tamu}, harga/tamu: ${rencana.harga_per_tamu}, kebutuhan lain: ${rencana.kebutuhan_lain}, batas tunggu: ${rencana.batas_tunggu_bulan} bulan.
+${barisTotalPesta(rencana, rencana.target_tamu)}
 Profil dana: tabungan ${rencana.profil_dana?.tabungan ?? 0}, dana darurat ${rencana.profil_dana?.dana_darurat ?? 0}, setoran/bln ${rencana.profil_dana?.setoran_bulanan ?? 0}, gaji gabungan ${rencana.profil_dana?.gaji_gabungan ?? 0}, cicilan lain ${rencana.profil_dana?.cicilan_lain ?? 0}.
 Rencana hunian saat ini: skema=${rencana.rencana_kpr?.jenis ?? 'biasa'}, kondisi=${rencana.rencana_kpr?.kondisi_rumah ?? 'baru_developer'}, tipe=${rencana.rencana_kpr?.tipe_rumah ?? '45/72'}, harga=${rencana.rencana_kpr?.harga_rumah ?? 0}, biaya_awal=${rencana.rencana_kpr?.biaya_awal ?? 0}, renovasi=${rencana.rencana_kpr?.biaya_renovasi ?? 0}, DP=${rencana.rencana_kpr?.uang_muka_bp ?? 2000}bp.
 Syarat wajib (tanpa rahasia): ${dijagaWajib.join('; ')}

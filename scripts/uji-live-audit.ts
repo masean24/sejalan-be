@@ -66,7 +66,17 @@ async function putaran(
     ]);
     cek(
       'batas_rahasia tidak bocor ke keluarga',
-      [sebagaiKeluarga, ringkasan].every((r) => r.status === 200 && !/batas_rahasia|125000000/.test(r.teks)),
+      [sebagaiKeluarga, ringkasan].every((r) => {
+        const daftar = r.data.pihak as Array<{ peran: string; masukan: Json | null }>;
+        // Kolom milik keluarga sendiri boleh ada dan isinya selalu null
+        const calon = daftar.filter((p) => p.peran !== 'keluarga');
+        return (
+          r.status === 200 &&
+          calon.length === 2 &&
+          calon.every((p) => !p.masukan || !('batas_rahasia' in p.masukan)) &&
+          !r.teks.includes('125000000')
+        );
+      }),
     );
 
     const agen = await minta('POST', `${dasar}/agen/jalankan`, {
@@ -107,6 +117,18 @@ async function putaran(
       jawaban: tanya.data.jawaban,
     });
 
+    const jawaban = String(tanya.data.jawaban);
+    // Subtotal katering Rp60 juta boleh disebut, tetapi total lain berarti AI menjumlahkan sendiri
+    const total = [...jawaban.matchAll(/total[^\n]{0,80}?Rp\s?([\d.]+)(\s*juta)?/gi)].map(
+      (m) => Number(m[1]!.replace(/\./g, '')) * (m[2] ? 1_000_000 : 1),
+    );
+    cek(
+      'agen/tanya: teks jawaban menyebut total Rp120 juta',
+      /Rp\s?120(?:\.000\.000|\s*juta)/i.test(jawaban) && total.every((t) => t === PESTA_300_TAMU || t === 60_000_000),
+      total,
+    );
+    cek('agen/tanya dijawab AI asli', tanya.data.mode_cadangan === false, tanya.data.penyedia_ai);
+
     const penawaran = async (isi: string) => {
       const res = await minta('POST', `${dasar}/penawaran-manual`, {
         vendor_nama: 'Vendor Uji Audit',
@@ -126,6 +148,7 @@ async function putaran(
       pax,
     );
     const allIn = await penawaran('Paket all-in Rp200.000 per tamu sudah termasuk pajak dan layanan.');
+    cek('penawaran dibaca AI asli', [pax, allIn].every((p) => p.penyedia !== 'cadangan_deterministik'));
     cek('paket all-in tanpa biaya tambahan', allIn.biaya.join() === 'katering=60000000', allIn);
   } finally {
     const admin = buatKlienAdmin();
@@ -146,16 +169,21 @@ async function main() {
   const app = target ? null : buatAplikasi();
   console.log('Target uji:', target ?? `server lokal${paksaGemini ? ' (hanya Gemini)' : ''}`);
 
-  const hasil = await Promise.allSettled(
-    Array.from({ length: JUMLAH_PUTARAN }, (_, i) =>
-      putaran(
-        i + 1,
-        (jalur, init) => (target ? fetch(`${target}${jalur}`, init) : app!.request(jalur, init)),
-        paksaGemini ? 'gemini' : null,
-      ),
-    ),
-  );
-  const gagal = hasil.flatMap((h) => (h.status === 'fulfilled' ? h.value : [String(h.reason)]));
+  // Berurutan, karena akun AI gratis membatasi jumlah permintaan per menit
+  const gagal: string[] = [];
+  for (let nomor = 1; nomor <= JUMLAH_PUTARAN; nomor++) {
+    try {
+      gagal.push(
+        ...(await putaran(
+          nomor,
+          (jalur, init) => (target ? fetch(`${target}${jalur}`, init) : app!.request(jalur, init)),
+          paksaGemini ? 'gemini' : null,
+        )),
+      );
+    } catch (err) {
+      gagal.push(`[${nomor}] ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
   console.log(gagal.length === 0 ? `SEMUA LULUS (${JUMLAH_PUTARAN} putaran)` : `GAGAL:\n${gagal.join('\n')}`);
   process.exit(gagal.length === 0 ? 0 : 1);
 }

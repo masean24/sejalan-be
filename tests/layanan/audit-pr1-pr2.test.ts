@@ -45,6 +45,21 @@ describe('Harga per tamu yang kalimatnya juga menyebut isi paket', () => {
     }
   });
 
+  it.each([
+    ['harga paket dinamai pajak', [butir('paket_all_in_termasuk_pajak', 200_000, 'Rp200.000 per tamu sudah termasuk pajak dan layanan')]],
+    ['tidak ada butir sama sekali', []],
+  ])('jawaban AI yang keliru untuk paket all-in dibetulkan: %s', (_, jawabanAi) => {
+    const teks = 'Paket all-in Rp200.000 per tamu sudah termasuk pajak dan layanan.';
+    expect(ringkas(hitungUlangNominalSatuanDanPersen(jawabanAi, 300, teks))).toEqual([['katering', 60_000_000]]);
+  });
+
+  it('pajak yang memang ditagih per tamu tetap menjadi biaya tambahan', () => {
+    const teks = 'Pajak Rp20.000 per tamu.';
+    expect(ringkas(hitungUlangNominalSatuanDanPersen([butir('Pajak', 20_000, teks)], 300, teks))).toEqual([
+      ['layanan_pajak', 6_000_000],
+    ]);
+  });
+
   it('biaya persen di luar isi paket tidak ikut hilang', () => {
     const teks = 'Paket Rp200.000 per tamu sudah termasuk pramusaji, service charge 11% ditagih terpisah.';
     expect(ringkas(ekstrakBiayaDeterministik(teks, 300).biaya)).toEqual([
@@ -92,9 +107,11 @@ describe('Harga dan persen dalam satu kalimat', () => {
 
 /** Aplikasi dengan AI tiruan yang memanggil satu alat dengan argumen tertentu. */
 function siapkan(alat?: NamaAlatAgen, argumen: Record<string, unknown> = {}) {
+  const prompt: string[] = [];
   const llm = new PenyediaLlmGanda(async () => '', async () => '', false);
   let hasilAlat: Record<string, unknown> | undefined;
   llm.jalankanLoopAlat = async (opsi): Promise<HasilLoopAlatLlm> => {
+    prompt.push(opsi.promptPengguna);
     const pakai = alat !== undefined && opsi.alatDiizinkan.includes(alat);
     if (pakai) hasilAlat = await opsi.eksekutor(alat, argumen);
     return {
@@ -106,7 +123,7 @@ function siapkan(alat?: NamaAlatAgen, argumen: Record<string, unknown> = {}) {
     };
   };
   const layanan = new LayananSejalan(new PenyimpananMemori(), llm);
-  return { layanan, agen: new PengaturAgenSejalan(layanan, llm), hasilAlat: () => hasilAlat };
+  return { layanan, agen: new PengaturAgenSejalan(layanan, llm), hasilAlat: () => hasilAlat, prompt };
 }
 
 const akses = { userId: 'tamu' };
@@ -141,6 +158,15 @@ describe('Biaya karangan AI tidak masuk ke simulasi pesta 300 tamu', () => {
     await agen.tanyaKopilot(akses, id, { pertanyaan: `Kalau ada tambahan dekorasi ${tulisan} bagaimana?` });
     expect(biayaPesta(hasilAlat())).toBe(130_000_000);
     expect(hasilAlat()).not.toHaveProperty('catatan_argumen');
+  });
+
+  it('total pesta diberikan jadi ke AI di jalankan dan tanya', async () => {
+    const { layanan, agen, prompt } = siapkan();
+    const { id } = await layanan.buatRencana(akses, MASUKAN);
+    await agen.jalankanLangkah(akses, id);
+    await agen.tanyaKopilot(akses, id, { pertanyaan: 'Berapa total pesta?' });
+    expect(prompt).toHaveLength(2);
+    for (const p of prompt) expect(p).toMatch(/Total biaya pesta 300 tamu menurut sistem: Rp\s?120\.000\.000/);
   });
 
   it('biaya_pesta karangan tidak dipakai saat membandingkan skema rumah', async () => {
