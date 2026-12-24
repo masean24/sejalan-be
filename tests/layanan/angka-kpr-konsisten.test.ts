@@ -205,6 +205,49 @@ describe('Uang yang dihitung sendiri oleh AI', () => {
     expect(jawaban).toContain(formatRupiah(resmi.cicilanLanjut));
   });
 
+  it('bila kalimat pembuka terbuang, jawabannya diganti utuh, bukan dibiarkan terpotong', async () => {
+    const { tanya } = await siapkan('Cicilannya jadi Rp4.700.000. Angka terakhir setara 32% gaji gabungan.');
+    const hasil = await tanya('Kalau tenornya 15 tahun, cicilannya jadi berapa?');
+    expect(hasil.jawaban).not.toMatch(/4\.700\.000|Angka terakhir/);
+    expect(hasil.jawaban).toContain('selama 15 tahun');
+    expect(hasil.jawaban).toContain(formatRupiah(4_382_542));
+    expect(hasil.mode_cadangan).toBe(true);
+    expect(hasil.alat_dipanggil).toEqual([
+      expect.objectContaining({ alat: 'hitung_kpr', sumber_pemicu: 'orkestrator_deterministik' }),
+    ]);
+  });
+
+  it('AI yang hanya berjanji menghitung diganti hasil hitungan sistem', async () => {
+    const { tanya } = await siapkan('Untuk cek tenor 10 tahun, saya hitung dulu cicilannya.', 'cari_solusi_kompromi');
+    const hasil = await tanya('Kalau tenornya 10 tahun, sanggup tidak?');
+    expect(hasil.jawaban).not.toMatch(/hitung dulu/);
+    expect(hasil.jawaban).toMatch(/selama 10 tahun.*melewati batas 30%/);
+    expect(hasil.mode_cadangan).toBe(true);
+  });
+
+  it.each([
+    ['Kalau bunga naik 2%, cicilannya berapa?', 4_500_821],
+    ['Kalau harga rumah Rp600 juta dengan DP 30%, cicilannya berapa?', 4_209_173],
+  ])('jawaban cadangan menghitung angka yang ditanyakan: %s', async (pertanyaan, cicilan) => {
+    const { tanya } = await siapkan('');
+    expect((await tanya(pertanyaan)).jawaban).toContain(formatRupiah(cicilan));
+  });
+
+  it.each(['Kalau tamunya jadi 350 orang, rumah kami aman?', 'Berapa total biaya pesta untuk 350 tamu?'])(
+    'jawaban cadangan memakai jumlah tamu yang ditanyakan: %s',
+    async (pertanyaan) => {
+      const { tanya } = await siapkan('');
+      const { jawaban } = await tanya(pertanyaan);
+      expect(jawaban).toContain('350 tamu');
+      expect(jawaban).not.toContain('pesta 300 tamu');
+    },
+  );
+
+  it('harga per tamu tidak dikira jumlah tamu', async () => {
+    const { tanya } = await siapkan('');
+    expect((await tanya('Kalau harga per tamu 250 ribu, rumah kami aman?')).jawaban).toContain('pesta 300 tamu');
+  });
+
   it('berlaku juga untuk ringkasan agen/jalankan', async () => {
     const { agen, buatRencana } = await siapkan(`${AMAN} Sisa kalian Rp274.804.`);
     expect((await agen.jalankanLangkah(akses, (await buatRencana()).id)).ringkasan).toBe(AMAN);

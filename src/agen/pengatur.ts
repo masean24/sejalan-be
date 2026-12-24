@@ -488,20 +488,51 @@ function kumpulkanNominal(nilai: unknown, wadah: Set<number>): void {
 }
 
 /** AI tidak boleh menghitung uang sendiri. Selisih kecil dibiarkan karena biasanya hanya pembulatan, misalnya "Rp4 juta". */
-function buangKalimatNominalKarangan(teks: string, nominalTepercaya: Set<number>): string {
+function buangKalimatNominalKarangan(
+  teks: string,
+  nominalTepercaya: Set<number>,
+): { teks: string; pembukaTerbuang: boolean } {
   const daftarTepercaya = [...nominalTepercaya];
   const dikenal = (nominal: number) =>
     nominal < 1_000 || daftarTepercaya.some((acuan) => Math.abs(acuan - nominal) <= acuan * 0.015);
-  return teks
+  const pisahKalimat = (baris: string) => baris.split(/(?<=(?<!\bKab)[.!?])\s+(?=\p{Lu})/u);
+  const kalimatLayakTampil = (kalimat: string) => bacaRupiah(kalimat).every(dikenal);
+  const teksLayak = teks
     .split('\n')
     .flatMap((baris) => {
-      const kalimatLayak = baris
-        .split(/(?<=(?<!\bKab)[.!?])\s+(?=\p{Lu})/u)
-        .filter((kalimat) => bacaRupiah(kalimat).every(dikenal));
+      const kalimatLayak = pisahKalimat(baris).filter(kalimatLayakTampil);
       return baris !== '' && kalimatLayak.length === 0 ? [] : [kalimatLayak.join(' ')];
     })
     .join('\n')
     .trim();
+  return { teks: teksLayak, pembukaTerbuang: !kalimatLayakTampil(pisahKalimat(teks.split('\n')[0] ?? '')[0] ?? '') };
+}
+
+/** Angka KPR yang ditulis di pertanyaan, supaya jawaban cadangan menghitung hal yang memang ditanyakan. */
+function bacaArgumenKprDariPertanyaan(teks: string, bungaLanjutRencanaBp: number): Record<string, number> {
+  const angka = (pola: RegExp) => {
+    const cocok = teks.match(pola)?.[1];
+    return cocok === undefined ? undefined : Number(cocok.replace(',', '.'));
+  };
+  const tenor = angka(/tenor\D{0,20}(\d{1,2})\s*(?:tahun|thn|th)\b/i);
+  const uangMuka = angka(/(?:\bdp\b|uang muka)\D{0,15}(\d+(?:[.,]\d+)?)\s*(?:%|persen)/i);
+  const kenaikanBunga = angka(/bunga\D{0,25}naik\D{0,10}(\d+(?:[.,]\d+)?)\s*(?:%|persen)/i);
+  const tulisanHarga = teks.match(/rumah\D{0,20}(\d+(?:[.,]\d+)*\s*(?:juta|jt|miliar|m)\b)/i)?.[1];
+  const [hargaRumah] = tulisanHarga ? nominalDalamTeks(tulisanHarga) : [];
+  return {
+    ...(tenor !== undefined && { tenor_tahun: tenor }),
+    ...(uangMuka !== undefined && { uang_muka_bp: Math.round(uangMuka * 100) }),
+    ...(kenaikanBunga !== undefined && { bunga_lanjut_bp: bungaLanjutRencanaBp + Math.round(kenaikanBunga * 100) }),
+    ...(hargaRumah !== undefined && { harga_rumah: hargaRumah }),
+  };
+}
+
+function bacaJumlahTamuDariPertanyaan(teks: string): number | undefined {
+  const bukanUang = '(?![\\d.,]|\\s*(?:ribu|rb|juta|jt)\\b)';
+  const cocok =
+    teks.match(/\b(\d{2,4})\s*(?:orang\s+)?(?:tamu|undangan)\b/i) ??
+    teks.match(new RegExp(`(?<!per\\s)\\btamu(?:nya)?(?:\\s+(?:kami|jadi|menjadi|naik|turun|ke))*\\s+(\\d{2,4})${bukanUang}`, 'i'));
+  return cocok?.[1] === undefined ? undefined : Number(cocok[1]);
 }
 
 /** Pembuka seperti "Berdasarkan data sistem," tidak menambah informasi. Sumber sungguhan seperti "data BI" dibiarkan. */
@@ -555,10 +586,13 @@ export class PengaturAgenSejalan {
         return hasil;
       },
     });
-    return {
-      ...loop,
-      ringkasan: buangKalimatNominalKarangan(bersihkanFormatTeksPonsel(loop.ringkasan), nominalTepercaya),
-    };
+    const { teks, pembukaTerbuang } = buangKalimatNominalKarangan(
+      bersihkanFormatTeksPonsel(loop.ringkasan),
+      nominalTepercaya,
+    );
+    if (!pembukaTerbuang) return { ...loop, ringkasan: teks };
+    // Tanpa kalimat pembuka, sisa jawabannya tidak nyambung, jadi dipakai jawaban cadangan yang utuh
+    return { ...loop, ringkasan: '', modeCadangan: true, alasanFallback: 'Jawaban AI berisi angka uang yang tidak dikenal.' };
   }
 
   private async jalankanAlatTervalidasi(
@@ -2011,6 +2045,34 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
 
     const aksiDisarankan: AksiDisarankan[] = [];
     const teksTanya = input.pertanyaan.toLowerCase();
+    const jumlahTamuDitanya = bacaJumlahTamuDariPertanyaan(teksTanya) ?? rencana.target_tamu;
+
+    const argumenKpr = bacaArgumenKprDariPertanyaan(teksTanya, rencana.rencana_kpr?.bunga_lanjut_bp ?? 0);
+    const menanyakanCicilan = /(cicil|angsur|gaji|sanggup|mampu|aman|kpr)/i.test(teksTanya);
+    // Tenor atau DP lain hanya bisa dijawab lewat hitung_kpr, jadi jawaban AI tanpa alat itu tidak dipakai
+    const aiBelumMenghitung =
+      menanyakanCicilan &&
+      dataSimulasi.hitung_kpr === undefined &&
+      ('tenor_tahun' in argumenKpr || 'uang_muka_bp' in argumenKpr);
+    const jawabanAi = aiBelumMenghitung ? '' : loop.ringkasan;
+    const perluHitungKpr =
+      jawabanAi === '' &&
+      rencana.profil_dana !== null &&
+      rencana.rencana_kpr !== null &&
+      dataSimulasi.hitung_kpr === undefined &&
+      Object.keys(argumenKpr).length > 0 &&
+      alatHitungKprSchema.safeParse(argumenKpr).success;
+    if (perluHitungKpr) {
+      await this.jalankanAlatTervalidasi(akses, rencana, 'hitung_kpr', argumenKpr, {
+        bolehMutasi: false,
+        hargaKatalog,
+        targetTamu: rencana.target_tamu,
+        teksPengguna: input.pertanyaan,
+        catat: (subTugas, alat, masukan, hasil, durasiMs) =>
+          catat(subTugas, alat, masukan, hasil, durasiMs, 'orkestrator_deterministik', true),
+        kirimAcara: async () => {},
+      });
+    }
 
     // Smart deterministic router apabila LLM offline / tidak memanggil alat spesifik
     if (alatDipanggilLog.length === 0) {
@@ -2134,7 +2196,9 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
         )
       ) {
         const t = Date.now();
-        const solver = await this.layanan.cariSolusiKompromiRencana(akses, rencanaId);
+        const solver = await this.layanan.cariSolusiKompromiRencana(akses, rencanaId, {
+          target_tamu: jumlahTamuDitanya,
+        });
         await catat(
           'Menjalankan goal-seeking solver untuk mencari jalan keluar matematis',
           'cari_solusi_kompromi',
@@ -2278,14 +2342,13 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
 
     // Susun jawaban fallback deterministik apabila LLM offline
     const bagianFallback: string[] = [];
-    const menanyakanCicilan = /(cicil|angsur|gaji|sanggup|mampu|aman|kpr)/i.test(teksTanya);
     const menanyakanTotalPesta = /(biaya|total|harga|anggaran)[^.?!]{0,30}(pesta|nikah|tamu|resepsi)/i.test(teksTanya);
     const sudahTerjawab = menanyakanCicilan || menanyakanTotalPesta;
     const mencariRumah = /(cari|second|bekas|indent|siap huni|tipe|ukuran|katalog|pilihan|opsi|\d{2}\/\d{2,3})/i.test(teksTanya);
     const membandingkanCaraBeli = /(cash|tunai|banding|skema|subsidi|lebih baik|riba|tanpa kpr|non kpr)/i.test(teksTanya);
-    const kalimatTotalPesta = `Total biaya pesta ${rencana.target_tamu} tamu: ${formatRupiah(
+    const kalimatTotalPesta = `Total biaya pesta ${jumlahTamuDitanya} tamu: ${formatRupiah(
       hitungBiayaPesta({
-        jumlahTamu: rencana.target_tamu,
+        jumlahTamu: jumlahTamuDitanya,
         hargaPerTamu: rencana.harga_per_tamu,
         kebutuhanLain: rencana.kebutuhan_lain,
       }),
@@ -2296,10 +2359,10 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
       | undefined;
     if (kprData) {
       bagianFallback.push(
-        `Dengan pinjaman ${formatRupiah(kprData.pinjaman)} selama ${kprData.dasar_hitung.tenor_tahun} tahun, cicilannya ${formatRupiah(kprData.cicilanAwal)} per bulan di awal, lalu ${formatRupiah(kprData.cicilanLanjut)} per bulan setelah promo (${kprData.lewatBatasRasio ? 'melewati' : 'masih di dalam'} batas ${kprData.batasRasioBp / 100}% gaji gabungan).`,
+        `Dengan pinjaman ${formatRupiah(kprData.pinjaman)} selama ${kprData.dasar_hitung.tenor_tahun} tahun, cicilannya ${formatRupiah(kprData.cicilanAwal)} per bulan di awal, lalu ${formatRupiah(kprData.cicilanLanjut)} per bulan setelah promo (${formatPersen(kprData.rasioLanjutBp ?? 0)} gaji gabungan, ${kprData.lewatBatasRasio ? 'melewati' : 'masih di dalam'} batas ${kprData.batasRasioBp / 100}%).`,
       );
     } else if (menanyakanCicilan) {
-      bagianFallback.push(kalimatRencanaRumah(rencana, rencana.target_tamu)?.utama ?? '');
+      bagianFallback.push(kalimatRencanaRumah(rencana, jumlahTamuDitanya)?.utama ?? '');
     }
     if (referensiLiveData?.ringkasan) {
       bagianFallback.push(referensiLiveData.ringkasan);
@@ -2332,9 +2395,9 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
     }
 
     const jawabanAkhir = bersihkanFormatTeksPonsel(
-      loop.ringkasan ||
+      jawabanAi ||
         bagianFallback.filter(Boolean).join(' ') ||
-        `${kalimatTotalPesta} ${kalimatRencanaRumah(rencana, rencana.target_tamu)?.utama ?? ''}`.trim() ||
+        `${kalimatTotalPesta} ${kalimatRencanaRumah(rencana, jumlahTamuDitanya)?.utama ?? ''}`.trim() ||
         'Simulasi selesai dihitung. Silakan cek rincian angka atau pilih salah satu tombol aksi di bawah.',
     );
 
@@ -2345,7 +2408,7 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
       pertanyaan: input.pertanyaan,
       jawaban: jawabanAkhir,
       penyedia_ai: loop.penyediaDipakai,
-      mode_cadangan: loop.modeCadangan,
+      mode_cadangan: loop.modeCadangan || jawabanAi === '',
       alat_dipanggil: alatDipanggilLog,
       sumber_referensi: sumberReferensi,
       aksi_disarankan: aksiDisarankan,
