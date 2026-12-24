@@ -45,7 +45,7 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
   async function cariLewatTavily(
     answer: string,
     results: Array<{ title: string; url: string; content: string }>,
-    topik: 'vendor_pesta' | 'bunga_kpr' = 'vendor_pesta',
+    topik: 'vendor_pesta' | 'bunga_kpr' | 'rumah' = 'vendor_pesta',
     kueri = 'harga katering pernikahan Kota Depok',
   ) {
     vi.stubEnv('TAVILY_API_KEY', 'kunci-uji');
@@ -210,6 +210,37 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
     const jawaban = 'Harga rumah tipe 36 di Bandung berkisar antara Rp145 juta sampai Rp610 juta menurut Inti Property.';
     const hasil = await cariLewatTavily(jawaban, [{ title: 'A', url: 'https://contoh.test/a', content: 'x' }]);
     expect(hasil.ringkasan).toBe(jawaban);
+  });
+
+  describe('kutipan pencarian rumah', () => {
+    const cariRumah = (...daftar: Array<ReturnType<typeof halaman>>) =>
+      cariLewatTavily('', daftar, 'rumah', 'rumah second Kota Depok');
+
+    it('DP, biaya akad, dan cicilan tidak ditampilkan seolah harga rumah', async () => {
+      const { ringkasan } = await cariRumah(
+        halaman('Rumah Second Beji', 'Biaya notaris dan administrasi lainnya. DP: Mulai dari Rp48,8 Juta (estimasi) belum termasuk biaya akad: Mulai dari Rp49,9 Juta dari bank pilihan.', 'dp'),
+        halaman('Rumah Second Sawangan', 'Rumah dijual Rp 850 Juta di Sawangan. Cicilan mulai Rp5,1 juta per bulan untuk tenor panjang, dan DP bisa dicicil.', 'cicilan'),
+      );
+      expect(ringkasan).toContain('- Rumah Second Beji\n');
+      expect(ringkasan).toMatch(/- Rumah Second Sawangan: harga yang tertulis di halaman Rp\s?850\.000\.000\n/);
+      expect(ringkasan).not.toMatch(/48,8|49,9|5,1/);
+    });
+
+    it('harga per meter persegi tidak dicampur ke rentang harga rumah', async () => {
+      const { ringkasan } = await cariRumah(
+        halaman('Rumah Depok', 'Rumah Dijual Kota Depok Rp 900 Juta Rp 300 Juta/m² Rumah Baru Kota Depok Rp 950 Juta Lihat Semua', 'meter'),
+      );
+      expect(ringkasan).toMatch(/Rp\s?900\.000\.000 sampai Rp\s?950\.000\.000/);
+    });
+
+    it('karya ilmiah tidak dipakai sebagai acuan harga', async () => {
+      const hasil = await cariRumah(
+        halaman('Faktor Penentu Harga Rumah di Kota Bogor - PDF Free Download', 'Harga rumah di atas Rp 200 juta lebih banyak ditawarkan untuk kalangan menengah.', 'ilmiah'),
+        halaman('Rumah Depok', 'Harga rumah di Depok mulai Rp 700 juta untuk tipe kecil.', 'rumah'),
+      );
+      expect(hasil.sumber.map((s) => s.judul)).toEqual(['Rumah Depok']);
+      expect(hasil.ringkasan).not.toContain('200 juta');
+    });
   });
 
   describe('tanpa Rumah123', () => {

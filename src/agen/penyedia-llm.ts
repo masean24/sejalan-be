@@ -511,6 +511,14 @@ ${konteks.pesanPasangan}${
           for (const panggilan of toolCalls) {
             if (panggilan.type !== 'function') continue;
             const namaAlat = panggilan.function.name as NamaAlatAgen;
+            if (!opsi.alatDiizinkan.includes(namaAlat)) {
+              pesan.push({
+                role: 'tool',
+                tool_call_id: panggilan.id,
+                content: JSON.stringify({ ok: false, galat: 'Alat ini tidak diizinkan di langkah ini.' }),
+              });
+              continue;
+            }
             let argumen: Record<string, unknown> = {};
             try {
               argumen = JSON.parse(panggilan.function.arguments || '{}') as Record<

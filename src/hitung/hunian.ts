@@ -699,11 +699,16 @@ export function cariSolusiKompromi(
       }
     }
 
+    const lewatSaatNaik1Persen = evalSaatIni.ujiKejutBunga.some((u) => u.kenaikanBp === 100 && u.lewatBatasRasio);
+    const peringatanNaik1Persen =
+      lewatSaatNaik1Persen && !evalSaatIni.lewatBatasRasio
+        ? 'Kenaikan bunga 1% saja sudah membuat cicilan melewati batas. '
+        : '';
     ringkasanBunga = amanPlus2
       ? `Cicilan KPR tetap aman (${(masukan.batasRasioBp / 100).toFixed(0)}% gaji) bahkan bila bunga floating naik +2%.`
       : dpMinimumBp !== null
-        ? `Jika bunga floating naik +2%, DP minimal ${(dpMinimumBp / 100).toFixed(0)}% dibutuhkan agar cicilan tetap aman (atau batas harga rumah aman sekitar ${formatRupiah(hargaRumahMaksAman ?? 0)} dengan DP sekarang).`
-        : `Dengan gaji gabungan saat ini, harga rumah maksimal yang tahan lonjakan bunga +2% sekitar ${formatRupiah(hargaRumahMaksAman ?? 0)}.`;
+        ? `${peringatanNaik1Persen}Jika bunga floating naik +2%, DP minimal ${(dpMinimumBp / 100).toFixed(0)}% dibutuhkan agar cicilan tetap aman (atau batas harga rumah aman sekitar ${formatRupiah(hargaRumahMaksAman ?? 0)} dengan DP sekarang).`
+        : `${peringatanNaik1Persen}Dengan gaji gabungan saat ini, harga rumah maksimal yang tahan lonjakan bunga +2% sekitar ${formatRupiah(hargaRumahMaksAman ?? 0)}.`;
   }
 
   return {

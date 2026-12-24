@@ -176,6 +176,11 @@ function memakaiSitusDikecualikan(hasil: ResponsGeminiGrounding): boolean {
   );
 }
 
+/** Skripsi dan jurnal sering memuat harga bertahun-tahun lalu tanpa tanggal yang jelas. */
+const POLA_KARYA_ILMIAH = /\b(?:skripsi|tesis|disertasi|jurnal|prosiding|makalah|pdf free download)\b/i;
+/** Angka di kalimat seperti ini adalah biaya KPR, dan mudah dikira harga rumahnya. */
+const POLA_BIAYA_KPR = /\b(?:dp|uang muka|biaya akad|cicilan|angsuran)\b/i;
+
 interface HalamanTavily {
   title?: string;
   url?: string;
@@ -249,10 +254,13 @@ function bacaHargaHalaman(isi: string): HargaHalaman[] {
   return [...isi.matchAll(new RegExp(POLA_HARGA, 'gi'))].flatMap((cocok): HargaHalaman[] => {
     const akhir = cocok.index + cocok[0].length;
     const sebelumnya = isi.slice(Math.max(cocok.index - 60, 0), cocok.index);
-    const adalahPotongan = /(hemat|diskon|potongan|cashback|dp|uang muka)\W*$/i.test(sebelumnya);
+    const bukanHargaJual =
+      /\b(hemat|diskon|potongan|cashback|dp|uang muka|biaya akad|cicilan|angsuran)\W*(?:mulai\s+(?:dari\s+)?)?$/i.test(
+        sebelumnya,
+      ) || /^\s*(?:\/|per)\s*(?:m2|m²|meter|bulan|bln)/i.test(isi.slice(akhir));
     const mungkinTerpotong = akhir >= panjangIsi;
     const nominal = bacaNominal(cocok[1] ?? '', cocok[2]);
-    if (nominal === null || adalahPotongan || mungkinTerpotong) return [];
+    if (nominal === null || bukanHargaJual || mungkinTerpotong) return [];
 
     const label = sebelumnya.match(POLA_LABEL_HARGA);
     if (!label) return [{ nominal, label: null }];
@@ -351,7 +359,7 @@ function susunHasilTavily(
       isi: h.content ?? '',
       kutipan: kutipanHalaman(h.content ?? ''),
     }))
-    .filter((h) => !usang(h.judul) && !promoSudahBerakhir(h.kutipan, sekarang))
+    .filter((h) => !usang(h.judul) && !promoSudahBerakhir(h.kutipan, sekarang) && !POLA_KARYA_ILMIAH.test(h.judul))
     .filter((h) => {
       const kunciJudul = h.judul.toLowerCase();
       if (judulTerpakai.has(kunciJudul)) return false;
@@ -361,7 +369,8 @@ function susunHasilTavily(
   if (halamanLayak.length === 0) return { answer: '', sumber: [] };
 
   const daftarTampil = halamanLayak.slice(0, 3).map((h) => {
-    const kutipanLayak = !berbahasaInggris(h.kutipan) && !kutipanBerantakan(h.kutipan);
+    const biayaDikiraHarga = konteks.topik === 'rumah' && POLA_BIAYA_KPR.test(h.kutipan);
+    const kutipanLayak = !berbahasaInggris(h.kutipan) && !kutipanBerantakan(h.kutipan) && !biayaDikiraHarga;
     const hargaHalaman = konteks.topik === 'bunga_kpr' ? '' : rentangHargaHalaman(h.isi, konteks);
     return { judul: h.judul, kutipan: kutipanLayak ? h.kutipan : hargaHalaman };
   });

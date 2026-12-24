@@ -44,7 +44,7 @@ Skema Zod disimpan di `src/kontrak/alat.ts`. Peran AI memakai skema yang sama un
 | Alat | Masukan | Hasil | Fungsi layanan |
 | --- | --- | --- | --- |
 | `hitung_skenario` | `rencana_id`, `jumlah_tamu`. Harga dibaca dari basis data, bukan dari LLM | Biaya pesta, sisa dana, bulan menunggu, peringatan | `skenario.hitung` |
-| `hitung_kpr` | Pinjaman, tenor, bunga promo, lama promo, bunga lanjut | Cicilan awal, cicilan lanjut, rasio | `kpr.hitung` |
+| `hitung_kpr` | Semua opsional: harga rumah, DP, pinjaman, tenor, bunga. Diambil dari rencana, kecuali yang ditulis pengguna | Cicilan awal, cicilan lanjut, rasio, dasar hitung | `kpr.hitung` |
 | `cek_kpr_subsidi` | Wilayah, gaji, status nikah, punya rumah, harga rumah | Hasil, alasan, sumber, tanggal aturan | `kpr.cekSubsidi` |
 | `cari_benturan` | `rencana_id` | Daftar benturan tanpa angka batas rahasia | `masukan.cariBenturan` |
 | `susun_vendor` | Kota atau kabupaten, jumlah tamu, batas biaya | Paling banyak 3 kombinasi | `harga.susunVendor` |

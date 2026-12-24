@@ -305,13 +305,16 @@ function bersihkanDariPerintahInjeksi(kalimat: string): boolean {
 }
 
 /** Semua nominal rupiah yang benar-benar ditulis di sebuah teks. */
-function nominalDalamTeks(teks: string): Set<number> {
+export function nominalDalamTeks(teks: string): Set<number> {
   const daftar = new Set<number>();
   for (const [potongan] of teks.matchAll(
     /(?:rp\s*)?\d[\d.]*(?:,\d+)?\s*(?:jt|juta|rb|ribu|k)\b|(?:rp\s*)?\d{1,3}(?:\.\d{3})+|(?:rp\s*)?\d{4,}/gi,
   )) {
     const nominal = parseNominalDalamFrasa(potongan) ?? Number(potongan.replace(/\D/g, ''));
     if (Number.isSafeInteger(nominal)) daftar.add(nominal);
+  }
+  for (const [, angka] of teks.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:miliar|milyar|m)\b/gi)) {
+    daftar.add(Math.round(Number((angka ?? '').replace(',', '.')) * 1_000_000_000));
   }
   const dariKata = parseAngkaKataIndonesia(teks);
   if (dariKata !== null) daftar.add(dariKata);
@@ -321,6 +324,18 @@ function nominalDalamTeks(teks: string): Set<number> {
 /** Angka uang dari argumen AI hanya dipercaya bila pengguna memang menuliskannya. */
 export function nominalDitulisPengguna(teksPengguna: string, nominal: number): boolean {
   return nominalDalamTeks(teksPengguna).has(nominal);
+}
+
+/** Persen yang ditulis pengguna, langsung ("12%") atau sebagai kenaikan dan penurunan dari angka acuan ("naik 2%"). */
+export function persenDitulisPengguna(teksPengguna: string, nilaiBp: number, acuanBp: number): boolean {
+  return [...teksPengguna.matchAll(/(\d+(?:[.,]\d+)?)\s*(?:%|persen)/gi)].some(([, angka]) => {
+    const ditulisBp = Math.round(Number((angka ?? '').replace(',', '.')) * 100);
+    return ditulisBp === nilaiBp || ditulisBp === Math.abs(nilaiBp - acuanBp);
+  });
+}
+
+export function tahunDitulisPengguna(teksPengguna: string, jumlahTahun: number): boolean {
+  return [...teksPengguna.matchAll(/(\d+)\s*(?:tahun|thn|th)\b/gi)].some(([, angka]) => Number(angka) === jumlahTahun);
 }
 
 function parseAngkaKataIndonesia(teks: string): number | null {

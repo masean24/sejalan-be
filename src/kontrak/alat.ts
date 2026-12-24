@@ -16,15 +16,18 @@ export const alatHitungSkenarioSchema = z.object({
   jumlah_tamu: z.number().int().min(0).max(5000).optional(),
 });
 
+/** Semua isian opsional. Yang kosong, atau yang tidak ditulis pengguna, diambil dari rencana di basis data. */
 export const alatHitungKprSchema = z.object({
-  pinjaman: rupiahSchema,
-  tenor_tahun: z.number().int().min(1).max(30),
-  bunga_promo_bp: basisPoinSchema,
-  lama_promo_tahun: z.number().int().min(0).max(30),
-  bunga_lanjut_bp: basisPoinSchema,
-  gaji_gabungan: rupiahSchema,
-  cicilan_lain: rupiahSchema.default(0),
-  batas_rasio_bp: z.number().int().min(500).max(10_000).default(3000),
+  harga_rumah: rupiahSchema.optional(),
+  uang_muka_bp: basisPoinSchema.optional(),
+  uang_muka: rupiahSchema.optional(),
+  pinjaman: rupiahSchema.optional(),
+  tenor_tahun: z.number().int().min(1).max(30).optional(),
+  bunga_promo_bp: basisPoinSchema.optional(),
+  lama_promo_tahun: z.number().int().min(0).max(30).optional(),
+  bunga_lanjut_bp: basisPoinSchema.optional(),
+  gaji_gabungan: rupiahSchema.optional(),
+  cicilan_lain: rupiahSchema.optional(),
 });
 
 export const alatCekKprSubsidiSchema = z.object({
@@ -133,7 +136,7 @@ export const DAFTAR_SKEMA_ALAT = {
   },
   hitung_kpr: {
     deskripsi:
-      'Menghitung cicilan masa promo, sisa pokok, cicilan setelah promo, rasio terhadap gaji, dan uji kejut bunga +1%/+2%.',
+      'Menghitung cicilan masa promo, sisa pokok, cicilan setelah promo, rasio terhadap gaji, dan uji kejut bunga +1%/+2%. Semua angka sudah diambil dari rencana, jadi kosongkan isian kecuali pengguna menulis angka lain. Untuk harga atau DP lain, isi harga_rumah dan uang_muka_bp atau uang_muka, jangan menghitung pinjaman sendiri.',
     skema: alatHitungKprSchema,
   },
   cek_kpr_subsidi: {
