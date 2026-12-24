@@ -64,15 +64,21 @@ export async function kirimEmailVendorResend(params: {
   };
   if (replyTo) muatan.reply_to = replyTo;
 
-  const res = await fetch('https://api.resend.com/emails', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${env.resendApiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(muatan),
-    signal: AbortSignal.timeout(12_000),
-  });
+  let res: Response;
+  try {
+    res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${env.resendApiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(muatan),
+      signal: AbortSignal.timeout(12_000),
+    });
+  } catch {
+    // Jaringan putus atau terlalu lama. Pesan sudah tercatat, jadi hasilnya dilaporkan, bukan dilempar.
+    return { terkirim: false, idEmail: null, alasan: 'Layanan email tidak menjawab.' };
+  }
 
   if (!res.ok) {
     const detail = await res.text().catch(() => '');
@@ -86,7 +92,8 @@ export async function kirimEmailVendorResend(params: {
   const json = (await res.json().catch(() => ({}))) as { id?: string };
   return {
     terkirim: true,
-    idEmail: json.id ?? null,
+    // Tidak boleh null: website membaca email tanpa nomor sebagai email yang gagal dikirim.
+    idEmail: json.id ?? 'terkirim-tanpa-nomor',
   };
 }
 

@@ -174,9 +174,21 @@ describe('Mode Nyata 2 Perangkat, Portal Cosplay Vendor Multi-Putaran, & Webhook
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({}),
     });
-    const pesanId1 = (
-      (await resSusun.json()) as { data: { data: { draf_pesan: { id: string } } } }
-    ).data.data.draf_pesan.id;
+    expect(resSusun.status).toBe(200);
+
+    // Tujuan diganti lewat draf baru sebelum disetujui, supaya yang disetujui sama dengan yang dikirim
+    const resDraf = await app.request(`/api/rencana/${r.id}/pesan`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        saluran: 'portal_vendor',
+        vendor_nama_bebas: 'Catering Melati Live',
+        isi: 'Halo, mohon rincian paket katering untuk 300 tamu beserta biaya tambahannya.',
+        jumlah_tamu: 300,
+      }),
+    });
+    expect(resDraf.status).toBe(201);
+    const pesanId1 = ((await resDraf.json()) as { data: { id: string } }).data.id;
 
     for (const p of [calonA, calonB]) {
       await app.request(`/api/rencana/${r.id}/persetujuan`, {

@@ -148,6 +148,7 @@ export const buatPesanSchema = z.object({
   jumlah_tamu: z.number().int().min(0).max(5000).optional(),
 });
 
+/** Penerima selalu diambil dari draf yang disetujui. Isian di sini hanya dicocokkan, dan ditolak bila berbeda. */
 export const kirimPesanOpsiSchema = z.object({
   saluran: saluranPesanSchema.optional(),
   email_tujuan: z.string().trim().email('Format email vendor tidak valid.').optional(),
@@ -251,6 +252,9 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
     endpoint: {
       'GET /api/rencana': { deskripsi: 'Daftar rencana milik sesi pengguna aktif (calon_a maupun calon_b)' },
       'POST /api/rencana': z.toJSONSchema(buatRencanaSchema),
+      'DELETE /api/rencana/:id': {
+        deskripsi: 'Hapus rencana beserta seluruh isinya. Hanya untuk pembuat rencana',
+      },
       'POST /api/rencana/:id/undangan-pasangan': {
         deskripsi: 'Buat kode undangan 2 perangkat agar pasangan bergabung sebagai calon_b (Mode Nyata)',
       },

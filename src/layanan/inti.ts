@@ -62,12 +62,15 @@ import type {
   AntarmukaPenyimpanan,
   BarisPenawaran,
   BarisRiwayatAgen,
+  BarisSkenario,
   KonteksAkses,
 } from './penyimpanan.js';
+import { pilihanSamaDisetujui } from './persetujuan.js';
 import {
   cariBenturanTanpaBocorkanRahasia,
   saringObjekSensitif,
   tampilanUntuk,
+  type RencanaLengkapInternal,
 } from './privasi.js';
 
 export const BATAS_KUOTA_HARIAN = {
@@ -219,28 +222,8 @@ export class LayananSejalan {
             { peran: 'calon_b' as const, nama: input.nama_calon_b },
             { peran: 'keluarga' as const, nama: 'Keluarga' },
           ],
-          profil_dana: {
-            tabungan: 100_000_000,
-            dana_darurat: 30_000_000,
-            setoran_bulanan: 5_000_000,
-            gaji_gabungan: 15_000_000,
-            cicilan_lain: 0,
-          },
-          rencana_kpr: {
-            jenis: 'biasa' as const,
-            kondisi_rumah: 'rumah_jadi' as const,
-            tipe_rumah: '45/72',
-            harga_rumah: 500_000_000,
-            biaya_awal: 30_000_000,
-            biaya_renovasi: 0,
-            uang_muka_bp: 2000,
-            tenor_tahun: 20,
-            tenor_bulan: null,
-            bunga_promo_bp: 700,
-            lama_promo_tahun: 3,
-            bunga_lanjut_bp: 1100,
-            batas_rasio_bp: 3000,
-          },
+          // Profil dana dan rencana rumah sengaja kosong: angka karangan tidak boleh
+          // terlihat seperti data pasangan sungguhan. Skenario baru dihitung setelah keduanya diisi.
         };
 
     const rencana = await this.penyimpanan.buatRencana(akses, muatan);
@@ -1296,9 +1279,25 @@ export class LayananSejalan {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pesan vendor tidak ditemukan.', 404);
     }
 
-    const saluranAkhir: SaluranPesan = opsi.saluran ?? pesan.saluran ?? 'simulasi';
-    const emailTujuanAkhir = opsi.email_tujuan ?? pesan.email_tujuan ?? null;
-    const vendorNamaAkhir = opsi.vendor_nama_bebas ?? pesan.vendor_nama_bebas ?? null;
+    // Yang dikirim adalah yang disetujui: saluran dan penerima diambil dari draf, bukan dari permintaan kirim.
+    const saluranAkhir: SaluranPesan = pesan.saluran ?? 'simulasi';
+    const emailTujuanAkhir = pesan.email_tujuan ?? null;
+    const vendorNamaAkhir = pesan.vendor_nama_bebas ?? null;
+
+    const rapikan = (teks: string | null) => (teks ?? '').trim().toLowerCase();
+    const penerimaBerbeda =
+      (opsi.saluran !== undefined && opsi.saluran !== saluranAkhir) ||
+      (opsi.email_tujuan !== undefined &&
+        rapikan(opsi.email_tujuan) !== rapikan(emailTujuanAkhir)) ||
+      (opsi.vendor_nama_bebas !== undefined &&
+        rapikan(opsi.vendor_nama_bebas) !== rapikan(vendorNamaAkhir));
+    if (pesan.status === 'draf' && penerimaBerbeda) {
+      throw new GalatAplikasi(
+        'BELUM_DISETUJUI',
+        'Tujuan pesan berbeda dari yang disetujui. Simpan tujuan baru sebagai draf, lalu setujui lagi berdua.',
+        409,
+      );
+    }
 
     if (saluranAkhir === 'email_resend' && !emailTujuanAkhir) {
       throw new GalatAplikasi(
@@ -1485,7 +1484,9 @@ export class LayananSejalan {
         langkah_ke: 1,
         sub_tugas:
           saluranAkhir === 'email_resend'
-            ? `Mengirim permintaan penawaran ke email ${emailTujuanAkhir} setelah izin dua calon tercatat`
+            ? infoEmail?.terkirim
+              ? `Mengirim permintaan penawaran ke email ${emailTujuanAkhir} setelah izin dua calon tercatat`
+              : `Email ke ${emailTujuanAkhir} gagal dikirim. Pesan tetap tercatat dan bisa dibuka lewat portal vendor`
             : saluranAkhir === 'portal_vendor'
               ? 'Mengirim pesan ke Portal Cosplay Vendor (menunggu balasan live)'
               : 'Mengirim permintaan penawaran setelah izin dua calon tercatat',
@@ -1723,6 +1724,10 @@ export class LayananSejalan {
       }
     }
 
+    if (input.keputusan === 'setuju') {
+      this.pastikanBolehDisetujui(rencana, input);
+    }
+
     const { id } = await this.penyimpanan.catatPersetujuan(akses, {
       rencana_id: rencanaId,
       pihak_id: input.pihak_id,
@@ -1809,7 +1814,62 @@ export class LayananSejalan {
     };
   }
 
+  /**
+   * Dana darurat tidak boleh terpakai (F1 PRD). Website mematikan tombolnya, dan di sini aturannya ditegakkan.
+   * Persetujuan juga harus menunjuk hasil hitungan yang ada pada versi ini.
+   */
+  private pastikanBolehDisetujui(rencana: RencanaLengkapInternal, input: PersetujuanInput) {
+    if (input.objek === 'pesan_vendor') {
+      if (!input.objek_id) {
+        throw new GalatAplikasi(
+          'DATA_TIDAK_VALID',
+          'Persetujuan pesan vendor harus menyebut pesan yang disetujui.',
+          400,
+        );
+      }
+      return;
+    }
+
+    const skenario = (rencana.skenario as unknown as BarisSkenario[]).filter(
+      (s) => s.versi === rencana.versi,
+    );
+    if (skenario.length === 0) {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Hitung pilihan pesta terlebih dahulu sebelum menyetujui.',
+        409,
+      );
+    }
+    const pilihan =
+      input.objek === 'rencana_akhir' && input.objek_id
+        ? skenario.find((s) => s.id === input.objek_id)
+        : skenario.find((s) => s.jumlah_tamu === rencana.target_tamu) ?? skenario.at(-1);
+    if (!pilihan) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        'Pilihan pesta ini tidak ada pada versi rencana sekarang. Muat ulang halaman.',
+        400,
+      );
+    }
+    if (pilihan.detail_hitung.sanggup_dibayar === false) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        'Pilihan ini memakai dana darurat, jadi belum bisa disetujui. Kurangi tamu atau biaya dulu.',
+        400,
+      );
+    }
+  }
+
   async kunciRencana(akses: KonteksAkses, rencanaId: string, versi: number) {
+    // Dijaga juga di basis data (fungsi kunci_rencana). Versi lama dan status dinilai di sana.
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (rencana && rencana.versi === versi && !pilihanSamaDisetujui(rencana, versi)) {
+      throw new GalatAplikasi(
+        'BELUM_DISETUJUI',
+        'Kedua calon harus menyetujui pilihan akhir yang sama sebelum rencana dikunci.',
+        409,
+      );
+    }
     const hasil = await this.penyimpanan.kunciRencanaAtomik(akses, rencanaId, versi);
     await this.penyimpanan.catatRiwayatAgen({
       rencana_id: rencanaId,
@@ -1823,7 +1883,32 @@ export class LayananSejalan {
     return hasil;
   }
 
+  /** Menghapus rencana beserta semua isinya. Hanya pembuatnya yang boleh, karena data pasangan ikut terhapus. */
+  async hapusRencana(akses: KonteksAkses, rencanaId: string) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    if (rencana.pemilik !== akses.userId) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Hanya pembuat rencana yang bisa menghapusnya. Kamu tetap bisa keluar dari perangkat ini.',
+        403,
+      );
+    }
+    await this.penyimpanan.hapusRencana(akses, rencanaId);
+    return { rencana_id: rencanaId, dihapus: true };
+  }
+
   async aturUlangDemo(akses: KonteksAkses, rencanaId: string) {
+    const sekarang = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (sekarang && !sekarang.mode_demo) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Atur ulang hanya untuk rencana contoh. Rencana kalian tidak diubah.',
+        403,
+      );
+    }
     await this.penyimpanan.pakaiKuotaHarian(
       akses.userId,
       'atur_ulang',

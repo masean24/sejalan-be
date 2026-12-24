@@ -19,7 +19,8 @@
 
 | Metode dan jalur | Kegunaan | Fitur |
 | --- | --- | --- |
-| `POST /api/rencana` | Buat rencana baru, kosong atau dari contoh demo | F12 |
+| `POST /api/rencana` | Buat rencana baru, kosong atau dari contoh demo. Rencana kosong tidak berisi profil dana dan rencana rumah | F12 |
+| `DELETE /api/rencana/[id]` | Hapus rencana beserta isinya. Hanya pembuatnya | Privasi |
 | `GET /api/rencana/[id]?sebagai=` | Ambil rencana untuk satu pihak | Semua |
 | `PUT /api/rencana/[id]/profil` | Simpan profil dana | F1 |
 | `PUT /api/rencana/[id]/kpr` | Simpan rencana KPR | F2 |
@@ -28,11 +29,11 @@
 | `GET /api/kpr/subsidi?...` | Cek syarat KPR subsidi | F3 |
 | `GET /api/harga?kategori=&kota_kab=` | Ambil data harga beserta sumbernya | F7 |
 | `POST /api/rencana/[id]/pesan` | Simpan draf pesan vendor | F8 |
-| `POST /api/pesan/[id]/kirim` | Kirim pesan. Butuh header `Idempotency-Key` | F8 |
+| `POST /api/pesan/[id]/kirim` | Kirim pesan. Butuh header `Idempotency-Key`. Penerima diambil dari draf yang disetujui | F8 |
 | `GET /api/rencana/[id]/penawaran` | Ambil balasan dan rincian biaya | F9 |
 | `POST /api/rencana/[id]/persetujuan` | Setuju, ubah, atau tolak | F11 |
 | `POST /api/rencana/[id]/kunci` | Kunci rencana jika dua calon setuju | F11 |
-| `POST /api/rencana/[id]/atur-ulang` | Kembalikan data demo ke awal | F12 |
+| `POST /api/rencana/[id]/atur-ulang` | Kembalikan data demo ke awal. Ditolak untuk rencana sungguhan | F12 |
 | `GET /api/kesehatan` | Cek aplikasi dan basis data | Jaga |
 
 Endpoint agen (`/api/agen/...`) dibuat peran AI dan memanggil alat di bawah.

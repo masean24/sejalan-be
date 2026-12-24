@@ -60,7 +60,8 @@ Saat jatahnya habis, hasil diambil dari katalog lokal (`mode_cadangan: true`). B
 
 - `POST /api/rencana` dengan `{ "contoh": true }` mengisi data contoh dari PRD: Dina dan Raka, tabungan Rp180 juta, dan seterusnya.
 - Atur ulang mengembalikan contoh ke awal tanpa memengaruhi pengunjung lain.
-- Data demo kedaluwarsa setelah 7 hari. Bersihkan dengan fungsi terjadwal `pg_cron` atau saat aplikasi berjalan.
+- Data demo kedaluwarsa setelah 7 hari. Dibersihkan saat `/api/kesehatan` dipanggil.
+- Rencana sungguhan (`mode_demo = false`) tidak ikut dibersihkan. Disimpan sampai pembuatnya menghapusnya lewat `DELETE /api/rencana/[id]`.
 
 ## Ketersediaan sampai 30 Januari
 

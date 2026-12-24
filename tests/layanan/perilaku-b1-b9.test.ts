@@ -263,6 +263,15 @@ describe('Uji Perilaku Wajib Backend & API (B1-B9 + End-to-End)', () => {
     expect(rakaSetujuStale.status).toBe(409);
     expect(rakaSetujuStale.json.kode).toBe('VERSI_BERUBAH');
 
+    // Versi 2 belum punya hitungan, jadi belum ada angka yang bisa disetujui
+    const setujuTanpaAngka = await reqJson(app, `/api/rencana/${rencanaId}/persetujuan`, {
+      method: 'POST',
+      token,
+      body: { pihak_id: dinaId, versi: 2, objek: 'batas_pesta', keputusan: 'setuju' },
+    });
+    expect(setujuTanpaAngka.json.kode).toBe('STATUS_TIDAK_SAH');
+    await reqJson(app, `/api/rencana/${rencanaId}/skenario`, { method: 'POST', token, body: {} });
+
     // Dina & Raka menyetujui batas_pesta pada versi 2 -> otomatis maju ke MENYUSUN_PESAN
     await reqJson(app, `/api/rencana/${rencanaId}/persetujuan`, {
       method: 'POST',

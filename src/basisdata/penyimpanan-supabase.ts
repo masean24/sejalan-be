@@ -80,10 +80,12 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     if (error) {
       return { ok: false, sumber: `supabase:${error.message}` };
     }
-    // Pembersihan ringan data demo yang sudah melewati masa kedaluwarsa (08-KEAMANAN-DAN-DEMO.md)
+    // Pembersihan ringan data demo yang sudah melewati masa kedaluwarsa (08-KEAMANAN-DAN-DEMO.md).
+    // Rencana pasangan sungguhan (mode_demo = false) tidak pernah dihapus di sini.
     const { data: terhapus } = await admin
       .from('rencana')
       .delete()
+      .eq('mode_demo', true)
       .lt('kedaluwarsa', new Date().toISOString())
       .select('id');
 
@@ -1031,6 +1033,22 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     return hasil;
   }
 
+  async hapusRencana(akses: KonteksAkses, rencanaId: string): Promise<void> {
+    await this.pastikanPemilik(akses, rencanaId);
+    const admin = buatKlienAdmin();
+    // Tabel lain ikut terhapus lewat on delete cascade
+    const { data, error } = await admin
+      .from('rencana')
+      .delete()
+      .eq('id', rencanaId)
+      .eq('pemilik', akses.userId)
+      .select('id');
+    if (error) throw petakanGalatPostgres(error.message);
+    if (!data || data.length === 0) {
+      throw new GalatAplikasi('TIDAK_BERWENANG', 'Hanya pembuat rencana yang bisa menghapusnya.', 403);
+    }
+  }
+
   async resetRencanaKeDemo(
     akses: KonteksAkses,
     rencanaId: string,
@@ -1403,7 +1421,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     const admin = buatKlienAdmin();
     const { data: rencana, error } = await admin
       .from('rencana')
-      .select('id, status, kota_kab, target_tamu')
+      .select('id, status, kota_kab, target_tamu, mode_demo')
       .eq('kode_portal_vendor_hash', kodeHash)
       .maybeSingle();
     if (error) throw petakanGalatPostgres(error.message);
@@ -1429,6 +1447,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
 
     return {
       rencana_id: rencana.id as string,
+      mode_demo: rencana.mode_demo !== false,
       status: rencana.status as StatusRencana,
       kota_kab: rencana.kota_kab as string,
       target_tamu: Number(rencana.target_tamu ?? 300),

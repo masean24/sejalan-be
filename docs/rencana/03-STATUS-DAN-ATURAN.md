@@ -27,7 +27,9 @@ Aturan yang tidak boleh dilanggar dijaga **dua kali**: di layanan (`src/layanan/
 | Kirim pesan butuh izin | `kirimPermintaan` memeriksa izin kedua calon | Fungsi SQL `kirim_pesan(pesan_id, kunci)` memeriksa izin dan mengubah status dalam satu transaksi |
 | Kirim sekali saja | Kunci idempoten dari klien | `unique (kunci_idempoten)` |
 | Susun ulang maksimal 3 kali | Layanan menolak langkah ke-4 | `check (jumlah_susun_ulang <= 3)` |
-| Rencana terkunci butuh dua calon | `kunciRencana` memeriksa dua persetujuan `rencana_akhir` | Fungsi SQL `kunci_rencana(rencana_id, versi)` |
+| Yang dikirim sama dengan yang disetujui | `kirimPesan` memakai saluran dan penerima dari draf. Mengganti tujuan berarti membuat draf baru | - |
+| Dana darurat tidak terpakai | `catatPersetujuan` menolak pilihan yang `sanggup_dibayar` bernilai false, dan versi yang belum dihitung | - |
+| Rencana terkunci butuh dua calon | `kunciRencana` memeriksa kedua calon menyetujui `objek_id` yang **sama** untuk `rencana_akhir` | Fungsi SQL `kunci_rencana(rencana_id, versi)` |
 
 ## Persetujuan per versi
 

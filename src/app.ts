@@ -289,6 +289,11 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     return sukses(c, hasil);
   });
 
+  app.delete('/api/rencana/:id', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    return sukses(c, await layanan.hapusRencana(c.get('akses'), id));
+  });
+
   app.put('/api/rencana/:id/pesta', async (c) => {
     const id = parseDenganSkema(c.req.param('id'), uuidSchema);
     const body = await bacaJsonValid(c, pengaturanPestaSchema);

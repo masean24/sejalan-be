@@ -21,6 +21,7 @@ import type {
   JenisKuota,
   KonteksAkses,
 } from '../layanan/penyimpanan.js';
+import { pilihanSamaDisetujui } from '../layanan/persetujuan.js';
 import type { RencanaLengkapInternal } from '../layanan/privasi.js';
 
 const VENDOR_BAWAAN: BarisVendor[] = [
@@ -142,7 +143,8 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     const sekarang = Date.now();
     let terhapus = 0;
     for (const [id, r] of this.rencanaMap.entries()) {
-      if (new Date(r.kedaluwarsa).getTime() < sekarang) {
+      // Hanya rencana contoh yang kedaluwarsa. Rencana pasangan sungguhan disimpan sampai dihapus pemiliknya.
+      if (r.mode_demo && new Date(r.kedaluwarsa).getTime() < sekarang) {
         this.rencanaMap.delete(id);
         terhapus += 1;
       }
@@ -673,24 +675,10 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
         409,
       );
     }
-    const calonA = rencana.pihak.find((p) => p.peran === 'calon_a');
-    const calonB = rencana.pihak.find((p) => p.peran === 'calon_b');
-    const setujuAkhir = (pihakId?: string) =>
-      Boolean(
-        pihakId &&
-          rencana.persetujuan.some(
-            (ps) =>
-              ps.pihak_id === pihakId &&
-              ps.versi === versi &&
-              ps.objek === 'rencana_akhir' &&
-              ps.keputusan === 'setuju',
-          ),
-      );
-
-    if (!setujuAkhir(calonA?.id) || !setujuAkhir(calonB?.id)) {
+    if (!pilihanSamaDisetujui(rencana, versi)) {
       throw new GalatAplikasi(
         'BELUM_DISETUJUI',
-        'Rencana akhir harus disetujui kedua calon pengantin sebelum dikunci.',
+        'Kedua calon harus menyetujui pilihan akhir yang sama sebelum rencana dikunci.',
         409,
       );
     }
@@ -711,7 +699,38 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     dataDemo: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
   ): Promise<RencanaLengkapInternal> {
     this.ambilRencanaMilik(akses.userId, rencanaId);
-    // Hapus pesan, penawaran, dan riwayat lama milik rencana ini saja (pengunjung lain aman)
+    this.hapusIsiRencana(rencanaId);
+
+    const baru = await this.buatRencana(akses, dataDemo);
+    this.rencanaMap.delete(baru.id);
+    baru.id = rencanaId;
+    for (const p of baru.pihak) {
+      p.rencana_id = rencanaId;
+    }
+    this.rencanaMap.set(rencanaId, baru);
+    return structuredClone(baru);
+  }
+
+  async hapusRencana(akses: KonteksAkses, rencanaId: string): Promise<void> {
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.pemilik !== akses.userId) {
+      throw new GalatAplikasi('TIDAK_BERWENANG', 'Hanya pembuat rencana yang bisa menghapusnya.', 403);
+    }
+    this.hapusIsiRencana(rencanaId);
+    for (const [kode, tujuan] of this.tautanHashMap.entries()) {
+      if (tujuan.rencana_id === rencanaId) this.tautanHashMap.delete(kode);
+    }
+    for (const [kode, tujuan] of this.undanganPasanganMap.entries()) {
+      if (tujuan.rencana_id === rencanaId) this.undanganPasanganMap.delete(kode);
+    }
+    for (const [kode, id] of this.portalVendorMap.entries()) {
+      if (id === rencanaId) this.portalVendorMap.delete(kode);
+    }
+    this.rencanaMap.delete(rencanaId);
+  }
+
+  /** Hapus pesan, penawaran, dan riwayat milik rencana ini saja (pengunjung lain aman). */
+  private hapusIsiRencana(rencanaId: string): void {
     for (const [id, p] of this.pesanMap.entries()) {
       if (p.rencana_id === rencanaId) {
         if (p.kunci_idempoten) this.kunciIdempotenMap.delete(p.kunci_idempoten);
@@ -722,15 +741,6 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       if (pn.rencana_id === rencanaId) this.penawaranMap.delete(id);
     }
     this.riwayatMap.delete(rencanaId);
-
-    const baru = await this.buatRencana(akses, dataDemo);
-    this.rencanaMap.delete(baru.id);
-    baru.id = rencanaId;
-    for (const p of baru.pihak) {
-      p.rencana_id = rencanaId;
-    }
-    this.rencanaMap.set(rencanaId, baru);
-    return structuredClone(baru);
   }
 
   async catatRiwayatAgen(data: {
@@ -969,6 +979,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       .map((p) => structuredClone(p));
     return {
       rencana_id: rencana.id,
+      mode_demo: rencana.mode_demo,
       status: rencana.status as StatusRencana,
       kota_kab: rencana.kota_kab,
       target_tamu: rencana.target_tamu,

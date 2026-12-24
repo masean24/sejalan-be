@@ -330,6 +330,9 @@ export interface AntarmukaPenyimpanan {
     dataDemo: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
   ): Promise<RencanaLengkapInternal>;
 
+  /** Menghapus rencana milik sesi ini beserta seluruh isinya. */
+  hapusRencana(akses: KonteksAkses, rencanaId: string): Promise<void>;
+
   catatRiwayatAgen(data: {
     rencana_id: string;
     langkah_ke: number;
@@ -405,6 +408,7 @@ export interface AntarmukaPenyimpanan {
 
   ambilRuangPortalVendor(kodeHash: string): Promise<{
     rencana_id: string;
+    mode_demo: boolean;
     status: StatusRencana;
     kota_kab: string;
     target_tamu: number;
