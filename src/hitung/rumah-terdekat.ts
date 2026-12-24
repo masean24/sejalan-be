@@ -21,6 +21,8 @@ export interface MasukanRumahTerdekat {
   cicilanLain: number;
   biayaPesta: number;
   batasTungguBulan: number;
+  /** Batas gaji FLPP. Rumah subsidi dilewati bila gaji gabungan melebihinya. */
+  batasGajiSubsidi?: number | null;
 }
 
 export interface RumahTerdekat extends ItemKatalogRumah {
@@ -55,11 +57,12 @@ function skemaUntuk(rumah: ItemKatalogRumah, jenis: JenisKpr): JenisKpr | null {
  * Terjangkau berarti dana awalnya siap sebelum batas menunggu dan cicilannya di bawah batas rasio gaji.
  */
 export function cariRumahTerdekat(masukan: MasukanRumahTerdekat, jumlah = 3): HasilRumahTerdekat {
-  const { katalog, kotaKab, jenisHunian, ...dana } = masukan;
+  const { katalog, kotaKab, jenisHunian, batasGajiSubsidi, ...dana } = masukan;
+  const gajiLewatBatasSubsidi = batasGajiSubsidi != null && dana.gajiGabungan > batasGajiSubsidi;
 
   const dihitung = katalog.flatMap((rumah) => {
     const skema = skemaUntuk(rumah, jenisHunian);
-    if (!skema) return [];
+    if (!skema || (skema === 'subsidi' && gajiLewatBatasSubsidi)) return [];
     const hargaAcuan = rumah.harga_maks;
     const biayaAwal = hitungPersenBasisPoin(hargaAcuan, rumah.estimasi_biaya_awal_bp);
     const h = hitungPembelianRumah({

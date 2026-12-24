@@ -33,6 +33,15 @@ export interface FilterKatalogRumah {
   kamar_tidur_min?: number;
 }
 
+/** Harga berstatus perkiraan tidak berasal dari halaman yang ditautkan, jadi judul tautannya tidak boleh mengklaim begitu. */
+export function judulSumberRumah(
+  rumah: Pick<ItemKatalogRumah, 'kota_kab' | 'tipe_rumah' | 'status'>,
+): string {
+  return rumah.status === 'terverifikasi'
+    ? `${rumah.kota_kab} — Tipe ${rumah.tipe_rumah}`
+    : 'Acuan tren harga rumah Bank Indonesia (harga katalog adalah perkiraan)';
+}
+
 let cacheKatalog: ItemKatalogRumah[] | null = null;
 
 function cariJalurCsvRumah(): string {

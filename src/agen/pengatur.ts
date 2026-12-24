@@ -22,8 +22,13 @@ import {
   alatSusunVendorSchema,
   type NamaAlatAgen,
 } from '../kontrak/alat.js';
-import { formatRupiah, GalatAplikasi, type StatusRencana } from '../kontrak/umum.js';
-import { adalahBiayaPokok, type ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
+import { formatRupiah, GalatAplikasi, type StatusData, type StatusRencana } from '../kontrak/umum.js';
+import { judulSumberRumah } from '../basisdata/rumah-csv.js';
+import {
+  adalahBiayaPokok,
+  nominalDitulisPengguna,
+  type ButirBiayaTerbongkar,
+} from '../layanan/ekstraktor-biaya.js';
 import { BATAS_KUOTA_HARIAN, type LayananSejalan } from '../layanan/inti.js';
 import type { SumberReferensiPasar } from '../layanan/pencarian-pasar.js';
 import type { KonteksAkses } from '../layanan/penyimpanan.js';
@@ -396,6 +401,8 @@ export class PengaturAgenSejalan {
     opsi: {
       bolehMutasi: boolean;
       targetTamu: number;
+      /** Kalimat asli pengguna, untuk memeriksa angka uang yang diisi AI. */
+      teksPengguna: string;
       catat: (
         subTugas: string,
         alat: string,
@@ -419,6 +426,14 @@ export class PengaturAgenSejalan {
         ringkasan_argumen: saringObjekSensitif(argumenMentah) as Record<string, unknown>,
       },
     });
+
+    // Aturan 2: AI tidak menentukan angka uang. Biaya simulasi hanya dipakai bila pengguna menuliskannya.
+    const argumenDiabaikan: string[] = [];
+    const biayaDariPengguna = (nama: string, nilai: number | undefined): number | undefined => {
+      if (!nilai || nominalDitulisPengguna(opsi.teksPengguna, nilai)) return nilai;
+      argumenDiabaikan.push(nama);
+      return undefined;
+    };
 
     let hasil: Record<string, unknown>;
     switch (namaAlat) {
@@ -524,7 +539,7 @@ export class PengaturAgenSejalan {
           batas_tunggu_bulan: arg.batas_tunggu_bulan,
           harga_rumah: arg.harga_rumah,
           jenis_hunian: arg.jenis_hunian,
-          biaya_tetap_tambahan: arg.biaya_tambahan,
+          biaya_tetap_tambahan: biayaDariPengguna('biaya_tambahan', arg.biaya_tambahan),
         })) as unknown as Record<string, unknown>;
         break;
       }
@@ -554,7 +569,7 @@ export class PengaturAgenSejalan {
         hasil = (await this.layanan.komparasiSkemaHunian(akses, rencana.id, {
           harga_rumah: arg.harga_rumah,
           kondisi_rumah: arg.kondisi_rumah,
-          biaya_pesta: arg.biaya_pesta,
+          biaya_pesta: biayaDariPengguna('biaya_pesta', arg.biaya_pesta),
           tenor_cash_bertahap_bulan: arg.tenor_cash_bertahap_bulan,
         })) as unknown as Record<string, unknown>;
         break;
@@ -644,6 +659,13 @@ export class PengaturAgenSejalan {
         )) as unknown as Record<string, unknown>;
         break;
       }
+    }
+
+    if (argumenDiabaikan.length > 0) {
+      hasil = {
+        ...hasil,
+        catatan_argumen: `${argumenDiabaikan.join(', ')} diabaikan karena tidak ditulis pengguna. Hitungan memakai angka dari rencana.`,
+      };
     }
 
     const durasi = Date.now() - t;
@@ -749,6 +771,7 @@ export class PengaturAgenSejalan {
       this.jalankanAlatTervalidasi(akses, rencana, namaAlat, arg, {
         bolehMutasi: true,
         targetTamu,
+        teksPengguna: opsi.instruksi ?? '',
         catat,
         kirimAcara,
       });
@@ -868,10 +891,12 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
       const rumahTarget =
         rumahTerdekat.pilihan.find((p) => p.jumlah_tamu === targetTamu) ?? rumahTerdekat.pilihan[0];
       const rumahPertamaTerdekat = rumahTarget?.rumah[0];
+      // Jumlah tamu yang diminta bisa tidak ada di skenario, jadi sebut jumlah tamu yang benar-benar dihitung
+      const tamuRumah = rumahTarget?.jumlah_tamu ?? targetTamu;
       await catat(
         'Mencari rumah yang masih terjangkau setelah pesta',
         'cari_katalog_rumah',
-        { rencana_id: rencanaId, target_tamu: targetTamu },
+        { rencana_id: rencanaId, target_tamu: tamuRumah },
         {
           jumlah_katalog: rumahTerdekat.jumlah_katalog,
           jumlah_terjangkau: rumahTarget?.jumlah_terjangkau ?? 0,
@@ -957,8 +982,8 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
             solusiKompromi.jalur_tahan_bunga_floating.ringkasan,
             `Skema hunian paling layak saat ini: ${komparasiSkema.rekomendasi_terbaik.replace('_', ' ')}`,
             rumahPertamaTerdekat
-              ? `Rumah terdekat setelah pesta ${targetTamu} tamu: tipe ${rumahPertamaTerdekat.tipe_rumah} di ${rumahPertamaTerdekat.kota_kab}, sampai ${formatRupiah(rumahPertamaTerdekat.harga_acuan)}`
-              : `Belum ada rumah di katalog yang terjangkau setelah pesta ${targetTamu} tamu`,
+              ? `Rumah terdekat setelah pesta ${tamuRumah} tamu: tipe ${rumahPertamaTerdekat.tipe_rumah} di ${rumahPertamaTerdekat.kota_kab}, sampai ${formatRupiah(rumahPertamaTerdekat.harga_acuan)}`
+              : `Belum ada rumah di katalog yang terjangkau setelah pesta ${tamuRumah} tamu`,
           ],
           rekomendasi_utama: solusiKompromi.jalur_tamu_optimal.ringkasan,
         },
@@ -1702,6 +1727,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
       this.jalankanAlatTervalidasi(akses, rencana, namaAlat, arg, {
         bolehMutasi: false,
         targetTamu: rencana.target_tamu,
+        teksPengguna: input.pertanyaan,
         catat,
         kirimAcara,
       });
@@ -1900,6 +1926,7 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
             estimasi_biaya_awal_bp: number;
             estimasi_renovasi_min: number;
             cocok_skema: string[];
+            status: StatusData;
             sumber_url?: string;
           }>;
         }
@@ -1933,7 +1960,7 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
           // biarkan fallback string
         }
         tambahSumber({
-          judul: `${r.kota_kab} — Tipe ${r.tipe_rumah}`,
+          judul: judulSumberRumah(r),
           url: r.sumber_url,
           domain,
         });

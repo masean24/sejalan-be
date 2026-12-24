@@ -647,6 +647,7 @@ export class LayananSejalan {
           },
         ];
     const katalog = cariKatalogRumahCsv().daftar;
+    const aturanSubsidi = await this.penyimpanan.ambilAturanSubsidi(rencana.kota_kab, 'menikah');
 
     return {
       rencana_id: rencanaId,
@@ -678,6 +679,7 @@ export class LayananSejalan {
             cicilanLain: profil.cicilan_lain,
             biayaPesta: p.biaya_pesta,
             batasTungguBulan: rencana.batas_tunggu_bulan,
+            batasGajiSubsidi: aturanSubsidi?.batasGaji ?? null,
           }),
         })),
     };

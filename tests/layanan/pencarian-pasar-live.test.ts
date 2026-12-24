@@ -39,7 +39,8 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
 
     for (const item of katalog) {
       expect(item.sumber_url.startsWith('https://')).toBe(true);
-      expect(item.diambil_pada).toBe('2026-12-23');
+      expect(item.sumber_url).not.toContain('rumah123.com');
+      expect(item.diambil_pada).toMatch(/^2026-12-2[34]$/);
       expect(item.harga_maks).toBeGreaterThanOrEqual(item.harga_min);
     }
 
@@ -58,7 +59,8 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     for (const baris of harga) {
       expect(baris.sumber_url.startsWith('https://')).toBe(true);
       expect(baris.sumber_url).not.toContain('sejalan.demo');
-      expect(baris.diambil_pada).toBe('2026-12-23');
+      expect(baris.sumber_url).not.toContain('rumah123.com');
+      expect(baris.diambil_pada).toMatch(/^2026-12-2[34]$/);
       expect(baris.harga_maks).toBeGreaterThanOrEqual(baris.harga_min);
     }
 

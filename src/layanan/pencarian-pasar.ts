@@ -1,7 +1,7 @@
 import { GoogleGenAI } from '@google/genai';
 import { bacaEnv } from '../basisdata/env.js';
 import { bacaCsvHarga } from '../basisdata/harga-csv.js';
-import { bacaKatalogRumah } from '../basisdata/rumah-csv.js';
+import { bacaKatalogRumah, judulSumberRumah } from '../basisdata/rumah-csv.js';
 import { formatRupiah } from '../kontrak/umum.js';
 
 export type TopikPencarianPasar = 'rumah' | 'vendor_pesta' | 'bunga_kpr' | 'umum';
@@ -384,7 +384,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
           `- Tipe ${r.tipe_rumah} (${r.kota_kab}, ${r.kondisi.replaceAll('_', ' ')}): ${formatRupiah(r.harga_min)}–${formatRupiah(r.harga_maks)}.`,
         );
         kandidatSumber.push({
-          judul: `${r.kota_kab} — Tipe ${r.tipe_rumah}`,
+          judul: judulSumberRumah(r),
           url: r.sumber_url,
         });
       }

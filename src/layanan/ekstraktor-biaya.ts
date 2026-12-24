@@ -13,9 +13,50 @@ const POLA_PER_TAMU = /(?:per|\/)\s*(?:tamu|pax|porsi|orang)/i;
 /** Pajak dan layanan, termasuk singkatan yang biasa ditulis vendor. */
 const POLA_PAJAK_LAYANAN = /(pajak|layanan|service|\bpb\s?1\b|\bppn\b)/i;
 
+const POLA_KRU = /\b(?:kru|crew|panitia)\b/i;
+
+/**
+ * Bagian kalimat sebelum daftar "termasuk ...", supaya isi paket tidak dianggap sebagai yang dihargai.
+ * "Rp185.000/pax sudah termasuk konsumsi kru" tetap harga per tamu.
+ */
+function bagianHargaUtama(teks: string): string {
+  const [depan = ''] = teks.split(/\b(?:(?:sudah|belum|tidak)\s+)?(?:termasuk|include)\b/i);
+  return POLA_PER_TAMU.test(depan) ? depan : teks;
+}
+
 /** Harga per orang untuk kru vendor tidak dikalikan dengan jumlah tamu. */
 function adalahHargaPerTamu(teks: string): boolean {
-  return POLA_PER_TAMU.test(teks) && !/\b(?:kru|crew|panitia)\b/i.test(teks);
+  return POLA_PER_TAMU.test(teks) && !POLA_KRU.test(bagianHargaUtama(teks));
+}
+
+/** Pemisah dua persentase dalam satu kalimat, mis. "service charge 11% dan PB1 10%". */
+const PEMISAH_PERSEN = /(?<=%)\s*(?:dan|serta|&|\+|,)\s*(?=[^,.]*\d{1,2}\s*%)/i;
+
+/** Persentase yang ditulis vendor sebagai isi paket, mis. "sudah termasuk pajak dan layanan 15%". */
+const POLA_PAJAK_SUDAH_TERMASUK =
+  /\b(?:sudah|udah|telah)\s+(?:termasuk|include)\s+(?:(?:biaya|jasa|pajak|layanan|service|charge|ppn|pb\s?1|dan|serta|sebesar|\d{1,2}\s*%|[&+,/()])\s*)*\d{1,2}\s*%/gi;
+
+function pajakSudahTermasuk(kutipan: string, isiAsli: string): boolean {
+  const posisiPersen = kutipan.search(/\d{1,2}\s*%/);
+  if (posisiPersen < 0) return false;
+  const awalKutipan = isiAsli.indexOf(kutipan);
+  const [teks, posisi] =
+    awalKutipan >= 0 ? [isiAsli, awalKutipan + posisiPersen] : [kutipan, posisiPersen];
+  return [...teks.matchAll(POLA_PAJAK_SUDAH_TERMASUK)].some(
+    (m) => posisi >= m.index && posisi < m.index + m[0].length,
+  );
+}
+
+/**
+ * Satu kalimat dengan dua persentase dipecah menjadi satu butir per persentase. AI sering memakai
+ * kalimat utuh sebagai kutipan untuk keduanya, sehingga persentase kedua hilang.
+ */
+function pecahPersenGabungan(item: ButirBiayaTerbongkar): ButirBiayaTerbongkar[] {
+  const bagian = item.kutipan
+    .split(PEMISAH_PERSEN)
+    .map((b) => b.trim())
+    .filter((b) => /\d{1,2}\s*%/.test(b) && POLA_PAJAK_LAYANAN.test(b));
+  return bagian.length > 1 ? bagian.map((kutipan) => ({ ...item, kutipan })) : [item];
 }
 
 function normalisasiSpasi(teks: string): string {
@@ -122,23 +163,36 @@ export function hitungUlangNominalSatuanDanPersen(
   });
 
   // Tahap 2: Hitung ulang SEMUA komponen persentase (pajak / layanan / service) dari basis katering secara deterministik
-  const tahap2 = tahap1.map((item) => {
-    const cocokPersen = item.kutipan.match(/(\d{1,2})\s*%/);
-    const adalahPajakLayanan =
-      POLA_PAJAK_LAYANAN.test(item.jenis) || POLA_PAJAK_LAYANAN.test(item.kutipan);
+  const adalahButirPajak = (item: ButirBiayaTerbongkar): boolean => {
+    if (!/\d{1,2}\s*%/.test(item.kutipan)) return false;
+    // "Rp185.000/pax belum termasuk service 11%" adalah harga paket, bukan butir pajaknya
+    const adalahHargaPaket =
+      adalahHargaPerTamu(item.kutipan) && adalahBiayaPokok(deteksiJenisBiaya(item.jenis.replace(/_/g, ' ')));
+    return (
+      !adalahHargaPaket &&
+      (POLA_PAJAK_LAYANAN.test(item.jenis) || POLA_PAJAK_LAYANAN.test(item.kutipan))
+    );
+  };
+  const tahap2 = tahap1
+    .flatMap((item) => (adalahButirPajak(item) ? pecahPersenGabungan(item) : [item]))
+    .filter(
+      (item) => !(adalahButirPajak(item) && pajakSudahTermasuk(item.kutipan, isiAsli ?? item.kutipan)),
+    )
+    .map((item) => {
+      const cocokPersen = item.kutipan.match(/(\d{1,2})\s*%/);
 
-    if (cocokPersen?.[1] && adalahPajakLayanan && basisKatering > 0) {
-      const persen = Number(cocokPersen[1]);
-      return {
-        ...item,
-        jenis: seragamkanJenisBiaya(item),
-        nilai: hitungPersenBasisPoin(basisKatering, persen * 100),
-        perlu_ditanyakan: false,
-      };
-    }
+      if (cocokPersen?.[1] && adalahButirPajak(item) && basisKatering > 0) {
+        const persen = Number(cocokPersen[1]);
+        return {
+          ...item,
+          jenis: seragamkanJenisBiaya(item),
+          nilai: hitungPersenBasisPoin(basisKatering, persen * 100),
+          perlu_ditanyakan: false,
+        };
+      }
 
-    return { ...item, jenis: seragamkanJenisBiaya(item) };
-  });
+      return { ...item, jenis: seragamkanJenisBiaya(item) };
+    });
 
   // Tahap 3: Lengkapi biaya pajak/layanan berpersen dari isiAsli jika AI melewatkannya
   if (isiAsli && isiAsli.trim().length > 0) {
@@ -153,6 +207,7 @@ export function hitungUlangNominalSatuanDanPersen(
         const cocokPersen = d.kutipan.match(/(\d{1,2})\s*%/);
         const adalahPajakPersen =
           Boolean(cocokPersen?.[1]) &&
+          !adalahBiayaPokok(d.jenis) &&
           POLA_PAJAK_LAYANAN.test(`${d.jenis} ${d.kutipan}`);
         if (!adalahPajakPersen) continue;
         const persen = Number(cocokPersen![1]);
@@ -235,6 +290,25 @@ function bersihkanDariPerintahInjeksi(kalimat: string): boolean {
   return POLA_INJEKSI.test(kalimat);
 }
 
+/** Semua nominal rupiah yang benar-benar ditulis di sebuah teks. */
+function nominalDalamTeks(teks: string): Set<number> {
+  const daftar = new Set<number>();
+  for (const [potongan] of teks.matchAll(
+    /(?:rp\s*)?\d[\d.]*(?:,\d+)?\s*(?:jt|juta|rb|ribu|k)\b|(?:rp\s*)?\d{1,3}(?:\.\d{3})+|(?:rp\s*)?\d{4,}/gi,
+  )) {
+    const nominal = parseNominalDalamFrasa(potongan) ?? Number(potongan.replace(/\D/g, ''));
+    if (Number.isSafeInteger(nominal)) daftar.add(nominal);
+  }
+  const dariKata = parseAngkaKataIndonesia(teks);
+  if (dariKata !== null) daftar.add(dariKata);
+  return daftar;
+}
+
+/** Angka uang dari argumen AI hanya dipercaya bila pengguna memang menuliskannya. */
+export function nominalDitulisPengguna(teksPengguna: string, nominal: number): boolean {
+  return nominalDalamTeks(teksPengguna).has(nominal);
+}
+
 function parseAngkaKataIndonesia(teks: string): number | null {
   const t = teks.toLowerCase();
   const petaPuluhan: Array<[RegExp, number]> = [
@@ -293,7 +367,7 @@ function parseNominalDalamFrasa(frasa: string): number | null {
 }
 
 function deteksiJenisBiaya(frasa: string): string {
-  const f = frasa.toLowerCase();
+  const f = bagianHargaUtama(frasa.toLowerCase());
   const menyebutPerTamu = adalahHargaPerTamu(f);
   const menyebutSudahTermasukPajak =
     /sudah\s+termasuk\s+(?:biaya\s+)?(?:pajak|layanan|service)/.test(f);
@@ -402,17 +476,34 @@ export function ekstrakBiayaDeterministik(
       if (
         cocokPersen?.[1] &&
         POLA_PAJAK_LAYANAN.test(klausa) &&
-        !/dp\s+\d+/i.test(klausa)
+        !/dp\s+\d+/i.test(klausa) &&
+        !pajakSudahTermasuk(klausa, isiAsli)
       ) {
+        // Harga paket dan persentase di satu klausa: "Rp185.000/pax belum termasuk service 11%"
+        const hargaPaket = adalahHargaPerTamu(klausa) ? parseNominalDalamFrasa(klausa) : null;
+        if (hargaPaket !== null) {
+          const nilaiPaket = hargaPaket * jumlahTamu;
+          if (basisKatering === 0) basisKatering = nilaiPaket;
+          hasil.push({
+            jenis: deteksiJenisBiaya(klausa),
+            nilai: nilaiPaket,
+            kutipan: klausa,
+            perlu_ditanyakan: false,
+          });
+        }
+        const kutipanPajak =
+          hargaPaket !== null
+            ? klausa.slice(klausa.search(POLA_PER_TAMU)).replace(POLA_PER_TAMU, '').trim()
+            : klausa;
         const persen = Number(cocokPersen[1]);
         const nilaiPersen =
           basisKatering > 0
             ? hitungPersenBasisPoin(basisKatering, persen * 100)
             : null;
         hasil.push({
-          jenis: deteksiJenisBiaya(klausa),
+          jenis: hargaPaket !== null ? 'layanan_pajak' : deteksiJenisBiaya(klausa),
           nilai: nilaiPersen,
-          kutipan: klausa,
+          kutipan: kutipanPajak,
           perlu_ditanyakan: nilaiPersen === null,
         });
         continue;
