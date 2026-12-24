@@ -212,6 +212,51 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
     expect(hasil.ringkasan).toBe(jawaban);
   });
 
+  describe('tanpa Rumah123', () => {
+    const RUMAH123 = { title: 'Rumah Siap Huni | Rumah123', url: 'https://www.rumah123.com/jual/bogor/rumah/', content: 'Harga rumah mulai Rp733.000.000 di pusat kota' };
+    const PINHOME = { title: 'Rumah Bogor | Pinhome', url: 'https://www.pinhome.id/bogor', content: 'Harga rumah mulai Rp600.000.000 di pusat kota' };
+    const JAWABAN_INDONESIA = 'Harga rumah di Kota Bogor mulai dari Rp600 juta untuk tipe kecil.';
+
+    it('Tavily diminta tidak mencari di Rumah123', async () => {
+      vi.stubEnv('TAVILY_API_KEY', 'kunci-uji');
+      const permintaan = vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify({ answer: JAWABAN_INDONESIA, results: [PINHOME] })));
+      vi.stubGlobal('fetch', permintaan);
+      await new PencariPasarLive({
+        aktifkanLive: true,
+        pengujiGeminiSearch: async () => {
+          throw new Error('Kuota Gemini habis');
+        },
+      }).cari({ kueri: 'harga rumah di Kota Bogor', topik: 'rumah' });
+      expect(JSON.parse(String(permintaan.mock.calls[0]?.[1].body))).toMatchObject({ exclude_domains: ['rumah123.com'] });
+    });
+
+    it.each([
+      ['ringkasan disusun dari halaman', JAWABAN_INGGRIS],
+      ['ringkasan Tavily dipakai', JAWABAN_INDONESIA],
+    ])('halaman Rumah123 yang tetap terkirim dibuang saat %s', async (_, jawaban) => {
+      const subdomain = { ...RUMAH123, title: 'Lain', url: 'https://m.rumah123.com/a' };
+      const hasil = await cariLewatTavily(jawaban, [RUMAH123, subdomain, PINHOME]);
+      expect(hasil.sumber.map((s) => s.domain)).toEqual(['pinhome.id']);
+      expect(hasil.ringkasan).not.toMatch(/rumah123|733/i);
+    });
+
+    it('ringkasan Tavily yang menyebut Rumah123 tidak dipakai', async () => {
+      const hasil = await cariLewatTavily('Harga rumah di Bogor mulai dari Rp733 juta menurut Rumah123.', [PINHOME]);
+      expect(hasil.ringkasan).toContain('Rumah Bogor | Pinhome');
+      expect(hasil.ringkasan).not.toContain('Rumah123');
+    });
+
+    it('hasil yang seluruhnya Rumah123 memakai katalog lokal', async () => {
+      const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [RUMAH123]);
+      expect(hasil.sumber_mesin).toBe('katalog_terkurasi_lokal');
+    });
+
+    it('situs lain yang namanya mirip tidak ikut dibuang', async () => {
+      const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [{ ...PINHOME, url: 'https://bukanrumah123.com/a' }]);
+      expect(hasil.sumber).toHaveLength(1);
+    });
+  });
+
   it('jawaban Inggris tanpa halaman sumber memakai acuan lokal berbahasa Indonesia', async () => {
     const hasil = await cariLewatTavily(JAWABAN_INGGRIS, []);
     expect(hasil.sumber_mesin).toBe('katalog_terkurasi_lokal');
@@ -295,6 +340,45 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     );
   });
 
+  describe('hasil Gemini tanpa Rumah123', () => {
+    const alihan = (nomor: number) => `https://vertexaisearch.cloud.google.com/grounding-api-redirect/${nomor}`;
+    const sumber = (judul: string, nomor: number) => ({ judul, url: alihan(nomor), domain: 'vertexaisearch.cloud.google.com' });
+    const SUMBER_LAIN = [1, 2, 3, 4, 5].map((nomor) => sumber(`situs${nomor}.test`, nomor));
+    const TEKS = 'Harga rumah di Kota Bogor mulai sekitar Rp600 juta.';
+
+    async function cariLewatGemini(text: string, daftarSumber: typeof SUMBER_LAIN) {
+      const prompt: string[] = [];
+      const pencari = new PencariPasarLive({
+        aktifkanLive: true,
+        pengujiGeminiSearch: async (isi) => {
+          prompt.push(isi);
+          return { text, sumber: daftarSumber };
+        },
+        pengujiTavily: async () => ({ answer: 'Jawaban dari Tavily.', sumber: [] }),
+      });
+      return { hasil: await pencari.cari({ kueri: 'harga rumah di Kota Bogor', topik: 'rumah' }), prompt };
+    }
+
+    it.each([
+      ['judul sumbernya Rumah123', TEKS, [sumber('rumah123.com', 9)]],
+      ['Rumah123 ada di urutan setelah lima sumber pertama', TEKS, [...SUMBER_LAIN, sumber('rumah123.com', 9)]],
+      ['alamat sumbernya Rumah123', TEKS, [{ judul: 'Rumah Bogor', url: 'https://www.rumah123.com/a', domain: 'rumah123.com' }]],
+      ['teksnya menyebut Rumah123', 'Menurut Rumah123, harganya Rp733 juta.', SUMBER_LAIN],
+    ])('jawaban ditolak dan pindah ke Tavily bila %s', async (_, text, daftarSumber) => {
+      const { hasil } = await cariLewatGemini(text, daftarSumber);
+      expect(hasil.sumber_mesin).toBe('tavily_search');
+      expect(hasil.ringkasan).toBe('Jawaban dari Tavily.');
+    });
+
+    it('jawaban tanpa Rumah123 tetap dipakai dengan paling banyak lima sumber', async () => {
+      const { hasil, prompt } = await cariLewatGemini(TEKS, [...SUMBER_LAIN, sumber('bukanrumah123.com', 6)]);
+      expect(hasil.sumber_mesin).toBe('gemini_google_search');
+      expect(hasil.ringkasan).toBe(TEKS);
+      expect(hasil.sumber).toHaveLength(5);
+      expect(prompt[0]).toContain('-site:rumah123.com');
+    });
+  });
+
   it('PencariPasarLive Tier 2 otomatis failover ke Tavily saat Gemini gagal', async () => {
     const pencari = new PencariPasarLive({
       aktifkanLive: true,
@@ -306,8 +390,8 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
         sumber: [
           {
             judul: 'Indeks Rumah Bandung',
-            url: 'https://www.rumah123.com/jual/bandung/rumah/',
-            domain: 'rumah123.com',
+            url: 'https://indeks.contoh.test/bandung',
+            domain: 'indeks.contoh.test',
           },
         ],
       }),
@@ -320,7 +404,7 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     });
     expect(hasil.sumber_mesin).toBe('tavily_search');
     expect(hasil.mode_cadangan).toBe(false);
-    expect(hasil.sumber[0]?.domain).toBe('rumah123.com');
+    expect(hasil.sumber[0]?.domain).toBe('indeks.contoh.test');
   });
 
   it('PencariPasarLive Tier 3 fallback ke acuan lokal terkurasi saat semua live search gagal', async () => {

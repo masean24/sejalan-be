@@ -159,6 +159,23 @@ function kutipanHalaman(isi: string, maksKarakter = 160): string {
   return `${awal > 0 ? '…' : ''}${potongan}${terpotong ? '…' : ''}`;
 }
 
+/** Rumah123 melarang scraping dan pembuatan basis data properti (docs/rencana/06), jadi tidak dipakai sebagai sumber. */
+const DOMAIN_DIKECUALIKAN = ['rumah123.com'];
+const POLA_SITUS_DIKECUALIKAN = /\brumah123\b/i;
+
+function domainDikecualikan(url: string): boolean {
+  const domain = ekstrakDomain(url).toLowerCase();
+  return DOMAIN_DIKECUALIKAN.some((d) => domain === d || domain.endsWith(`.${d}`));
+}
+
+/** Alamat sumber Gemini berupa tautan pengalihan Google, jadi situs aslinya hanya terlihat dari judul. */
+function memakaiSitusDikecualikan(hasil: ResponsGeminiGrounding): boolean {
+  return (
+    POLA_SITUS_DIKECUALIKAN.test(hasil.text) ||
+    hasil.sumber.some((s) => domainDikecualikan(s.url) || POLA_SITUS_DIKECUALIKAN.test(s.judul))
+  );
+}
+
 interface HalamanTavily {
   title?: string;
   url?: string;
@@ -474,7 +491,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
         judul: c.web?.title,
         url: c.web?.uri,
       })),
-      5,
+      chunks.length,
     );
 
     if (!teks) {
@@ -500,6 +517,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
         search_depth: 'basic',
         include_answer: true,
         max_results: 5,
+        exclude_domains: DOMAIN_DIKECUALIKAN,
       }),
       signal: AbortSignal.timeout(10_000),
     });
@@ -512,7 +530,10 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
       answer?: string;
       results?: HalamanTavily[];
     };
-    const hasil = susunHasilTavily((json.answer ?? '').trim(), json.results ?? [], konteks);
+    const jawabanMentah = (json.answer ?? '').trim();
+    const jawaban = POLA_SITUS_DIKECUALIKAN.test(jawabanMentah) ? '' : jawabanMentah;
+    const halaman = (json.results ?? []).filter((h) => !domainDikecualikan(h.url ?? ''));
+    const hasil = susunHasilTavily(jawaban, halaman, konteks);
     if (!hasil.answer) {
       throw new Error('Tavily Search tidak mengembalikan ringkasan yang layak ditampilkan.');
     }
@@ -651,18 +672,22 @@ ATURAN MUTLAK:
 1. Cari menggunakan Google Search dan rangkum HANYA kisaran harga/suku bunga yang benar-benar muncul di hasil pencarian.
 2. JANGAN mengarang angka atau promo bank yang tidak ada di hasil pencarian.
 3. Jawab dengan teks biasa yang pendek (maksimal 4–5 kalimat atau poin strip \`-\`) dalam bahasa Indonesia sederhana. JANGAN pakai judul Markdown (#), tabel (|---|), bold (**), atau emoji.
-4. Akhiri dengan catatan singkat bahwa angka ini adalah referensi awal untuk disimulasikan kembali di Sejalan.`;
+4. Akhiri dengan catatan singkat bahwa angka ini adalah referensi awal untuk disimulasikan kembali di Sejalan.
+5. JANGAN memakai atau menyebut ${DOMAIN_DIKECUALIKAN.join(', ')}. Tambahkan ${DOMAIN_DIKECUALIKAN.map((d) => `-site:${d}`).join(' ')} di setiap pencarian.`;
 
     if (this.aktifkanLive) {
       // Tier 1: Gemini Google Search Grounding
       try {
         const hasilGemini = await this.panggilGeminiSearch(promptGrounding);
+        if (memakaiSitusDikecualikan(hasilGemini)) {
+          throw new Error('Jawaban Gemini memakai situs yang dikecualikan.');
+        }
         return {
           kueri: kueriBersih,
           topik,
           wilayah,
           ringkasan: hasilGemini.text,
-          sumber: hasilGemini.sumber,
+          sumber: hasilGemini.sumber.slice(0, 5),
           sumber_mesin: 'gemini_google_search',
           mode_cadangan: false,
           diambil_pada: tanggal,
