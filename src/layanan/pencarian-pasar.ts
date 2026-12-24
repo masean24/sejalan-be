@@ -144,7 +144,11 @@ function berbahasaInggris(teks: string): boolean {
 
 /** Potongan pendek di sekitar angka pertama, dikutip apa adanya supaya angkanya tidak berubah. */
 function kutipanHalaman(isi: string, maksKarakter = 160): string {
-  const bersih = isi.replace(/[#*|_`>]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const bersih = isi
+    .replace(/[\u200B-\u200F\u2060-\u2064\uFEFF\\]/g, '')
+    .replace(/[#*|_`>]+|-{2,}/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const posisiAngka = Math.max(bersih.search(/Rp\s?\.?\s?\d|\d\s?%/i), 0);
   const awal = posisiAngka <= 60 ? 0 : bersih.indexOf(' ', posisiAngka - 60) + 1;
   const sisa = bersih.slice(awal);
@@ -161,25 +165,125 @@ interface HalamanTavily {
   content?: string;
 }
 
-/** Tavily sering meringkas dalam bahasa Inggris. Bila begitu, ringkasan disusun dari judul dan kutipan halaman sumbernya. */
-function ringkasanTavily(jawaban: string, halaman: HalamanTavily[]): string {
-  if (jawaban && !berbahasaInggris(jawaban)) return jawaban;
+/** Menu situs yang ikut terbaca biasanya deretan kata berhuruf besar atau kata yang berulang, bukan kalimat. */
+function kutipanBerantakan(kutipan: string): boolean {
+  const kata = kutipan.match(/\p{L}{2,}/gu) ?? [];
+  const jumlahHurufKecil = kata.filter((k) => /^\p{Ll}/u.test(k)).length;
+  const adaKataBerulang = /(?<!\p{L})(\p{L}{2,}) \1(?!\p{L})/iu.test(kutipan);
+  return adaKataBerulang || jumlahHurufKecil < kata.length * 0.4;
+}
 
-  const baris = halaman
+const PENGALI_SATUAN: Record<string, number> = {
+  ribu: 1_000, rb: 1_000, juta: 1_000_000, jt: 1_000_000, miliar: 1_000_000_000,
+};
+
+function bacaNominal(angka: string, satuan: string | undefined): number | null {
+  if (satuan) {
+    const adalahDesimal = /^\d+[.,]\d{1,2}$/.test(angka);
+    const nilai = Number(adalahDesimal ? angka.replace(',', '.') : angka.replace(/[.,]/g, ''));
+    return Math.round(nilai * (PENGALI_SATUAN[satuan.toLowerCase()] ?? 1));
+  }
+  return /^\d{1,3}(?:[.,]\d{3})+$/.test(angka) ? Number(angka.replace(/[.,]/g, '')) : null;
+}
+
+/** Rentang harga di halaman, tanpa memasangkannya ke nama tempat karena susunan teksnya tidak bisa dipastikan. */
+function rentangHargaHalaman(isi: string): string {
+  const daftarHarga = [...isi.matchAll(/Rp\s?\.?\s?(\d(?:[\d.,]*\d)?)(?:\s?(ribu|rb|juta|jt|miliar)\b)?/gi)].flatMap((cocok) => {
+    const sebelumnya = isi.slice(Math.max(cocok.index - 20, 0), cocok.index);
+    const adalahPotongan = /(hemat|diskon|potongan|cashback|dp|uang muka)\W*$/i.test(sebelumnya);
+    const mungkinTerpotong = cocok.index + cocok[0].length >= isi.trimEnd().length;
+    const nominal = bacaNominal(cocok[1] ?? '', cocok[2]);
+    return nominal === null || adalahPotongan || mungkinTerpotong ? [] : [nominal];
+  });
+  if (daftarHarga.length === 0) return '';
+
+  const termurah = Math.min(...daftarHarga);
+  const termahal = Math.max(...daftarHarga);
+  // Selisih sebesar ini biasanya campuran harga per orang dan harga per paket
+  const satuanTercampur = termahal > termurah * 10;
+  if (satuanTercampur) return '';
+  const rentang =
+    termurah === termahal ? formatRupiah(termurah) : `${formatRupiah(termurah)} sampai ${formatRupiah(termahal)}`;
+  return `harga yang tertulis di halaman ${rentang}`;
+}
+
+const NAMA_BULAN = [
+  'januari', 'februari', 'maret', 'april', 'mei', 'juni',
+  'juli', 'agustus', 'september', 'oktober', 'november', 'desember',
+];
+const POLA_TANGGAL_BERAKHIR = new RegExp(
+  `(?:hingga|sampai|s\\.?/?d\\.?|berakhir)\\s+(?:dengan\\s+|pada\\s+)?(\\d{1,2})\\s+(${NAMA_BULAN.join('|')})\\s+(20\\d{2})`,
+  'gi',
+);
+
+function promoSudahBerakhir(teks: string, sekarang: Date): boolean {
+  const batasAkhir = [...teks.matchAll(POLA_TANGGAL_BERAKHIR)].map(([, hari, bulan, tahun]) =>
+    Date.UTC(Number(tahun), NAMA_BULAN.indexOf((bulan ?? '').toLowerCase()), Number(hari) + 1),
+  );
+  return batasAkhir.length > 0 && Math.max(...batasAkhir) <= sekarang.getTime();
+}
+
+/** Tahun lalu masih dianggap baru sampai akhir Maret, supaya hasil pencarian tidak kosong setiap awal tahun. */
+function hanyaMenyebutTahunLampau(teks: string, sekarang: Date): boolean {
+  const daftarTahun = (teks.match(/\b20[12]\d\b/g) ?? []).map(Number);
+  const masihMasaTenggang = sekarang.getUTCMonth() < 3;
+  const tahunTerlama = sekarang.getUTCFullYear() - (masihMasaTenggang ? 1 : 0);
+  return daftarTahun.length > 0 && Math.max(...daftarTahun) < tahunTerlama;
+}
+
+/**
+ * Ringkasan Tavily dipakai bila berbahasa Indonesia dan tidak usang. Selain itu, ringkasan disusun
+ * dari judul dan kutipan halaman yang masih baru, dan hanya halaman itu yang dicantumkan sebagai sumber.
+ */
+function susunHasilTavily(
+  jawaban: string,
+  halaman: HalamanTavily[],
+  topik: TopikPencarianPasar,
+): ResponsTavily {
+  const sekarang = new Date();
+  const usang = (teks: string) => hanyaMenyebutTahunLampau(teks, sekarang) || promoSudahBerakhir(teks, sekarang);
+  const jawabanLayak = jawaban !== '' && !berbahasaInggris(jawaban) && !usang(jawaban);
+  if (jawabanLayak) {
+    return {
+      answer: jawaban,
+      sumber: saringDanDeduplikasiSumber(halaman.map((h) => ({ judul: h.title, url: h.url }))),
+    };
+  }
+
+  const judulTerpakai = new Set<string>();
+  const halamanLayak = halaman
     .filter((h) => (h.url ?? '').startsWith('https://'))
-    .slice(0, 3)
-    .map((h) => {
-      const judul = (h.title ?? '').trim() || ekstrakDomain(h.url ?? '');
-      const kutipan = kutipanHalaman(h.content ?? '');
-      return kutipan && !berbahasaInggris(kutipan) ? `- ${judul}: ${kutipan}` : `- ${judul}`;
+    .map((h) => ({
+      url: h.url ?? '',
+      judul: (h.title ?? '').replace(/\s+/g, ' ').trim() || ekstrakDomain(h.url ?? ''),
+      isi: h.content ?? '',
+      kutipan: kutipanHalaman(h.content ?? ''),
+    }))
+    .filter((h) => !usang(h.judul) && !promoSudahBerakhir(h.kutipan, sekarang))
+    .filter((h) => {
+      const kunciJudul = h.judul.toLowerCase();
+      if (judulTerpakai.has(kunciJudul)) return false;
+      judulTerpakai.add(kunciJudul);
+      return true;
     });
-  if (baris.length === 0) return '';
+  if (halamanLayak.length === 0) return { answer: '', sumber: [] };
 
-  return [
-    'Ini yang ditemukan di internet:',
-    ...baris,
-    'Angka ini belum tentu tepat dan bisa berubah. Tanyakan dulu ke vendor, penjual rumah, atau bank sebelum memutuskan.',
-  ].join('\n');
+  const daftarTampil = halamanLayak.slice(0, 3).map((h) => {
+    const kutipanLayak = !berbahasaInggris(h.kutipan) && !kutipanBerantakan(h.kutipan);
+    const hargaHalaman = topik === 'bunga_kpr' ? '' : rentangHargaHalaman(h.isi);
+    return { judul: h.judul, kutipan: kutipanLayak ? h.kutipan : hargaHalaman };
+  });
+  const adaKutipan = daftarTampil.some((h) => h.kutipan);
+  return {
+    answer: [
+      'Ini yang ditemukan di internet:',
+      ...daftarTampil.map((h) => (h.kutipan ? `- ${h.judul}: ${h.kutipan}` : `- ${h.judul}`)),
+      adaKutipan
+        ? 'Angka ini belum tentu tepat dan bisa berubah. Tanyakan dulu ke vendor, penjual rumah, atau bank sebelum memutuskan.'
+        : 'Buka halamannya untuk melihat harga dan rinciannya.',
+    ].join('\n'),
+    sumber: saringDanDeduplikasiSumber(halamanLayak),
+  };
 }
 
 function denganBatasWaktu<T>(
@@ -302,7 +406,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
     return { text: teks, sumber };
   }
 
-  private async panggilTavily(kueri: string): Promise<ResponsTavily> {
+  private async panggilTavily(kueri: string, topik: TopikPencarianPasar): Promise<ResponsTavily> {
     if (this.pengujiTavily) {
       return this.pengujiTavily(kueri);
     }
@@ -331,15 +435,11 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
       answer?: string;
       results?: HalamanTavily[];
     };
-    const sumber = saringDanDeduplikasiSumber(
-      (json.results ?? []).map((r) => ({ judul: r.title, url: r.url })),
-      5,
-    );
-    const ringkasIsi = ringkasanTavily((json.answer ?? '').trim(), json.results ?? []);
-    if (!ringkasIsi) {
-      throw new Error('Tavily Search tidak mengembalikan ringkasan.');
+    const hasil = susunHasilTavily((json.answer ?? '').trim(), json.results ?? [], topik);
+    if (!hasil.answer) {
+      throw new Error('Tavily Search tidak mengembalikan ringkasan yang layak ditampilkan.');
     }
-    return { answer: ringkasIsi, sumber };
+    return hasil;
   }
 
   private bangunFallbackLokal(
@@ -499,7 +599,7 @@ ATURAN MUTLAK:
       // Tier 2: Tavily Search API (opsional)
       try {
         const kueriTavily = wilayah ? `${kueriBersih} ${wilayah} Indonesia` : `${kueriBersih} Indonesia`;
-        const hasilTavily = await this.panggilTavily(kueriTavily);
+        const hasilTavily = await this.panggilTavily(kueriTavily, topik);
         return {
           kueri: kueriBersih,
           topik,

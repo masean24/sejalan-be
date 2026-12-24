@@ -34,6 +34,7 @@ function buatAppUji(pencariPasar?: PencariPasarLive) {
 
 describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
@@ -41,7 +42,7 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
   const JAWABAN_INGGRIS =
     'The sources provide a range of prices for catering services in Depok, starting from Rp. 20,000 per person.';
 
-  async function cariLewatTavily(answer: string, results: Array<{ title: string; url: string; content: string }>) {
+  async function cariLewatTavily(answer: string, results: Array<{ title: string; url: string; content: string }>, topik: 'vendor_pesta' | 'bunga_kpr' = 'vendor_pesta') {
     vi.stubEnv('TAVILY_API_KEY', 'kunci-uji');
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ answer, results })));
     const pencari = new PencariPasarLive({
@@ -50,7 +51,7 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
         throw new Error('Kuota Gemini habis');
       },
     });
-    return pencari.cari({ kueri: 'harga katering pernikahan Kota Depok', topik: 'vendor_pesta' });
+    return pencari.cari({ kueri: 'harga katering pernikahan Kota Depok', topik });
   }
 
   it('jawaban Inggris diganti kutipan halaman sumber dengan angka apa adanya', async () => {
@@ -67,7 +68,7 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
     expect(hasil.sumber_mesin).toBe('tavily_search');
     expect(hasil.ringkasan).not.toMatch(/\b(the|sources|prices|from)\b/i);
     expect(hasil.ringkasan).toMatch(/^- Katering Depok: .*Rp 45\.000 per orang/m);
-    expect(hasil.ringkasan).toMatch(/^- Wedding Guide$/m);
+    expect(hasil.ringkasan).toMatch(/^- Wedding Guide: harga yang tertulis di halaman Rp20\.000$/m);
     expect(hasil.ringkasan).not.toContain('Tidak aman');
     expect(hasil.ringkasan).toContain('Angka ini belum tentu tepat dan bisa berubah');
     expect(hasil.sumber).toHaveLength(2);
@@ -79,6 +80,94 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
     ]);
     const barisHalaman = hasil.ringkasan.split('\n').find((baris) => baris.startsWith('- A'));
     expect(barisHalaman?.length).toBeLessThanOrEqual(170);
+  });
+
+  const halaman = (title: string, content: string, jalur: string) => ({ title, content, url: `https://contoh.test/${jalur}` });
+  const PROMO_MANDIRI = halaman(
+    'BI Rate Naik, Cek Suku Bunga KPR Terbaru BCA hingga BTN',
+    'Bank Mandiri Super promo \\- suku bunga fixed 4,55% 5 tahun dengan minimum tenor 15 tahun',
+    'mandiri',
+  );
+
+  it('promo lama tidak ditampilkan di ringkasan maupun sumber', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-24T05:00:00Z') });
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [
+      halaman('Simak Promo Bunga KPR Mulai 2,65% di Bulan Februari 2022 dari BCA', 'Bank ini menawarkan promo bunga KPR mulai 2,65%.', 'a'),
+      halaman('Promo Bunga KPR BCA Diperpanjang hingga 31 Desember 2025!', 'Bunga berjenjang dengan pilihan 3,58% untuk tahun pertama', 'b'),
+      halaman('Promo KPR spesial', 'Bunga 2,1% berlaku sampai 30 November 2026 untuk rumah baru', 'c'),
+      PROMO_MANDIRI,
+    ]);
+    expect(hasil.ringkasan).toContain('- BI Rate Naik, Cek Suku Bunga KPR Terbaru BCA hingga BTN: Bank Mandiri Super promo - suku bunga fixed 4,55%');
+    expect(hasil.ringkasan).not.toMatch(/2022|2025|2,1%/);
+    expect(hasil.sumber.map((s) => s.url)).toEqual(['https://contoh.test/mandiri']);
+  });
+
+  it('awal Januari halaman tahun sebelumnya masih dipakai, kecuali promonya sudah berakhir', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-01-03T05:00:00Z') });
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [
+      halaman('Harga Katering Depok 2026', 'Harga prasmanan mulai Rp 45.000 per orang', 'a'),
+      halaman('Promo Katering hingga 31 Desember 2026', 'Harga prasmanan mulai Rp 30.000 per orang', 'b'),
+    ]);
+    expect(hasil.sumber.map((s) => s.url)).toEqual(['https://contoh.test/a']);
+  });
+
+  it('ringkasan Indonesia yang isinya hanya tahun lampau tidak dipakai', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-24T05:00:00Z') });
+    const hasil = await cariLewatTavily('Promo bunga KPR BCA mulai 2,65% untuk tahun 2022 dan berlaku di semua cabang.', [PROMO_MANDIRI]);
+    expect(hasil.ringkasan).not.toContain('2022');
+    expect(hasil.ringkasan).toContain('4,55%');
+  });
+
+  it('semua halaman sudah lama memakai acuan lokal', async () => {
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [halaman('Harga katering 2019', 'Harga mulai Rp 20.000 per orang', 'a')]);
+    expect(hasil.sumber_mesin).toBe('katalog_terkurasi_lokal');
+  });
+
+  it.each([
+    ['daftar wilayah', 'Daftar Gedung Rekanan Wedding Planner Indonesia di Kota Bogor & Kabupaten Bogor (1000 Porsi paket priority) Bogor Bogor Tengah 01. Gedung Wanita'],
+    ['judul berderet', 'Menu Prasmanan Pernikahan Terbaik Harga 20 Ribuan di Rumah dan Gedung Jasa Catering Terbaik Paket Prasmanan Harga'],
+  ])('kutipan berantakan hanya ditampilkan judulnya: %s', async (_, isi) => {
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [halaman('Gedung Bogor', isi, 'a')]);
+    expect(hasil.ringkasan.split('\n')).toEqual([
+      'Ini yang ditemukan di internet:',
+      '- Gedung Bogor',
+      'Buka halamannya untuk melihat harga dan rinciannya.',
+    ]);
+  });
+
+  const DAFTAR_GEDUNG =
+    'Pariwisata Gedung Gedung Djembar Venue Gedung Kota Bogor Rp24.000.000 6% Hemat Rp1.500.000 15% Rumah Kebon Bogor Gedung Kab. Bogor Rp19.800.000 15% Rp16.800.000 Hemat';
+
+  it.each([
+    ['rentang tanpa angka diskon', DAFTAR_GEDUNG, 'Rp16.800.000 sampai Rp24.000.000'],
+    ['satu harga', 'Gedung Gedung Wanita Bogor Rp 22,5 juta Paket Lengkap', 'Rp22.500.000'],
+    ['harga di ujung yang mungkin terpotong diabaikan', 'Gedung Gedung Wanita Rp20.000.000 Gedung Kota Rp19.800', 'Rp20.000.000'],
+    ['harga satu digit', 'Gedung Gedung Wanita Rp5 juta Gedung Kota Rp 8 juta Bogor', 'Rp5.000.000 sampai Rp8.000.000'],
+    ['format ribuan dengan koma', 'Venue Venue Paket Menu Rp. 20,000 Paket Menu Rp. 45,000 Bogor', 'Rp20.000 sampai Rp45.000'],
+  ])('harga dari halaman yang kutipannya berantakan tetap ditampilkan: %s', async (_, isi, harga) => {
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [halaman('Gedung Bogor', isi, 'a')]);
+    const barisHalaman = hasil.ringkasan.split('\n')[1]?.replace(/\u00a0/g, '');
+    expect(barisHalaman).toBe(`- Gedung Bogor: harga yang tertulis di halaman ${harga}`);
+    expect(hasil.ringkasan).toContain('Angka ini belum tentu tepat');
+  });
+
+  it.each([
+    ['satuannya tercampur', 'Gedung Gedung Wanita Rp25.000.000 Katering Rp45.000 Bogor', 'vendor_pesta' as const],
+    ['topiknya bunga KPR', 'KPR KPR BCA Plafon Rp500.000.000 Bank', 'bunga_kpr' as const],
+  ])('harga tidak ditampilkan bila %s', async (_, isi, topik) => {
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [halaman('Halaman A', isi, 'a')], topik);
+    expect(hasil.ringkasan.split('\n')[1]).toBe('- Halaman A');
+  });
+
+  it('judul yang sama hanya ditampilkan sekali', async () => {
+    const isi = 'Sewa gedung pernikahan di Bogor untuk 500 tamu mulai Rp 25.000.000';
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [
+      halaman('Mantenbaru | Wedding Organizer', isi, 'a'),
+      halaman('mantenbaru |  Wedding Organizer ', isi, 'b'),
+      halaman('Gedung Lain', isi, 'c'),
+    ]);
+    expect(hasil.ringkasan.match(/mantenbaru/gi)).toHaveLength(1);
+    expect(hasil.sumber.map((s) => s.url)).toEqual(['https://contoh.test/a', 'https://contoh.test/c']);
   });
 
   it('jawaban yang sudah berbahasa Indonesia tidak diubah', async () => {
