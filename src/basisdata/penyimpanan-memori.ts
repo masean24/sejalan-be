@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { CatatanPencarianMemori } from './catatan-pencarian-memori.js';
 import { bacaCsvHarga } from './harga-csv.js';
 import type { AturanKprSubsidi, StatusNikah } from '../hitung/subsidi.js';
 import {
@@ -9,6 +10,7 @@ import {
   type StatusRencana,
 } from '../kontrak/umum.js';
 import type { ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
+import type { HasilPencarianPasarLive } from '../layanan/pencarian-pasar.js';
 import type {
   AntarmukaPenyimpanan,
   BarisPenawaran,
@@ -113,6 +115,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
   private penawaranMap = new Map<string, BarisPenawaran>();
   private riwayatMap = new Map<string, BarisRiwayatAgen[]>();
   private kuotaMap = new Map<string, Record<JenisKuota, number>>();
+  private readonly catatanPencarian = new CatatanPencarianMemori();
   private tautanHashMap = new Map<
     string,
     { rencana_id: string; pihak_id: string; nama: string; berlaku_sampai: string }
@@ -814,6 +817,18 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     sekarang[jenis] += 1;
     this.kuotaMap.set(kunci, sekarang);
     return { terpakai: sekarang[jenis], batas: batasMaksimal };
+  }
+
+  async ambilHasilPencarian(kunci: string, sejak: Date): Promise<HasilPencarianPasarLive | null> {
+    return this.catatanPencarian.ambil(kunci, sejak);
+  }
+
+  async pesanJatahPencarian(kunci: string, batasHarian: number): Promise<string | null> {
+    return this.catatanPencarian.pesan(kunci, batasHarian);
+  }
+
+  async simpanHasilPencarian(id: string, hasil: HasilPencarianPasarLive): Promise<void> {
+    this.catatanPencarian.simpan(id, hasil);
   }
 
   async buatPihakTautanKeluarga(

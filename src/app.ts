@@ -40,7 +40,7 @@ import {
 } from './kontrak/api.js';
 import { GalatAplikasi, uuidSchema } from './kontrak/umum.js';
 import { cekStatusResend, verifikasiRahasiaWebhookEmail } from './layanan/email-resend.js';
-import { LayananSejalan } from './layanan/inti.js';
+import { BATAS_PENCARIAN_HARIAN, LayananSejalan } from './layanan/inti.js';
 import type { AntarmukaPencariPasar } from './layanan/pencarian-pasar.js';
 import type { AntarmukaPenyimpanan, KonteksAkses } from './layanan/penyimpanan.js';
 import { bacaJsonValid, parseDenganSkema, sukses } from './rute/bantu.js';
@@ -158,7 +158,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   // Pencarian referensi pasar hybrid (Gemini Search Grounding -> Tavily -> Fallback katalog & bunga KPR 2026)
   app.get('/api/referensi/cari', async (c) => {
     const query = parseDenganSkema(c.req.query(), queryReferensiPasarSchema);
-    const hasil = await layanan.cariReferensiPasarLive(query);
+    const hasil = await layanan.cariReferensiPasarLive(query, BATAS_PENCARIAN_HARIAN.tanpa_login);
     return sukses(c, hasil);
   });
 

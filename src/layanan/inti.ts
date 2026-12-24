@@ -53,6 +53,7 @@ import {
 } from './ekstraktor-biaya.js';
 import {
   PencariPasarLive,
+  sanitasiKueriPublik,
   type AntarmukaPencariPasar,
   type HasilPencarianPasarLive,
   type TopikPencarianPasar,
@@ -74,6 +75,18 @@ export const BATAS_KUOTA_HARIAN = {
   pesan_terkirim: 10,
   atur_ulang: 20,
 } as const;
+
+/**
+ * Jatah pencarian web per hari untuk seluruh aplikasi, bukan per pengguna, karena siapa pun bisa
+ * membuat sesi anonim baru. Pencarian tanpa login dibatasi lebih rendah supaya agen tetap kebagian.
+ */
+export const BATAS_PENCARIAN_HARIAN = {
+  tanpa_login: 20,
+  semua: 30,
+} as const;
+
+/** Pencarian yang sama dalam rentang ini memakai hasil yang sudah ada. */
+const UMUR_HASIL_PENCARIAN_MS = 6 * 60 * 60 * 1000;
 
 /**
  * Menurunkan 3 opsi jumlah tamu secara dinamis dari `targetTamu` kustom pengguna.
@@ -685,12 +698,47 @@ export class LayananSejalan {
     };
   }
 
-  async cariReferensiPasarLive(input: {
-    kueri: string;
-    topik?: TopikPencarianPasar;
-    wilayah?: string;
-  }): Promise<HasilPencarianPasarLive> {
-    return this.pencariPasar.cari(input);
+  async cariReferensiPasarLive(
+    input: {
+      kueri: string;
+      topik?: TopikPencarianPasar;
+      wilayah?: string;
+    },
+    batasHarian: number = BATAS_PENCARIAN_HARIAN.semua,
+  ): Promise<HasilPencarianPasarLive> {
+    const kueriBersih = sanitasiKueriPublik(input.kueri);
+    const terlaluPendekUntukWeb = kueriBersih.length < 3;
+    if (terlaluPendekUntukWeb) return this.pencariPasar.cari(input);
+
+    const kunci = [input.topik ?? 'umum', input.wilayah?.trim() ?? '', kueriBersih]
+      .join('|')
+      .toLowerCase();
+    const sejak = new Date(Date.now() - UMUR_HASIL_PENCARIAN_MS);
+    const tersimpan = await this.penyimpanan.ambilHasilPencarian(kunci, sejak);
+    if (tersimpan) return tersimpan;
+
+    const jatahId = await this.penyimpanan.pesanJatahPencarian(kunci, batasHarian);
+    if (jatahId === null) {
+      return this.pencariPasar.cari({ ...input, hanyaKatalogLokal: true });
+    }
+
+    const hasil = await this.pencariPasar.cari(input);
+    if (!hasil.mode_cadangan) {
+      await this.penyimpanan.simpanHasilPencarian(jatahId, hasil);
+    }
+    return hasil;
+  }
+
+  /** Memakai satu jatah AI harian. Mengembalikan false bila jatahnya habis. */
+  private async pakaiJatahAi(pemilik: string): Promise<boolean> {
+    try {
+      await this.penyimpanan.pakaiKuotaHarian(pemilik, 'panggilan_ai', BATAS_KUOTA_HARIAN.panggilan_ai);
+      return true;
+    } catch (galat) {
+      const jatahHabis = galat instanceof GalatAplikasi && galat.kode === 'BATAS_PEMAKAIAN';
+      if (jatahHabis) return false;
+      throw galat;
+    }
   }
 
   /**
@@ -1506,7 +1554,8 @@ export class LayananSejalan {
     });
 
     const mulai = Date.now();
-    const hasilEkstrak = this.llm
+    // Jatah AI habis: penawaran tetap dibaca, tetapi memakai pembaca tanpa AI
+    const hasilEkstrak = this.llm && (await this.pakaiJatahAi(akses.userId))
       ? await this.llm.ekstrakPenawaran(input.isi_chat_penawaran, jumlahTamu)
       : (() => {
           const det = ekstrakBiayaDeterministik(input.isi_chat_penawaran, jumlahTamu);

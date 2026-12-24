@@ -1,3 +1,4 @@
+import type { HasilPencarianPasarLive } from './pencarian-pasar.js';
 import type {
   ArahPesan,
   JenisKpr,
@@ -359,6 +360,14 @@ export interface AntarmukaPenyimpanan {
     jenis: JenisKuota,
     batasMaksimal: number,
   ): Promise<{ terpakai: number; batas: number }>;
+
+  /** Hasil pencarian pasar yang sama sejak waktu tertentu, atau null bila belum ada. */
+  ambilHasilPencarian(kunci: string, sejak: Date): Promise<HasilPencarianPasarLive | null>;
+
+  /** Memesan satu jatah pencarian web hari ini untuk seluruh aplikasi. Null bila jatahnya habis. */
+  pesanJatahPencarian(kunci: string, batasHarian: number): Promise<string | null>;
+
+  simpanHasilPencarian(id: string, hasil: HasilPencarianPasarLive): Promise<void>;
 
   buatPihakTautanKeluarga(
     akses: KonteksAkses,

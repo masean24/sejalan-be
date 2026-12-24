@@ -40,11 +40,21 @@ Tabel `pemakaian` menghitung per pengunjung per hari. Angka awal, ubah setelah m
 
 | Hal | Batas awal |
 | --- | --- |
-| Langkah agen | 40 per hari |
+| Langkah agen, tanya agen, dan tempel penawaran vendor (dihitung bersama) | 40 per hari |
 | Pesan terkirim | 10 per hari |
 | Atur ulang demo | 20 per hari |
 
-Saat batas tercapai, kembalikan `BATAS_PEMAKAIAN`. Hitungan pesta dan KPR tetap berjalan karena tidak memakai AI.
+Saat batas tercapai, kembalikan `BATAS_PEMAKAIAN`. Hitungan pesta dan KPR tetap berjalan karena tidak memakai AI. Tempel penawaran vendor juga tetap berjalan, tetapi memakai pembaca tanpa AI (`mode_cadangan: true`).
+
+Pencarian web (`GET /api/referensi/cari` dan alat agen) dibatasi untuk seluruh aplikasi lewat tabel `catatan_pencarian`, karena bisa dipakai tanpa login:
+
+| Hal | Batas awal |
+| --- | --- |
+| Semua pencarian web | 30 per hari |
+| Bagian yang boleh dipakai tanpa login | 20 per hari |
+| Pencarian yang sama | Memakai hasil yang tersimpan selama 6 jam, tidak mengurangi jatah |
+
+Saat jatahnya habis, hasil diambil dari katalog lokal (`mode_cadangan: true`). Bila tabelnya belum ada, batas dihitung di memori tiap server, jadi lebih longgar.
 
 ## Mode demo
 

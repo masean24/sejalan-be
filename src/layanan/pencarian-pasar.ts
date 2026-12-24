@@ -32,6 +32,8 @@ export interface AntarmukaPencariPasar {
     kueri: string;
     topik?: TopikPencarianPasar;
     wilayah?: string;
+    /** Lewati pencarian web dan langsung pakai katalog lokal, mis. saat jatah harian habis. */
+    hanyaKatalogLokal?: boolean;
   }): Promise<HasilPencarianPasarLive>;
 }
 
@@ -664,6 +666,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
     kueri: string;
     topik?: TopikPencarianPasar;
     wilayah?: string;
+    hanyaKatalogLokal?: boolean;
   }): Promise<HasilPencarianPasarLive> {
     const tanggal = new Date().toISOString().slice(0, 10);
     const kueriBersih = sanitasiKueriPublik(input.kueri);
@@ -684,7 +687,7 @@ ATURAN MUTLAK:
 4. Akhiri dengan catatan singkat bahwa angka ini adalah referensi awal untuk disimulasikan kembali di Sejalan.
 5. JANGAN memakai atau menyebut ${DOMAIN_DIKECUALIKAN.join(', ')}. Tambahkan ${DOMAIN_DIKECUALIKAN.map((d) => `-site:${d}`).join(' ')} di setiap pencarian.`;
 
-    if (this.aktifkanLive) {
+    if (this.aktifkanLive && !input.hanyaKatalogLokal) {
       // Tier 1: Gemini Google Search Grounding
       try {
         const hasilGemini = await this.panggilGeminiSearch(promptGrounding);

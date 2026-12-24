@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { awalHariIni, CatatanPencarianMemori } from './catatan-pencarian-memori.js';
 import { bacaCsvHarga, type BarisHarga } from './harga-csv.js';
 import type { AturanKprSubsidi, StatusNikah } from '../hitung/subsidi.js';
 import {
@@ -12,6 +13,7 @@ import {
   type StatusRencana,
 } from '../kontrak/umum.js';
 import type { ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
+import type { HasilPencarianPasarLive } from '../layanan/pencarian-pasar.js';
 import type {
   AntarmukaPenyimpanan,
   BarisPenawaran,
@@ -58,6 +60,9 @@ function petakanGalatPostgres(pesan: string): GalatAplikasi {
  * (batas_rahasia tersaring server, RPC atomik, riwayat_agen, pemakaian, dan tautan keluarga).
  */
 export class PenyimpananSupabase implements AntarmukaPenyimpanan {
+  /** Dipakai bila tabel `catatan_pencarian` belum dimigrasi atau sedang tidak terjangkau. */
+  private readonly catatanPencarianCadangan = new CatatanPencarianMemori();
+
   private klienUntuk(akses: KonteksAkses): SupabaseClient {
     if (akses.tokenAkses) {
       return buatKlienPengguna(akses.tokenAkses);
@@ -1190,6 +1195,49 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     }
 
     return { terpakai: baru, batas: batasMaksimal };
+  }
+
+  async ambilHasilPencarian(kunci: string, sejak: Date): Promise<HasilPencarianPasarLive | null> {
+    const { data, error } = await buatKlienAdmin()
+      .from('catatan_pencarian')
+      .select('hasil')
+      .eq('kunci', kunci)
+      .not('hasil', 'is', null)
+      .gte('dibuat', sejak.toISOString())
+      .order('dibuat', { ascending: false })
+      .limit(1);
+    if (error) return this.catatanPencarianCadangan.ambil(kunci, sejak);
+    return (data?.[0]?.hasil as HasilPencarianPasarLive | undefined) ?? null;
+  }
+
+  /**
+   * Catatan ditulis dulu, baru dihitung. Dengan urutan ini, banyak permintaan yang datang
+   * bersamaan tidak bisa bersama-sama melewati batas.
+   */
+  async pesanJatahPencarian(kunci: string, batasHarian: number): Promise<string | null> {
+    const admin = buatKlienAdmin();
+    const { data: catatan, error: galatTulis } = await admin
+      .from('catatan_pencarian')
+      .insert({ kunci })
+      .select('id')
+      .single();
+    if (galatTulis || !catatan) return this.catatanPencarianCadangan.pesan(kunci, batasHarian);
+
+    const { count, error: galatHitung } = await admin
+      .from('catatan_pencarian')
+      .select('id', { count: 'exact', head: true })
+      .gte('dibuat', awalHariIni().toISOString());
+    const jatahTersedia = !galatHitung && count !== null && count <= batasHarian;
+    if (jatahTersedia) return catatan.id as string;
+
+    await admin.from('catatan_pencarian').delete().eq('id', catatan.id);
+    return null;
+  }
+
+  async simpanHasilPencarian(id: string, hasil: HasilPencarianPasarLive): Promise<void> {
+    if (this.catatanPencarianCadangan.simpan(id, hasil)) return;
+    // Gagal menyimpan hanya berarti pencarian berikutnya tidak bisa memakai ulang hasil ini
+    await buatKlienAdmin().from('catatan_pencarian').update({ hasil }).eq('id', id);
   }
 
   async buatPihakTautanKeluarga(
