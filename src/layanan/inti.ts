@@ -51,8 +51,10 @@ import {
   adalahBiayaPokok,
   ekstrakBiayaDeterministik,
   validasiBiayaTerhadapKutipan,
+  vendorMenyatakanPenuh,
   type ButirBiayaTerbongkar,
 } from './ekstraktor-biaya.js';
+import { balasanYangDihitung, gabungkanBacaan } from './gabungan-balasan.js';
 import {
   PencariPasarLive,
   sanitasiKueriPublik,
@@ -918,10 +920,10 @@ export class LayananSejalan {
       nada?: 'sopan_tegas' | 'hemat_maksimal' | 'minta_rincian';
     } = {},
   ) {
-    const daftar = await this.penyimpanan.ambilDaftarPenawaran(akses, rencanaId);
+    const daftar = await this.ambilDaftarPenawaran(akses, rencanaId);
     const target = opsi.penawaran_id
       ? daftar.find((p) => p.id === opsi.penawaran_id)
-      : daftar[0];
+      : daftar.find((p) => p.dihitung);
 
     if (!target) {
       return {
@@ -932,9 +934,17 @@ export class LayananSejalan {
       };
     }
 
-    const deteksiLokal = ekstrakBiayaDeterministik(target.isi_asli, 300);
+    // Balasan yang sedang dihitung dinilai bersama balasan lain dari vendor yang sama
+    const dinilai = target.dihitung ? daftar.filter((p) => p.dihitung) : [target];
+    const deteksi = dinilai.map((p) => ekstrakBiayaDeterministik(p.isi_asli, 300));
+    const deteksiLokal = {
+      terdeteksiInjeksi: deteksi.some((d) => d.terdeteksiInjeksi),
+      vendorPenuh: gabungkanBacaan(
+        dinilai.map((p, i) => ({ biaya: p.biaya, vendorPenuh: deteksi[i]?.vendorPenuh ?? false })),
+      ).vendorPenuh,
+    };
     const skor = hitungSkorTransparansiVendor({
-      biaya: target.biaya,
+      biaya: dinilai.flatMap((p) => p.biaya.filter((b) => !b.digantikan)),
       terdeteksiInjeksi: deteksiLokal.terdeteksiInjeksi,
       vendorPenuh: deteksiLokal.vendorPenuh,
     });
@@ -990,7 +1000,7 @@ export class LayananSejalan {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
     }
     const bersih = tampilanUntuk(rencana, null);
-    const penawaran = await this.penyimpanan.ambilDaftarPenawaran(akses, rencanaId);
+    const penawaran = await this.ambilDaftarPenawaran(akses, rencanaId);
     const calonA = bersih.pihak.find((p) => p.peran === 'calon_a');
     const calonB = bersih.pihak.find((p) => p.peran === 'calon_b');
 
@@ -1012,7 +1022,7 @@ export class LayananSejalan {
         vendor_nama: p.vendor_nama,
         kategori: p.kategori,
         sumber: p.sumber,
-        biaya: p.biaya,
+        biaya: p.biaya.filter((b) => !b.digantikan),
       })),
       persetujuan_versi_terkini: persetujuanVersiIni,
       catatan_privasi:
@@ -1780,8 +1790,33 @@ export class LayananSejalan {
     };
   }
 
+  /**
+   * Semua penawaran, dari yang terbaru. `dihitung` menandai balasan yang masuk ke biaya sebenarnya, dan
+   * `digantikan` menandai biaya yang angkanya sudah diganti vendor di balasan yang lebih baru.
+   */
   async ambilDaftarPenawaran(akses: KonteksAkses, rencanaId: string) {
-    return this.penyimpanan.ambilDaftarPenawaran(akses, rencanaId);
+    const daftar = await this.penyimpanan.ambilDaftarPenawaran(akses, rencanaId);
+    // Satu balasan pasti dihitung, jadi rencana lengkapnya tidak perlu dibaca lagi
+    const rencana =
+      daftar.length > 1 ? await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId) : null;
+    const dihitung = balasanYangDihitung(
+      daftar,
+      (rencana?.pesan_vendor ?? []) as unknown as BarisPesanVendor[],
+    );
+    const idDihitung = new Set(dihitung.map((p) => p.id));
+    const idBerlaku = new Set(
+      gabungkanBacaan(
+        dihitung.map((p) => ({ biaya: p.biaya, vendorPenuh: vendorMenyatakanPenuh(p.isi_asli) })),
+      ).biaya.map((b) => b.id),
+    );
+    return daftar.map((p) => {
+      const ikut = idDihitung.has(p.id);
+      return {
+        ...p,
+        dihitung: ikut,
+        biaya: p.biaya.map((b) => ({ ...b, digantikan: ikut && !idBerlaku.has(b.id) })),
+      };
+    });
   }
 
   async simpanBiaya(

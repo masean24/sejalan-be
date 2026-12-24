@@ -320,6 +320,13 @@ const JENIS_BIAYA_POKOK = new Set([
   'rias_pengantin',
 ]);
 
+/** Persen pajak atau layanan yang tertulis di kutipan, misalnya 11 untuk "pajak 11%". Null bila bukan persentase. */
+export function persenPajakDiKutipan(item: Pick<ButirBiayaTerbongkar, 'jenis' | 'kutipan'>): number | null {
+  if (!POLA_PAJAK_LAYANAN.test(`${item.jenis} ${item.kutipan}`)) return null;
+  const persen = item.kutipan.match(/(\d{1,2})\s*%/)?.[1];
+  return persen ? Number(persen) : null;
+}
+
 export function adalahBiayaPokok(jenis: string): boolean {
   return JENIS_BIAYA_POKOK.has(jenis.toLowerCase());
 }

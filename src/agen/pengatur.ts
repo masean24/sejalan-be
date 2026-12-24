@@ -28,17 +28,20 @@ import { formatRupiah, GalatAplikasi, type StatusData, type StatusRencana } from
 import { judulSumberRumah } from '../basisdata/rumah-csv.js';
 import {
   adalahBiayaPokok,
+  ekstrakBiayaDeterministik,
   nominalDalamTeks,
   nominalDitulisPengguna,
+  persenPajakDiKutipan,
   persenDitulisPengguna,
   tahunDitulisPengguna,
   type ButirBiayaTerbongkar,
 } from '../layanan/ekstraktor-biaya.js';
+import { gabungkanBacaan } from '../layanan/gabungan-balasan.js';
 import type { LayananSejalan } from '../layanan/inti.js';
 import type { SumberReferensiPasar } from '../layanan/pencarian-pasar.js';
-import type { KonteksAkses } from '../layanan/penyimpanan.js';
+import type { BarisPenawaran, KonteksAkses } from '../layanan/penyimpanan.js';
 import { saringObjekSensitif, type RencanaLengkapInternal } from '../layanan/privasi.js';
-import { PenyediaLlmGanda, type KlienLlmAbstrak } from './penyedia-llm.js';
+import { PenyediaLlmGanda, type HasilEkstraksiLlm, type KlienLlmAbstrak } from './penyedia-llm.js';
 
 export type NamaSubAgen = 'penjaga_hunian' | 'mediator_pasangan' | 'auditor_vendor';
 
@@ -202,8 +205,7 @@ export interface HasilTanyaKopilot {
 }
 
 function klasifikasiBiayaTambahan(
-  biaya: ButirBiayaTerbongkar[],
-  isiAsli: string,
+  biaya: Array<ButirBiayaTerbongkar & { isi_asli: string }>,
 ): {
   persenPajakBp: number;
   biayaTetapTambahan: number;
@@ -228,7 +230,7 @@ function klasifikasiBiayaTambahan(
     } else if (/(pajak|layanan)/i.test(jenis)) {
       const cocokPersen =
         item.kutipan.match(/(\d{1,2})\s*%/) ??
-        isiAsli.match(/(?:pajak|layanan)[^.\n]{0,25}(\d{1,2})\s*%/i);
+        item.isi_asli.match(/(?:pajak|layanan)[^.\n]{0,25}(\d{1,2})\s*%/i);
       if (cocokPersen?.[1]) {
         persenPajakBp += Number(cocokPersen[1]) * 100;
       } else {
@@ -571,6 +573,41 @@ export class PengaturAgenSejalan {
     private readonly layanan: LayananSejalan,
     private readonly llm: KlienLlmAbstrak = new PenyediaLlmGanda(),
   ) {}
+
+  /**
+   * Membaca biaya di satu balasan vendor dan menyimpannya. Balasan lama yang biayanya sudah tersimpan
+   * tidak dibaca ulang, supaya jatah AI tidak terpakai lagi.
+   */
+  private async bacaBalasan(
+    akses: KonteksAkses,
+    balasan: BarisPenawaran,
+    terbaru: boolean,
+    jumlahTamu: number,
+    hargaPerTamu: number,
+  ) {
+    const beriAsal = <B extends ButirBiayaTerbongkar>(biaya: B[]) =>
+      biaya.map((b) => ({ ...b, isi_asli: balasan.isi_asli }));
+    if (!terbaru && balasan.biaya.length > 0) {
+      const lokal = ekstrakBiayaDeterministik(balasan.isi_asli, jumlahTamu);
+      return {
+        biaya: beriAsal(balasan.biaya),
+        vendorPenuh: lokal.vendorPenuh,
+        terdeteksiInjeksi: lokal.terdeteksiInjeksi,
+        penyediaDipakai: 'cadangan_deterministik' as HasilEkstraksiLlm['penyediaDipakai'],
+        modeCadangan: false,
+      };
+    }
+    const hasil = await this.llm.ekstrakPenawaran(balasan.isi_asli, jumlahTamu);
+    // "Belum termasuk pajak 11%" tanpa harga di balasan yang sama tetap biaya, dihitung dari harga di rencana
+    const biaya = hasil.biaya.map((b) => {
+      const persen = b.nilai === null ? persenPajakDiKutipan(b) : null;
+      if (persen === null) return b;
+      return { ...b, nilai: hitungPersenBasisPoin(jumlahTamu * hargaPerTamu, persen * 100) };
+    });
+    const tersimpan =
+      biaya.length > 0 ? await this.layanan.simpanBiaya(akses, balasan.id, biaya) : [];
+    return { ...hasil, biaya: beriAsal(tersimpan) };
+  }
 
   /** Menjalankan AI, lalu membuang kalimat berisi rupiah yang tidak berasal dari data rencana, pertanyaan, atau hasil alat. */
   private async jalankanLoopTepercaya(
@@ -1526,8 +1563,10 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
 
     // 5. MEMERIKSA_BIAYA -> Auditor Red-Team + Perisai Injeksi + Multi-Iteration Self-Correction Loop (maks 3x) -> MENUNGGU_KUNCI
     if (statusAwal === 'MEMERIKSA_BIAYA') {
-      const daftarPenawaran = await this.layanan.ambilDaftarPenawaran(akses, rencanaId);
-      const penawaranTerbaru = daftarPenawaran[0];
+      const daftarBalasan = (
+        await this.layanan.ambilDaftarPenawaran(akses, rencanaId)
+      ).filter((p) => p.dihitung);
+      const penawaranTerbaru = daftarBalasan[0];
       if (!penawaranTerbaru) {
         throw new GalatAplikasi(
           'TIDAK_DITEMUKAN',
@@ -1548,7 +1587,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
         tipe: 'pikiran_agen',
         data: {
           agen: 'auditor_vendor',
-          pesan: `Memindai balasan ${penawaranTerbaru.vendor_nama} sebagai data mentah (memeriksa biaya tersembunyi, klausul menggantung, & indikasi prompt injection).`,
+          pesan: `Memindai ${daftarBalasan.length > 1 ? `${daftarBalasan.length} balasan` : 'balasan'} ${penawaranTerbaru.vendor_nama} sebagai data mentah (memeriksa biaya tersembunyi, klausul menggantung, & indikasi prompt injection).`,
         },
       });
 
@@ -1557,20 +1596,29 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
         'Membaca teks mentah balasan vendor sebagai data (anti perintah injeksi)',
         'baca_penawaran',
         { penawaran_id: penawaranTerbaru.id },
-        { panjang_teks: penawaranTerbaru.isi_asli.length, sumber: penawaranTerbaru.sumber },
+        {
+          panjang_teks: daftarBalasan.reduce((n, p) => n + p.isi_asli.length, 0),
+          jumlah_balasan: daftarBalasan.length,
+          sumber: penawaranTerbaru.sumber,
+        },
         Date.now() - t1,
         'orkestrator_deterministik',
       );
 
       const t2 = Date.now();
-      const hasilEkstrak = await this.llm.ekstrakPenawaran(
-        penawaranTerbaru.isi_asli,
-        targetTamu,
+      const bacaan = await Promise.all(
+        daftarBalasan.map((balasan, i) =>
+          this.bacaBalasan(akses, balasan, i === 0, targetTamu, rencana.harga_per_tamu),
+        ),
       );
-      const biayaTersimpan =
-        hasilEkstrak.biaya.length > 0
-          ? await this.layanan.simpanBiaya(akses, penawaranTerbaru.id, hasilEkstrak.biaya)
-          : [];
+      const gabungan = gabungkanBacaan(bacaan);
+      const biayaTersimpan = gabungan.biaya;
+      const hasilEkstrak = {
+        vendorPenuh: gabungan.vendorPenuh,
+        terdeteksiInjeksi: bacaan.some((b) => b.terdeteksiInjeksi),
+        penyediaDipakai: bacaan[0]?.penyediaDipakai ?? 'cadangan_deterministik',
+        modeCadangan: bacaan.some((b) => b.modeCadangan),
+      };
       await catat(
         'Memvalidasi kutipan asli dan menyimpan rincian biaya terbongkar',
         'simpan_biaya',
@@ -1607,10 +1655,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
         nada: 'sopan_tegas',
       });
 
-      const klasifikasi = klasifikasiBiayaTambahan(
-        biayaTersimpan,
-        penawaranTerbaru.isi_asli,
-      );
+      const klasifikasi = klasifikasiBiayaTambahan(biayaTersimpan);
 
       await kirimAcara({
         tipe: 'sub_agen',
@@ -1872,7 +1917,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
         dewan_agen: dewanAgen,
         aksi_disarankan: aksiDisarankan,
         data: {
-          biaya_terbongkar: biayaTersimpan,
+          biaya_terbongkar: biayaTersimpan.map(({ isi_asli: _asal, ...b }) => b),
           biaya_tambahan_rupiah: klasifikasi.totalTambahanPenuh,
           susun_ulang_ke: susunUlangKe,
           opsi_rekomendasi: rekomendasiAman ?? null,
