@@ -16,6 +16,12 @@ export interface BarisHarga {
   catatan: string;
 }
 
+/** Nama vendor dan harga perkiraan tidak berasal dari halaman yang ditautkan, jadi judul tautannya tidak boleh mengklaim begitu. */
+export function judulSumberHarga(harga: Pick<BarisHarga, 'kota_kab' | 'kategori' | 'status'>): string {
+  const judul = `${harga.kota_kab} — Acuan ${harga.kategori}`;
+  return harga.status === 'terverifikasi' ? judul : `${judul} (rujukan umum, harga adalah perkiraan)`;
+}
+
 function cariJalurCsvHarga(): string {
   const kandidatCwd = resolve(process.cwd(), 'data/harga/harga.csv');
   if (existsSync(kandidatCwd)) return kandidatCwd;

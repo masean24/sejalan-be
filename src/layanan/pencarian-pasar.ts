@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 import { bacaEnv } from '../basisdata/env.js';
-import { bacaCsvHarga } from '../basisdata/harga-csv.js';
+import { bacaCsvHarga, judulSumberHarga } from '../basisdata/harga-csv.js';
 import { bacaKatalogRumah, judulSumberRumah } from '../basisdata/rumah-csv.js';
 import { formatRupiah } from '../kontrak/umum.js';
 
@@ -342,12 +342,13 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
           `Kisaran acuan vendor pernikahan${wilayahCocok ? ` di ${wilayahCocok}` : ' Jabodetabek'} dari dataset terkurasi:`,
         );
       }
+      kalimat.push('Nama vendor di bawah ini hanya contoh dan harganya perkiraan, bukan penawaran dari vendor sungguhan.');
       for (const s of sampel) {
         kalimat.push(
-          `- ${s.nama_item.replace(/\s*\(Contoh\)/i, '')} (${s.kategori}): ${formatRupiah(s.harga_min)}–${formatRupiah(s.harga_maks)} ${s.satuan.replaceAll('_', ' ')}.`,
+          `- ${s.nama_item} (${s.kategori}): ${formatRupiah(s.harga_min)}–${formatRupiah(s.harga_maks)} ${s.satuan.replaceAll('_', ' ')}.`,
         );
         kandidatSumber.push({
-          judul: `${s.kota_kab} — Acuan ${s.kategori}`,
+          judul: judulSumberHarga(s),
           url: s.sumber_url,
         });
       }

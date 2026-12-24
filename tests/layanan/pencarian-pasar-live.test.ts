@@ -159,6 +159,29 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     expect(hasil.ringkasan).toContain('BTN');
   });
 
+  it.each(['vendor gedung pernikahan di Kab. Bogor', 'harga katering pernikahan'])(
+    'acuan vendor cadangan tetap menandai nama contoh dan harga perkiraan: %s',
+    async (kueri) => {
+      const pencari = new PencariPasarLive({
+        aktifkanLive: true,
+        pengujiGeminiSearch: async () => {
+          throw new Error('Gemini offline');
+        },
+        pengujiTavily: async () => {
+          throw new Error('Tavily offline');
+        },
+      });
+      const hasil = await pencari.cari({ kueri, topik: 'vendor_pesta' });
+      const barisVendor = hasil.ringkasan.split('\n').filter((baris) => baris.startsWith('- '));
+
+      expect(barisVendor.length).toBeGreaterThan(0);
+      for (const baris of barisVendor) expect(baris).toContain('(Contoh)');
+      expect(hasil.ringkasan).toContain('bukan penawaran dari vendor sungguhan');
+      expect(hasil.sumber.length).toBeGreaterThan(0);
+      for (const sumber of hasil.sumber) expect(sumber.judul).toContain('harga adalah perkiraan');
+    },
+  );
+
   it('GET /api/referensi/cari (publik) & Ko-Pilot memanggil cari_referensi_pasar_live tanpa membocorkan batas_rahasia', async () => {
     const pencari = new PencariPasarLive({
       aktifkanLive: true,
