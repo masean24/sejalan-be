@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PenyediaLlmGanda } from '../../src/agen/penyedia-llm.js';
 import { buatAplikasi } from '../../src/app.js';
 import { bacaCsvHarga } from '../../src/basisdata/harga-csv.js';
@@ -31,6 +31,68 @@ function buatAppUji(pencariPasar?: PencariPasarLive) {
   });
   return { app, penyimpanan };
 }
+
+describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  const JAWABAN_INGGRIS =
+    'The sources provide a range of prices for catering services in Depok, starting from Rp. 20,000 per person.';
+
+  async function cariLewatTavily(answer: string, results: Array<{ title: string; url: string; content: string }>) {
+    vi.stubEnv('TAVILY_API_KEY', 'kunci-uji');
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ answer, results })));
+    const pencari = new PencariPasarLive({
+      aktifkanLive: true,
+      pengujiGeminiSearch: async () => {
+        throw new Error('Kuota Gemini habis');
+      },
+    });
+    return pencari.cari({ kueri: 'harga katering pernikahan Kota Depok', topik: 'vendor_pesta' });
+  }
+
+  it('jawaban Inggris diganti kutipan halaman sumber dengan angka apa adanya', async () => {
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [
+      {
+        title: 'Katering Depok',
+        url: 'https://contoh.test/a',
+        content: `## Paket\n${'Kami melayani acara keluarga di Depok. '.repeat(5)}Harga prasmanan mulai **Rp 45.000** per orang untuk 300 tamu.`,
+      },
+      { title: 'Wedding Guide', url: 'https://contoh.test/b', content: 'The best prices for weddings are from Rp 20,000 per person.' },
+      { title: 'Tidak aman', url: 'http://contoh.test/c', content: 'Harga mulai Rp 1.000 per orang.' },
+    ]);
+
+    expect(hasil.sumber_mesin).toBe('tavily_search');
+    expect(hasil.ringkasan).not.toMatch(/\b(the|sources|prices|from)\b/i);
+    expect(hasil.ringkasan).toMatch(/^- Katering Depok: .*Rp 45\.000 per orang/m);
+    expect(hasil.ringkasan).toMatch(/^- Wedding Guide$/m);
+    expect(hasil.ringkasan).not.toContain('Tidak aman');
+    expect(hasil.ringkasan).toContain('Angka ini belum tentu tepat dan bisa berubah');
+    expect(hasil.sumber).toHaveLength(2);
+  });
+
+  it('kutipan tetap pendek walau diawali teks panjang tanpa spasi', async () => {
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [
+      { title: 'A', url: 'https://contoh.test/a', content: `${'x'.repeat(400)} harga mulai dari sini` },
+    ]);
+    const barisHalaman = hasil.ringkasan.split('\n').find((baris) => baris.startsWith('- A'));
+    expect(barisHalaman?.length).toBeLessThanOrEqual(170);
+  });
+
+  it('jawaban yang sudah berbahasa Indonesia tidak diubah', async () => {
+    const jawaban = 'Harga rumah tipe 36 di Bandung berkisar antara Rp145 juta sampai Rp610 juta menurut Inti Property.';
+    const hasil = await cariLewatTavily(jawaban, [{ title: 'A', url: 'https://contoh.test/a', content: 'x' }]);
+    expect(hasil.ringkasan).toBe(jawaban);
+  });
+
+  it('jawaban Inggris tanpa halaman sumber memakai acuan lokal berbahasa Indonesia', async () => {
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, []);
+    expect(hasil.sumber_mesin).toBe('katalog_terkurasi_lokal');
+    expect(hasil.ringkasan).not.toContain('The sources');
+  });
+});
 
 describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
   it('seluruh 34 baris katalog-rumah.csv memiliki sumber_url https valid & 3 FLPP terverifikasi', () => {

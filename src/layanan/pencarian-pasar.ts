@@ -133,6 +133,55 @@ function saringDanDeduplikasiSumber(
   return hasil;
 }
 
+const POLA_KATA_INGGRIS = /\b(the|and|of|for|with|from|is|are|to|in|these|this|which|per person|sources?|prices?)\b/gi;
+const POLA_KATA_INDONESIA = /\b(yang|dan|di|untuk|dengan|dari|adalah|ini|ke|atau|mulai|harga|sekitar|per orang|sampai|hingga)\b/gi;
+
+function berbahasaInggris(teks: string): boolean {
+  const jumlahKataInggris = teks.match(POLA_KATA_INGGRIS)?.length ?? 0;
+  const jumlahKataIndonesia = teks.match(POLA_KATA_INDONESIA)?.length ?? 0;
+  return jumlahKataInggris > jumlahKataIndonesia;
+}
+
+/** Potongan pendek di sekitar angka pertama, dikutip apa adanya supaya angkanya tidak berubah. */
+function kutipanHalaman(isi: string, maksKarakter = 160): string {
+  const bersih = isi.replace(/[#*|_`>]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const posisiAngka = Math.max(bersih.search(/Rp\s?\.?\s?\d|\d\s?%/i), 0);
+  const awal = posisiAngka <= 60 ? 0 : bersih.indexOf(' ', posisiAngka - 60) + 1;
+  const sisa = bersih.slice(awal);
+  const terpotong = sisa.length > maksKarakter;
+  const spasiTerakhir = sisa.lastIndexOf(' ', maksKarakter);
+  const batasPotong = spasiTerakhir > 0 ? spasiTerakhir : maksKarakter;
+  const potongan = terpotong ? sisa.slice(0, batasPotong) : sisa;
+  return `${awal > 0 ? '…' : ''}${potongan}${terpotong ? '…' : ''}`;
+}
+
+interface HalamanTavily {
+  title?: string;
+  url?: string;
+  content?: string;
+}
+
+/** Tavily sering meringkas dalam bahasa Inggris. Bila begitu, ringkasan disusun dari judul dan kutipan halaman sumbernya. */
+function ringkasanTavily(jawaban: string, halaman: HalamanTavily[]): string {
+  if (jawaban && !berbahasaInggris(jawaban)) return jawaban;
+
+  const baris = halaman
+    .filter((h) => (h.url ?? '').startsWith('https://'))
+    .slice(0, 3)
+    .map((h) => {
+      const judul = (h.title ?? '').trim() || ekstrakDomain(h.url ?? '');
+      const kutipan = kutipanHalaman(h.content ?? '');
+      return kutipan && !berbahasaInggris(kutipan) ? `- ${judul}: ${kutipan}` : `- ${judul}`;
+    });
+  if (baris.length === 0) return '';
+
+  return [
+    'Ini yang ditemukan di internet:',
+    ...baris,
+    'Angka ini belum tentu tepat dan bisa berubah. Tanyakan dulu ke vendor, penjual rumah, atau bank sebelum memutuskan.',
+  ].join('\n');
+}
+
 function denganBatasWaktu<T>(
   janji: Promise<T>,
   batasMs: number,
@@ -280,18 +329,13 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
 
     const json = (await res.json()) as {
       answer?: string;
-      results?: Array<{ title?: string; url?: string; content?: string }>;
+      results?: HalamanTavily[];
     };
     const sumber = saringDanDeduplikasiSumber(
       (json.results ?? []).map((r) => ({ judul: r.title, url: r.url })),
       5,
     );
-    const ringkasIsi =
-      (json.answer ?? '').trim() ||
-      (json.results ?? [])
-        .slice(0, 3)
-        .map((r) => `${r.title ?? 'Sumber'}: ${(r.content ?? '').slice(0, 140)}`)
-        .join(' ');
+    const ringkasIsi = ringkasanTavily((json.answer ?? '').trim(), json.results ?? []);
     if (!ringkasIsi) {
       throw new Error('Tavily Search tidak mengembalikan ringkasan.');
     }
