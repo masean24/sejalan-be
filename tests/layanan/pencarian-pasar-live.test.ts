@@ -42,7 +42,12 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
   const JAWABAN_INGGRIS =
     'The sources provide a range of prices for catering services in Depok, starting from Rp. 20,000 per person.';
 
-  async function cariLewatTavily(answer: string, results: Array<{ title: string; url: string; content: string }>, topik: 'vendor_pesta' | 'bunga_kpr' = 'vendor_pesta') {
+  async function cariLewatTavily(
+    answer: string,
+    results: Array<{ title: string; url: string; content: string }>,
+    topik: 'vendor_pesta' | 'bunga_kpr' = 'vendor_pesta',
+    kueri = 'harga katering pernikahan Kota Depok',
+  ) {
     vi.stubEnv('TAVILY_API_KEY', 'kunci-uji');
     vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ answer, results })));
     const pencari = new PencariPasarLive({
@@ -51,7 +56,7 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
         throw new Error('Kuota Gemini habis');
       },
     });
-    return pencari.cari({ kueri: 'harga katering pernikahan Kota Depok', topik });
+    return pencari.cari({ kueri, topik });
   }
 
   it('jawaban Inggris diganti kutipan halaman sumber dengan angka apa adanya', async () => {
@@ -135,11 +140,8 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
     ]);
   });
 
-  const DAFTAR_GEDUNG =
-    'Pariwisata Gedung Gedung Djembar Venue Gedung Kota Bogor Rp24.000.000 6% Hemat Rp1.500.000 15% Rumah Kebon Bogor Gedung Kab. Bogor Rp19.800.000 15% Rp16.800.000 Hemat';
-
   it.each([
-    ['rentang tanpa angka diskon', DAFTAR_GEDUNG, 'Rp16.800.000 sampai Rp24.000.000'],
+    ['rentang tanpa angka diskon', 'Gedung Gedung Wanita Rp24.000.000 6% Hemat Rp1.500.000 Aula Taman Rp19.800.000 Paket', 'Rp19.800.000 sampai Rp24.000.000'],
     ['satu harga', 'Gedung Gedung Wanita Bogor Rp 22,5 juta Paket Lengkap', 'Rp22.500.000'],
     ['harga di ujung yang mungkin terpotong diabaikan', 'Gedung Gedung Wanita Rp20.000.000 Gedung Kota Rp19.800', 'Rp20.000.000'],
     ['harga satu digit', 'Gedung Gedung Wanita Rp5 juta Gedung Kota Rp 8 juta Bogor', 'Rp5.000.000 sampai Rp8.000.000'],
@@ -157,6 +159,40 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
   ])('harga tidak ditampilkan bila %s', async (_, isi, topik) => {
     const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [halaman('Halaman A', isi, 'a')], topik);
     expect(hasil.ringkasan.split('\n')[1]).toBe('- Halaman A');
+  });
+
+  // Susunan dan angka mengikuti halaman daftar vendor asli, nama usahanya fiktif
+  const DAFTAR_VENDOR_CAMPURAN = [
+    'PILIH GEDUNG CATERING PILIH CATERING GEDUNG 20% Tirta Contoh Gedung Kab. Bogor Rp12.500.000 20% Rp10.000.000 Hemat Rp2.500.000',
+    '21% Gedung Serbaguna Contoh Gedung Kab. Bogor Rp9.750.000 21% Rp7.750.000 Hemat Rp2.000.000',
+    '24% Gedung Kencana Contoh Gedung Kota Bogor Rp10.250.000 24% Rp7.750.000 Hemat Rp2.500.000',
+    '28% Kebun Contoh Gedung Kota Bogor Rp125.000 28% Rp90.000 Hemat Rp35.000',
+    '10% Taman Contoh Cibubur Gedung Kota Depok Rp106.800.000 10% Rp96.200.000 Hemat Rp10.600.000',
+    '9% Saung Contoh Gedung Kab. Bogor Rp22.050.000 9% Rp20.050.000 Hemat Rp2.000.000 LIHAT SEMUA GEDUNG',
+    'DOKUMENTASI 15% Foto Contoh Dokumentasi Kab. Bogor Rp5.300.000 15% Rp4.500.000 Hemat Rp800.000',
+    'CATERING Dapur Contoh Catering Kab. Bogor Rp12.000 Rasa Contoh Catering Kota Depok Rp70.000 LIHAT SEMUA CATERING',
+    'MUA & ATTIRE Rias Contoh MUA Kab. Bogor Rp10.800.000 9% Rp9.800.000 Hemat Rp1.000.000 Sanggar Contoh MUA Kab. Bogor Rp0',
+    'DEKORASI Dekor Contoh Dekorasi Kota Jakarta Utara Rp12.500.000 60% Rp5.000.000 Hemat Rp7.500.000 LIHAT SEMUA',
+  ].join(' ');
+
+  it.each([
+    ['vendor gedung pernikahan di Kab. Bogor', 'harga gedung di Kab. Bogor yang tertulis di halaman Rp7.750.000 sampai Rp20.050.000'],
+    ['venue nikah Kota Depok', 'harga gedung di Kota Depok yang tertulis di halaman Rp96.200.000'],
+    ['catering pernikahan Kota Depok', 'harga katering di Kota Depok yang tertulis di halaman Rp70.000'],
+    ['makeup pengantin Kab. Bogor', 'harga rias di Kab. Bogor yang tertulis di halaman Rp9.800.000'],
+    ['dekorasi pernikahan DKI Jakarta', 'harga dekorasi di DKI Jakarta yang tertulis di halaman Rp5.000.000'],
+  ])('halaman campuran hanya memakai harga sesuai jenis vendor dan kota: %s', async (kueri, harga) => {
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [halaman('Daftar Vendor', DAFTAR_VENDOR_CAMPURAN, 'a')], 'vendor_pesta', kueri);
+    expect(hasil.ringkasan.split('\n')[1]).toBe(`- Daftar Vendor: ${harga}`);
+  });
+
+  it.each([
+    ['kotanya tidak ada di halaman', 'vendor gedung pernikahan Kota Bekasi'],
+    ['harga per orang dan per paket tercampur', 'vendor gedung pernikahan Kota Bogor'],
+    ['jenis vendornya tidak disebut', 'vendor pernikahan Kab. Bogor'],
+  ])('halaman campuran tidak menampilkan harga bila %s', async (_, kueri) => {
+    const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [halaman('Daftar Vendor', DAFTAR_VENDOR_CAMPURAN, 'a')], 'vendor_pesta', kueri);
+    expect(hasil.ringkasan.split('\n')[1]).toBe('- Daftar Vendor');
   });
 
   it('judul yang sama hanya ditampilkan sekali', async () => {
@@ -308,6 +344,26 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     expect(hasil.ringkasan).toContain('BCA');
     expect(hasil.ringkasan).toContain('Mandiri');
     expect(hasil.ringkasan).toContain('BTN');
+  });
+
+  it.each([
+    ['rumah di Kota Bogor', 'Kota Bogor'],
+    ['rumah di Kabupaten Bekasi', 'Kab. Bekasi'],
+    ['rumah di Kab Tangerang', 'Kab. Tangerang'],
+    ['rumah di Kota Tangerang Selatan', 'Kota Tangerang Selatan'],
+    ['rumah di Bogor', 'Kab. Bogor'],
+  ])('kota dan kabupaten bernama sama tidak tertukar: %s', async (kueri, wilayah) => {
+    const hasil = await new PencariPasarLive({ aktifkanLive: false }).cari({ kueri, topik: 'rumah' });
+    expect(hasil.wilayah).toBe(wilayah);
+    const barisRumah = hasil.ringkasan.split('\n').filter((baris) => baris.startsWith('- '));
+    expect(barisRumah.length).toBeGreaterThan(0);
+    for (const baris of barisRumah) expect(baris).toContain(`(${wilayah},`);
+  });
+
+  it('acuan vendor tidak mengaku berasal dari kota yang tidak ada di dataset', async () => {
+    const hasil = await new PencariPasarLive({ aktifkanLive: false }).cari({ kueri: 'gedung pernikahan Kota Bogor', topik: 'vendor_pesta' });
+    expect(hasil.ringkasan).toContain('Kisaran acuan vendor pernikahan Jabodetabek');
+    expect(hasil.ringkasan).not.toContain('di Kota Bogor');
   });
 
   it.each(['vendor gedung pernikahan di Kab. Bogor', 'harga katering pernikahan'])(

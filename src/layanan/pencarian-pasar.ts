@@ -186,15 +186,87 @@ function bacaNominal(angka: string, satuan: string | undefined): number | null {
   return /^\d{1,3}(?:[.,]\d{3})+$/.test(angka) ? Number(angka.replace(/[.,]/g, '')) : null;
 }
 
-/** Rentang harga di halaman, tanpa memasangkannya ke nama tempat karena susunan teksnya tidak bisa dipastikan. */
-function rentangHargaHalaman(isi: string): string {
-  const daftarHarga = [...isi.matchAll(/Rp\s?\.?\s?(\d(?:[\d.,]*\d)?)(?:\s?(ribu|rb|juta|jt|miliar)\b)?/gi)].flatMap((cocok) => {
-    const sebelumnya = isi.slice(Math.max(cocok.index - 20, 0), cocok.index);
+interface KonteksPencarian {
+  kueri: string;
+  topik: TopikPencarianPasar;
+  wilayah: string | null;
+}
+
+const JENIS_VENDOR = [
+  { nama: 'gedung', pola: 'gedung|venue|aula|ballroom' },
+  { nama: 'katering', pola: 'katering|catering|prasmanan' },
+  { nama: 'dekorasi', pola: 'dekorasi|dekor' },
+  { nama: 'dokumentasi', pola: 'dokumentasi|fotografi|foto' },
+  { nama: 'rias', pola: 'rias|mua|make\\s?up' },
+  { nama: 'wo', pola: 'wo|wedding organizer' },
+  { nama: 'lain', pola: 'mc|seni musik|souvenir|pariwisata' },
+];
+
+function deteksiJenisVendor(teks: string): string | null {
+  return JENIS_VENDOR.find((j) => new RegExp(`\\b(?:${j.pola})\\b`, 'i').test(teks))?.nama ?? null;
+}
+
+const POLA_HARGA = 'Rp\\s?\\.?\\s?(\\d(?:[\\d.,]*\\d)?)(?:\\s?(ribu|rb|juta|jt|miliar)\\b)?';
+/** Label tepat sebelum harga di halaman daftar vendor, misalnya "Gedung Kab. Bogor Rp12.500.000". */
+const POLA_LABEL_HARGA = new RegExp(
+  `\\b(${JENIS_VENDOR.map((j) => j.pola).join('|')})\\W+(?:di\\s+)?((?:kab\\.|kabupaten|kota)\\s+\\p{L}+(?:\\s+\\p{L}+)?)\\W*$`,
+  'iu',
+);
+const POLA_HARGA_SETELAH_DISKON = new RegExp(`^\\s*\\d{1,2}\\s?%\\s*${POLA_HARGA}`, 'i');
+
+function wilayahSama(wilayahHalaman: string, wilayahDicari: string | null): boolean {
+  if (!wilayahDicari) return true;
+  const rapikan = (teks: string) => teks.toLowerCase().replace(/^kabupaten\s/, 'kab. ').replace(/^dki\s/, '').replace(/\s+/g, ' ');
+  const dicari = rapikan(wilayahDicari);
+  const menyebutKotaAtauKabupaten = /^(kota|kab\.)\s/.test(dicari);
+  return menyebutKotaAtauKabupaten ? rapikan(wilayahHalaman) === dicari : rapikan(wilayahHalaman).includes(dicari);
+}
+
+interface HargaHalaman {
+  nominal: number;
+  label: { jenis: string | null; wilayah: string } | null;
+}
+
+function bacaHargaHalaman(isi: string): HargaHalaman[] {
+  const panjangIsi = isi.trimEnd().length;
+  return [...isi.matchAll(new RegExp(POLA_HARGA, 'gi'))].flatMap((cocok): HargaHalaman[] => {
+    const akhir = cocok.index + cocok[0].length;
+    const sebelumnya = isi.slice(Math.max(cocok.index - 60, 0), cocok.index);
     const adalahPotongan = /(hemat|diskon|potongan|cashback|dp|uang muka)\W*$/i.test(sebelumnya);
-    const mungkinTerpotong = cocok.index + cocok[0].length >= isi.trimEnd().length;
+    const mungkinTerpotong = akhir >= panjangIsi;
     const nominal = bacaNominal(cocok[1] ?? '', cocok[2]);
-    return nominal === null || adalahPotongan || mungkinTerpotong ? [] : [nominal];
+    if (nominal === null || adalahPotongan || mungkinTerpotong) return [];
+
+    const label = sebelumnya.match(POLA_LABEL_HARGA);
+    if (!label) return [{ nominal, label: null }];
+
+    const diskon = isi.slice(akhir).match(POLA_HARGA_SETELAH_DISKON);
+    const diskonUtuh = diskon !== null && akhir + diskon[0].length < panjangIsi;
+    const hargaDibayar = diskonUtuh ? bacaNominal(diskon[1] ?? '', diskon[2]) : null;
+    return [
+      {
+        nominal: hargaDibayar ?? nominal,
+        label: { jenis: deteksiJenisVendor(label[1] ?? ''), wilayah: label[2] ?? '' },
+      },
+    ];
   });
+}
+
+/**
+ * Rentang harga di halaman, tanpa memasangkannya ke nama tempat karena susunan teksnya tidak bisa dipastikan.
+ * Bila halaman menulis jenis vendor dan kota di depan harga, hanya harga yang sesuai pencarian yang dipakai.
+ */
+function rentangHargaHalaman(isi: string, konteks: KonteksPencarian): string {
+  const semuaHarga = bacaHargaHalaman(isi);
+  const halamanBerlabel = semuaHarga.some((h) => h.label);
+  const jenisDicari = deteksiJenisVendor(konteks.kueri);
+  const daftarHarga = semuaHarga
+    .filter(
+      ({ label }) =>
+        !halamanBerlabel ||
+        (label !== null && label.jenis === jenisDicari && wilayahSama(label.wilayah, konteks.wilayah)),
+    )
+    .map((h) => h.nominal);
   if (daftarHarga.length === 0) return '';
 
   const termurah = Math.min(...daftarHarga);
@@ -204,7 +276,10 @@ function rentangHargaHalaman(isi: string): string {
   if (satuanTercampur) return '';
   const rentang =
     termurah === termahal ? formatRupiah(termurah) : `${formatRupiah(termurah)} sampai ${formatRupiah(termahal)}`;
-  return `harga yang tertulis di halaman ${rentang}`;
+  const keterangan = halamanBerlabel
+    ? ` ${jenisDicari}${konteks.wilayah ? ` di ${konteks.wilayah}` : ''} yang`
+    : ' yang';
+  return `harga${keterangan} tertulis di halaman ${rentang}`;
 }
 
 const NAMA_BULAN = [
@@ -238,7 +313,7 @@ function hanyaMenyebutTahunLampau(teks: string, sekarang: Date): boolean {
 function susunHasilTavily(
   jawaban: string,
   halaman: HalamanTavily[],
-  topik: TopikPencarianPasar,
+  konteks: KonteksPencarian,
 ): ResponsTavily {
   const sekarang = new Date();
   const usang = (teks: string) => hanyaMenyebutTahunLampau(teks, sekarang) || promoSudahBerakhir(teks, sekarang);
@@ -270,7 +345,7 @@ function susunHasilTavily(
 
   const daftarTampil = halamanLayak.slice(0, 3).map((h) => {
     const kutipanLayak = !berbahasaInggris(h.kutipan) && !kutipanBerantakan(h.kutipan);
-    const hargaHalaman = topik === 'bunga_kpr' ? '' : rentangHargaHalaman(h.isi);
+    const hargaHalaman = konteks.topik === 'bunga_kpr' ? '' : rentangHargaHalaman(h.isi, konteks);
     return { judul: h.judul, kutipan: kutipanLayak ? h.kutipan : hargaHalaman };
   });
   const adaKutipan = daftarTampil.some((h) => h.kutipan);
@@ -323,8 +398,10 @@ function deteksiTopikDariKueri(kueri: string, topikBawaan?: TopikPencarianPasar)
 }
 
 function deteksiWilayahJabodetabek(teks: string): string | null {
-  const rendah = teks.toLowerCase();
+  const rendah = teks.toLowerCase().replace(/\bkab(?:upaten)?\.?\s+/g, 'kab. ');
   return (
+    // Nama lengkap didahulukan, karena "Kota Bogor" dan "Kab. Bogor" adalah wilayah yang berbeda
+    KATA_WILAYAH_JABODETABEK.find((w) => rendah.includes(w.toLowerCase())) ??
     KATA_WILAYAH_JABODETABEK.find((w) =>
       rendah.includes(w.toLowerCase().replace(/^(kota|kab\.)\s+/i, '')),
     ) ?? null
@@ -406,7 +483,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
     return { text: teks, sumber };
   }
 
-  private async panggilTavily(kueri: string, topik: TopikPencarianPasar): Promise<ResponsTavily> {
+  private async panggilTavily(kueri: string, konteks: KonteksPencarian): Promise<ResponsTavily> {
     if (this.pengujiTavily) {
       return this.pengujiTavily(kueri);
     }
@@ -435,7 +512,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
       answer?: string;
       results?: HalamanTavily[];
     };
-    const hasil = susunHasilTavily((json.answer ?? '').trim(), json.results ?? [], topik);
+    const hasil = susunHasilTavily((json.answer ?? '').trim(), json.results ?? [], konteks);
     if (!hasil.answer) {
       throw new Error('Tavily Search tidak mengembalikan ringkasan yang layak ditampilkan.');
     }
@@ -483,7 +560,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
         );
       } else {
         kalimat.push(
-          `Kisaran acuan vendor pernikahan${wilayahCocok ? ` di ${wilayahCocok}` : ' Jabodetabek'} dari dataset terkurasi:`,
+          `Kisaran acuan vendor pernikahan${wilayahCocok && terfilter.length > 0 ? ` di ${wilayahCocok}` : ' Jabodetabek'} dari dataset terkurasi:`,
         );
       }
       kalimat.push('Nama vendor di bawah ini hanya contoh dan harganya perkiraan, bukan penawaran dari vendor sungguhan.');
@@ -599,7 +676,7 @@ ATURAN MUTLAK:
       // Tier 2: Tavily Search API (opsional)
       try {
         const kueriTavily = wilayah ? `${kueriBersih} ${wilayah} Indonesia` : `${kueriBersih} Indonesia`;
-        const hasilTavily = await this.panggilTavily(kueriTavily, topik);
+        const hasilTavily = await this.panggilTavily(kueriTavily, { kueri: kueriBersih, topik, wilayah });
         return {
           kueri: kueriBersih,
           topik,
