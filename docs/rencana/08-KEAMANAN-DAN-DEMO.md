@@ -17,13 +17,15 @@ Aktifkan RLS di **semua** tabel `public`. Kebijakan dasar:
 
 | Tabel | Baca | Tulis |
 | --- | --- | --- |
-| `rencana` dan turunannya | `pemilik = auth.uid()` | Lewat layanan. Jika memakai klien pengguna, `pemilik = auth.uid()` |
+| `rencana` dan turunannya | Peserta rencana (`pemilik` atau `pihak.pengguna_id`) | Hanya layanan |
 | `masukan.batas_rahasia` | Hanya lewat layanan yang menyaring per pihak | Lewat layanan |
 | `harga`, `aturan_kpr`, `vendor` | Semua pengguna `authenticated` | Tidak ada. Hanya migrasi |
 | `riwayat_agen` | Pemilik rencana | Hanya layanan dengan kunci secret |
 | `pemakaian` | Tidak ada | Hanya layanan |
 
 Kolom `batas_rahasia` sebaiknya tidak dibaca langsung oleh klien sama sekali. Ambil lewat layanan server yang menerapkan `tampilanUntuk`.
+
+Sejak migrasi `202612240003`, peran `authenticated` dan `anon` tidak punya izin tulis ke tabel mana pun. Layanan memastikan dulu pengguna ini peserta rencana (kueri dengan token pengguna, jadi RLS ikut memeriksa), lalu menulis dengan kunci server. Tanpa ini, satu calon bisa menulis persetujuan atas nama pasangannya langsung lewat Data API. Tabel baru juga tidak boleh diberi izin tulis untuk kedua peran itu.
 
 Setelah membuat kebijakan, jalankan Security Advisor di dasbor Supabase. Perbaiki semua peringatan "RLS disabled".
 
@@ -43,6 +45,9 @@ Tabel `pemakaian` menghitung per pengunjung per hari. Angka awal, ubah setelah m
 | Langkah agen, tanya agen, dan tempel penawaran vendor (dihitung bersama) | 40 per hari |
 | Pesan terkirim | 10 per hari |
 | Atur ulang demo | 20 per hari |
+| Email asli ke vendor | 5 per hari |
+
+Login tamu bisa dibuat berulang, jadi ada juga batas untuk seluruh aplikasi: 2.000 pemakaian AI dan 20 email per hari. Angkanya ada di `BATAS_HARIAN_APLIKASI` (`src/layanan/inti.ts`).
 
 Saat batas tercapai, kembalikan `BATAS_PEMAKAIAN`. Hitungan pesta dan KPR tetap berjalan karena tidak memakai AI. Tempel penawaran vendor juga tetap berjalan, tetapi memakai pembaca tanpa AI (`mode_cadangan: true`).
 
@@ -55,6 +60,17 @@ Pencarian web (`GET /api/referensi/cari` dan alat agen) dibatasi untuk seluruh a
 | Pencarian yang sama | Memakai hasil yang tersimpan selama 6 jam, tidak mengurangi jatah |
 
 Saat jatahnya habis, hasil diambil dari katalog lokal (`mode_cadangan: true`). Bila tabelnya belum ada, batas dihitung di memori tiap server, jadi lebih longgar.
+
+## Email dan portal vendor
+
+- Email asli hanya untuk rencana yang pasangannya sudah bergabung dari perangkat lain. Bila gagal terkirim, pesan kembali menjadi draf, kuotanya kembali, dan persetujuannya tetap berlaku.
+- Webhook email masuk memeriksa tanda tangan Resend (header `svix-*`). Isi `RESEND_WEBHOOK_SECRET` dengan rahasia `whsec_...` dari halaman Webhooks di Resend. Selama kosong, semua email masuk ditolak.
+- Satu kode portal hanya untuk satu vendor. Vendor hanya melihat percakapannya sendiri, dan paling banyak 10 balasan diterima untuk satu pesan.
+- Undangan pasangan berlaku 7 hari dan tidak bisa dipakai pembuat rencananya sendiri.
+
+## Catatan galat
+
+Galat server ditulis satu baris JSON ke log (`"jenis":"galat_server"`), tanpa isi permintaan, token, email, atau angka uang. Bila `ALERT_WEBHOOK_URL` diisi alamat webhook Slack atau Discord, pemberitahuan dikirim paling banyak sekali per 5 menit untuk tiap server.
 
 ## Mode demo
 
@@ -80,5 +96,7 @@ npx supabase db push
 ```
 
 - Selalu jalankan `--dry-run` dulu dan baca daftar migrasinya.
+- **Urutan untuk `202612240003`: aktifkan backend barunya dulu, baru migrasinya.** Backend lama menulis dengan token pengguna, jadi akan gagal menyimpan setelah migrasi ini. Backend baru berjalan sebelum maupun sesudah migrasi, kecuali email asli yang baru aktif sesudahnya.
+- Karena itu, jangan mengembalikan (rollback) backend ke versi lama setelah migrasi ini tanpa memberi izin tulisnya lagi: `grant insert, update, delete on` tabel `rencana`, `pihak`, `profil_dana`, `rencana_kpr`, `skenario`, `persetujuan`, `pesan_vendor`, `penawaran`, `biaya` `to authenticated`. Itu juga membuka celahnya lagi.
 - Jangan pernah menjalankan `supabase db reset --linked`. Perintah itu menghapus data di proyek hosted.
 - Setelah push, periksa bahwa tabel dan kebijakannya ada lewat Table Editor atau query `select` saja.

@@ -1,4 +1,5 @@
 import type { JenisKpr, KondisiRumah, PeranPihak } from '../kontrak/umum.js';
+import { adalahRencanaNyata } from './aturan-akses.js';
 
 export interface DataPihakLengkap {
   id: string;
@@ -105,8 +106,8 @@ export function tampilanUntuk(
     pihakPengguna?.peran ??
     (penggunaAktifId && rencana.pemilik === penggunaAktifId ? 'calon_a' : null);
 
-  // Di Mode Nyata (mode_demo = false), sudut pandang rahasia dikunci keras ke pihak milik perangkat ini
-  const pihakEfektifId = !rencana.mode_demo
+  // Di Mode Nyata, sudut pandang rahasia dikunci keras ke pihak milik perangkat ini
+  const pihakEfektifId = adalahRencanaNyata(rencana)
     ? (pihakPengguna?.id ??
       (penggunaAktifId && rencana.pemilik === penggunaAktifId
         ? rencana.pihak.find((p) => p.peran === 'calon_a')?.id ?? null

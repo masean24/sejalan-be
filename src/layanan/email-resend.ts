@@ -1,5 +1,6 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { bacaEnv } from '../basisdata/env.js';
+import { GalatAplikasi } from '../kontrak/umum.js';
 
 export interface HasilKirimEmailResend {
   terkirim: boolean;
@@ -27,6 +28,7 @@ export function cekStatusResend(): {
  */
 export async function kirimEmailVendorResend(params: {
   rencanaId: string;
+  pesanId: string;
   emailTujuan: string;
   vendorNama: string;
   subjek: string;
@@ -64,6 +66,12 @@ export async function kirimEmailVendorResend(params: {
   };
   if (replyTo) muatan.reply_to = replyTo;
 
+  // Resend menolak kiriman ganda dengan kunci yang sama, misalnya setelah percobaan pertama kehabisan waktu
+  const sidikTujuan = createHash('sha256')
+    .update(params.emailTujuan.trim().toLowerCase())
+    .digest('hex')
+    .slice(0, 16);
+
   let res: Response;
   try {
     res = await fetch('https://api.resend.com/emails', {
@@ -71,6 +79,7 @@ export async function kirimEmailVendorResend(params: {
       headers: {
         Authorization: `Bearer ${env.resendApiKey}`,
         'Content-Type': 'application/json',
+        'Idempotency-Key': `pesan-${params.pesanId}-${sidikTujuan}`,
       },
       body: JSON.stringify(muatan),
       signal: AbortSignal.timeout(12_000),
@@ -97,37 +106,94 @@ export async function kirimEmailVendorResend(params: {
   };
 }
 
+const TOLERANSI_WEBHOOK_DETIK = 5 * 60;
+
+export interface HeaderWebhookEmail {
+  rahasia?: string;
+  svixId?: string;
+  svixTimestamp?: string;
+  svixSignature?: string;
+}
+
+function samaPersis(a: string, b: string): boolean {
+  const kiri = Buffer.from(a);
+  const kanan = Buffer.from(b);
+  return kiri.length === kanan.length && timingSafeEqual(kiri, kanan);
+}
+
+/** Skema tanda tangan Svix yang dipakai Resend: HMAC-SHA256 atas `id.timestamp.body`. */
+function tandaTanganSvixSah(header: HeaderWebhookEmail, bodyMentah: string, rahasia: string): boolean {
+  const { svixId, svixTimestamp, svixSignature } = header;
+  if (!svixId || !svixTimestamp || !svixSignature) return false;
+
+  const waktuKirim = Number(svixTimestamp);
+  const selisihDetik = Math.abs(Date.now() / 1000 - waktuKirim);
+  if (!Number.isInteger(waktuKirim) || selisihDetik > TOLERANSI_WEBHOOK_DETIK) return false;
+
+  const kunci = Buffer.from(rahasia.replace(/^whsec_/, ''), 'base64');
+  if (kunci.length === 0) return false;
+  const seharusnya = createHmac('sha256', kunci)
+    .update(`${svixId}.${svixTimestamp}.${bodyMentah}`)
+    .digest('base64');
+  return svixSignature
+    .split(' ')
+    .some((bagian) => bagian.startsWith('v1,') && samaPersis(bagian.slice(3), seharusnya));
+}
+
 /**
- * Memverifikasi rahasia webhook inbound (mendukung header `x-sejalan-webhook-secret`
- * atau tanda tangan HMAC `x-webhook-signature` jika `RESEND_WEBHOOK_SECRET` diatur).
+ * Memverifikasi webhook email masuk: tanda tangan Svix dari Resend, atau header rahasia
+ * `x-sejalan-webhook-secret` untuk penerus email lain. Tanpa `RESEND_WEBHOOK_SECRET` semuanya ditolak.
  */
 export function verifikasiRahasiaWebhookEmail(
-  headerRahasia: string | undefined,
-  headerSignature: string | undefined,
+  header: HeaderWebhookEmail,
   bodyMentah: string,
 ): boolean {
-  const env = bacaEnv();
-  if (!env.resendWebhookSecret) return true;
+  const { resendWebhookSecret } = bacaEnv();
+  if (!resendWebhookSecret) return false;
+  if (header.rahasia && samaPersis(header.rahasia, resendWebhookSecret)) return true;
+  return tandaTanganSvixSah(header, bodyMentah, resendWebhookSecret);
+}
 
-  if (headerRahasia && headerRahasia.length === env.resendWebhookSecret.length) {
-    const sama = timingSafeEqual(
-      Buffer.from(headerRahasia),
-      Buffer.from(env.resendWebhookSecret),
-    );
-    if (sama) return true;
-  }
+function teksDariHtml(html: string): string {
+  return html
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<br\s*\/?>|<\/(p|div|tr|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\s*\n\s*/g, '\n')
+    .trim();
+}
 
-  if (headerSignature) {
-    const expected = createHmac('sha256', env.resendWebhookSecret)
-      .update(bodyMentah)
-      .digest('hex');
-    const bersih = headerSignature.replace(/^sha256=/i, '').trim();
-    if (bersih.length === expected.length) {
-      return timingSafeEqual(Buffer.from(bersih), Buffer.from(expected));
+/** Mengambil isi email masuk dari Resend, karena webhook-nya hanya membawa nomor email. */
+export async function ambilIsiEmailMasukResend(emailId: string): Promise<string> {
+  const { resendApiKey } = bacaEnv();
+  let alasan = 'RESEND_API_KEY belum diisi';
+  if (resendApiKey) {
+    try {
+      const res = await fetch(
+        `https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`,
+        {
+          headers: { Authorization: `Bearer ${resendApiKey}` },
+          signal: AbortSignal.timeout(12_000),
+        },
+      );
+      if (res.ok) {
+        const email = (await res.json()) as { text?: string | null; html?: string | null };
+        return email.text?.trim() || teksDariHtml(email.html ?? '');
+      }
+      alasan = `Resend menjawab ${res.status}`;
+    } catch {
+      alasan = 'Resend tidak menjawab';
     }
   }
-
-  return false;
+  // Galat 5xx membuat Resend mencoba mengirim webhook ini lagi nanti
+  throw new GalatAplikasi('KESALAHAN_SERVER', 'Isi email vendor belum bisa diambil.', 502, alasan);
 }
 
 /**

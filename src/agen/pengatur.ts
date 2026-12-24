@@ -34,7 +34,7 @@ import {
   tahunDitulisPengguna,
   type ButirBiayaTerbongkar,
 } from '../layanan/ekstraktor-biaya.js';
-import { BATAS_KUOTA_HARIAN, type LayananSejalan } from '../layanan/inti.js';
+import type { LayananSejalan } from '../layanan/inti.js';
 import type { SumberReferensiPasar } from '../layanan/pencarian-pasar.js';
 import type { KonteksAkses } from '../layanan/penyimpanan.js';
 import { saringObjekSensitif, type RencanaLengkapInternal } from '../layanan/privasi.js';
@@ -963,11 +963,7 @@ export class PengaturAgenSejalan {
       if (onEvent) await onEvent(acara);
     };
 
-    await this.layanan.penyimpanan.pakaiKuotaHarian(
-      akses.userId,
-      'panggilan_ai',
-      BATAS_KUOTA_HARIAN.panggilan_ai,
-    );
+    await this.layanan.pakaiKuotaAi(akses.userId);
 
     const rencana = await this.layanan.penyimpanan.ambilRencanaLengkap(
       akses,
@@ -1942,11 +1938,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
       if (onEvent) await onEvent(acara);
     };
 
-    await this.layanan.penyimpanan.pakaiKuotaHarian(
-      akses.userId,
-      'panggilan_ai',
-      BATAS_KUOTA_HARIAN.panggilan_ai,
-    );
+    await this.layanan.pakaiKuotaAi(akses.userId);
 
     const rencana = await this.layanan.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
     if (!rencana) {

@@ -187,6 +187,18 @@ export const webhookEmailVendorSchema = z.object({
   kategori: kategoriVendorSchema.optional().default('katering'),
 });
 
+/** Amplop webhook Resend, apa pun jenis peristiwanya. */
+export const peristiwaResendSchema = z.object({ type: z.string().min(1), data: z.unknown().optional() });
+
+/** Data peristiwa `email.received` dari Resend. Isi emailnya tidak ikut dan diambil terpisah. */
+export const emailMasukResendSchema = z.object({
+  email_id: z.string().trim().regex(/^[A-Za-z0-9_-]{8,100}$/, 'Nomor email tidak valid.'),
+  from: z.string().trim().min(3).max(320),
+  to: z.union([z.string(), z.array(z.string())]).optional(),
+  subject: z.string().trim().max(1000).nullish().transform((s) => (s ?? '').slice(0, 300)),
+  message_id: z.string().trim().min(3).max(500).nullish(),
+});
+
 export const penawaranManualSchema = z.object({
   vendor_nama: z.string().trim().min(2).max(100),
   kategori: kategoriVendorSchema.default('katering'),

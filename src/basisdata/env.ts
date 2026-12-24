@@ -15,6 +15,7 @@ export interface KonfigurasiEnv {
   resendFromEmail: string;
   resendReplyDomain: string;
   resendWebhookSecret: string;
+  alertWebhookUrl: string;
 }
 
 export function bacaEnv(): KonfigurasiEnv {
@@ -42,5 +43,6 @@ export function bacaEnv(): KonfigurasiEnv {
     resendFromEmail: process.env.RESEND_FROM_EMAIL ?? '',
     resendReplyDomain: process.env.RESEND_REPLY_DOMAIN ?? '',
     resendWebhookSecret: process.env.RESEND_WEBHOOK_SECRET ?? '',
+    alertWebhookUrl: process.env.ALERT_WEBHOOK_URL ?? '',
   };
 }

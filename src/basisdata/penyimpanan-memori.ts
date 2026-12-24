@@ -9,10 +9,16 @@ import {
   type SaluranPesan,
   type StatusRencana,
 } from '../kontrak/umum.js';
+import {
+  galatBalasanTerlaluBanyak,
+  namaVendorSama,
+  pastikanUndanganBolehDipakai,
+} from '../layanan/aturan-akses.js';
 import type { ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
 import type { HasilPencarianPasarLive } from '../layanan/pencarian-pasar.js';
 import type {
   AntarmukaPenyimpanan,
+  BalasanVendorMasuk,
   BarisPenawaran,
   BarisPesanVendor,
   BarisRiwayatAgen,
@@ -112,7 +118,6 @@ const ATURAN_SUBSIDI_BAWAAN: AturanKprSubsidi[] = [
 export class PenyimpananMemori implements AntarmukaPenyimpanan {
   private rencanaMap = new Map<string, RencanaLengkapInternal>();
   private pesanMap = new Map<string, BarisPesanVendor>();
-  private kunciIdempotenMap = new Map<string, string>();
   private penawaranMap = new Map<string, BarisPenawaran>();
   private riwayatMap = new Map<string, BarisRiwayatAgen[]>();
   private kuotaMap = new Map<string, Record<JenisKuota, number>>();
@@ -123,9 +128,10 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
   >();
   private undanganPasanganMap = new Map<
     string,
-    { rencana_id: string; pihak_id: string }
+    { rencana_id: string; pihak_id: string; berlaku_sampai: string }
   >();
-  private portalVendorMap = new Map<string, string>(); // kodeHash -> rencanaId
+  /** kodeHash -> ruang. Satu rencana hanya punya satu kode aktif, sama seperti di Supabase. */
+  private portalVendorMap = new Map<string, { rencana_id: string; vendor: string | null }>();
   private hargaDaftar = bacaCsvHarga();
 
   private punyaAkses(rencana: RencanaLengkapInternal, userId: string): boolean {
@@ -496,11 +502,6 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     pesanId: string,
     kunciIdempoten: string,
   ): Promise<{ status: 'terkirim' | 'SUDAH_TERKIRIM'; pesan_id: string }> {
-    const pesanAdaId = this.kunciIdempotenMap.get(kunciIdempoten);
-    if (pesanAdaId) {
-      return { status: 'SUDAH_TERKIRIM', pesan_id: pesanAdaId };
-    }
-
     const pesan = this.pesanMap.get(pesanId);
     if (!pesan) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pesan vendor tidak ditemukan.', 404);
@@ -529,7 +530,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
               ps.pihak_id === pihakId &&
               ps.versi === rencana.versi &&
               ps.objek === 'pesan_vendor' &&
-              (ps.objek_id === pesan.id || ps.objek_id === null) &&
+              ps.objek_id === pesan.id &&
               ps.keputusan === 'setuju',
           ),
       );
@@ -551,13 +552,22 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     pesan.status = 'terkirim';
     pesan.kunci_idempoten = kunciIdempoten;
     pesan.dikirim_pada = new Date().toISOString();
-    this.kunciIdempotenMap.set(kunciIdempoten, pesan.id);
 
     if (rencana.status === 'MENUNGGU_IZIN_KIRIM') {
       rencana.status = 'MENUNGGU_BALASAN';
     }
 
     return { status: 'terkirim', pesan_id: pesan.id };
+  }
+
+  async kembalikanPesanKeDraf(pesanId: string): Promise<void> {
+    const pesan = this.pesanMap.get(pesanId);
+    if (!pesan) return;
+    pesan.status = 'draf';
+    pesan.kunci_idempoten = null;
+    pesan.dikirim_pada = null;
+    const rencana = this.rencanaMap.get(pesan.rencana_id);
+    if (rencana?.status === 'MENUNGGU_BALASAN') rencana.status = 'MENUNGGU_IZIN_KIRIM';
   }
 
   async simpanPenawaran(
@@ -723,8 +733,8 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     for (const [kode, tujuan] of this.undanganPasanganMap.entries()) {
       if (tujuan.rencana_id === rencanaId) this.undanganPasanganMap.delete(kode);
     }
-    for (const [kode, id] of this.portalVendorMap.entries()) {
-      if (id === rencanaId) this.portalVendorMap.delete(kode);
+    for (const [kode, ruang] of this.portalVendorMap.entries()) {
+      if (ruang.rencana_id === rencanaId) this.portalVendorMap.delete(kode);
     }
     this.rencanaMap.delete(rencanaId);
   }
@@ -733,7 +743,6 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
   private hapusIsiRencana(rencanaId: string): void {
     for (const [id, p] of this.pesanMap.entries()) {
       if (p.rencana_id === rencanaId) {
-        if (p.kunci_idempoten) this.kunciIdempotenMap.delete(p.kunci_idempoten);
         this.pesanMap.delete(id);
       }
     }
@@ -792,6 +801,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       panggilan_ai: 0,
       pesan_terkirim: 0,
       atur_ulang: 0,
+      email_terkirim: 0,
     };
     if (sekarang[jenis] >= batasMaksimal) {
       throw new GalatAplikasi(
@@ -814,6 +824,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       panggilan_ai: 0,
       pesan_terkirim: 0,
       atur_ulang: 0,
+      email_terkirim: 0,
     };
 
     if (sekarang[jenis] >= batasMaksimal) {
@@ -827,6 +838,18 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     sekarang[jenis] += 1;
     this.kuotaMap.set(kunci, sekarang);
     return { terpakai: sekarang[jenis], batas: batasMaksimal };
+  }
+
+  async kembalikanKuotaHarian(pemilik: string, jenis: JenisKuota): Promise<void> {
+    const kuota = this.kuotaMap.get(`${pemilik}:${new Date().toISOString().slice(0, 10)}`);
+    if (kuota && kuota[jenis] > 0) kuota[jenis] -= 1;
+  }
+
+  async totalPemakaianHariIni(jenis: JenisKuota): Promise<number> {
+    const akhiran = `:${new Date().toISOString().slice(0, 10)}`;
+    return [...this.kuotaMap.entries()]
+      .filter(([kunci]) => kunci.endsWith(akhiran))
+      .reduce((jumlah, [, kuota]) => jumlah + kuota[jenis], 0);
   }
 
   async ambilHasilPencarian(kunci: string, sejak: Date): Promise<HasilPencarianPasarLive | null> {
@@ -910,6 +933,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     akses: KonteksAkses,
     rencanaId: string,
     kodeHash: string,
+    berlakuSampai: string,
   ): Promise<{ pihak_id: string; nama: string }> {
     const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
     const calonB = rencana.pihak.find((p) => p.peran === 'calon_b');
@@ -917,7 +941,11 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Data pasangan tidak ditemukan.', 404);
     }
     rencana.mode_demo = false;
-    this.undanganPasanganMap.set(kodeHash, { rencana_id: rencanaId, pihak_id: calonB.id });
+    this.undanganPasanganMap.set(kodeHash, {
+      rencana_id: rencanaId,
+      pihak_id: calonB.id,
+      berlaku_sampai: berlakuSampai,
+    });
     return { pihak_id: calonB.id, nama: calonB.nama };
   }
 
@@ -939,13 +967,12 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     if (!rencana || !calonB) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
     }
-    if (calonB.pengguna_id && calonB.pengguna_id !== akses.userId) {
-      throw new GalatAplikasi(
-        'TIDAK_BERWENANG',
-        'Undangan ini sudah dipakai oleh perangkat pasangan lain.',
-        403,
-      );
-    }
+    pastikanUndanganBolehDipakai({
+      pemilikRencana: rencana.pemilik,
+      penggunaCalonB: calonB.pengguna_id ?? null,
+      berlakuSampai: dataUndangan.berlaku_sampai,
+      penggunaId: akses.userId,
+    });
     calonB.pengguna_id = akses.userId;
     if (namaBaru && namaBaru.trim()) calonB.nama = namaBaru.trim();
     rencana.mode_demo = false;
@@ -961,14 +988,32 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     akses: KonteksAkses,
     rencanaId: string,
     kodeHash: string,
+    vendorNama: string | null,
   ): Promise<void> {
     this.ambilRencanaMilik(akses.userId, rencanaId);
-    this.portalVendorMap.set(kodeHash, rencanaId);
+    for (const [hashLama, ruang] of this.portalVendorMap.entries()) {
+      if (ruang.rencana_id === rencanaId) this.portalVendorMap.delete(hashLama);
+    }
+    this.portalVendorMap.set(kodeHash, { rencana_id: rencanaId, vendor: vendorNama });
+  }
+
+  async ikatVendorPortal(rencanaId: string, vendorNama: string): Promise<boolean> {
+    const ruang = [...this.portalVendorMap.values()].find((r) => r.rencana_id === rencanaId);
+    if (!ruang) return true;
+    ruang.vendor ??= vendorNama;
+    return namaVendorSama(ruang.vendor, vendorNama);
+  }
+
+  async adaEmailMasuk(emailMessageId: string): Promise<boolean> {
+    return [...this.pesanMap.values()].some(
+      (p) => p.arah === 'masuk' && p.email_message_id === emailMessageId,
+    );
   }
 
   async ambilRuangPortalVendor(kodeHash: string) {
-    const rencanaId = this.portalVendorMap.get(kodeHash);
-    if (!rencanaId) return null;
+    const ruang = this.portalVendorMap.get(kodeHash);
+    if (!ruang) return null;
+    const rencanaId = ruang.rencana_id;
     const rencana = this.rencanaMap.get(rencanaId);
     if (!rencana) return null;
     const calonA = rencana.pihak.find((p) => p.peran === 'calon_a');
@@ -984,19 +1029,24 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       kota_kab: rencana.kota_kab,
       target_tamu: rencana.target_tamu,
       nama_pasangan: `${calonA?.nama ?? 'Pasangan A'} & ${calonB?.nama ?? 'Pasangan B'}`,
+      vendor_portal: ruang.vendor,
       pesan,
     };
   }
 
-  async simpanBalasanVendorMasuk(data: {
-    rencana_id: string;
-    vendor_nama: string;
-    kategori: KategoriVendor;
-    sumber: 'simulasi' | 'portal_vendor' | 'email_resend';
-    isi_asli: string;
-    putaran: number;
-    email_pengirim?: string | null;
-  }): Promise<{ pesan: BarisPesanVendor; penawaran: BarisPenawaran }> {
+  private hitungBalasanSejakPesanTerakhir(rencanaId: string): number {
+    const semua = [...this.pesanMap.values()].filter((p) => p.rencana_id === rencanaId);
+    const sejak = semua
+      .filter((p) => p.arah === 'keluar' && p.status === 'terkirim')
+      .reduce((terakhir, p) => ((p.dikirim_pada ?? '') > terakhir ? p.dikirim_pada! : terakhir), '');
+    return semua.filter(
+      (p) => p.arah === 'masuk' && p.saluran !== 'simulasi' && p.dibuat >= sejak,
+    ).length;
+  }
+
+  async simpanBalasanVendorMasuk(
+    data: BalasanVendorMasuk,
+  ): Promise<{ pesan: BarisPesanVendor; penawaran: BarisPenawaran }> {
     const rencana = this.rencanaMap.get(data.rencana_id);
     if (!rencana) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
@@ -1015,12 +1065,19 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       saluran: data.sumber,
       email_tujuan: data.email_pengirim ?? null,
       vendor_nama_bebas: data.vendor_nama,
-      email_message_id: null,
+      email_message_id: data.email_message_id ?? null,
       kunci_idempoten: null,
       dikirim_pada: sekarang,
       dibuat: sekarang,
     };
     this.pesanMap.set(pesan.id, pesan);
+    if (
+      data.batas_per_putaran !== undefined &&
+      this.hitungBalasanSejakPesanTerakhir(data.rencana_id) > data.batas_per_putaran
+    ) {
+      this.pesanMap.delete(pesan.id);
+      throw galatBalasanTerlaluBanyak();
+    }
 
     const penawaran: BarisPenawaran = {
       id: randomUUID(),

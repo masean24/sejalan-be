@@ -29,7 +29,7 @@
 | `GET /api/kpr/subsidi?...` | Cek syarat KPR subsidi | F3 |
 | `GET /api/harga?kategori=&kota_kab=` | Ambil data harga beserta sumbernya | F7 |
 | `POST /api/rencana/[id]/pesan` | Simpan draf pesan vendor | F8 |
-| `POST /api/pesan/[id]/kirim` | Kirim pesan. Butuh header `Idempotency-Key`. Penerima diambil dari draf yang disetujui | F8 |
+| `POST /api/pesan/[id]/kirim` | Kirim pesan. Butuh header `Idempotency-Key`. Penerima diambil dari draf yang disetujui. Bila email gagal: 502, dan pesan kembali menjadi draf | F8 |
 | `GET /api/rencana/[id]/penawaran` | Ambil balasan dan rincian biaya | F9 |
 | `POST /api/rencana/[id]/persetujuan` | Setuju, ubah, atau tolak | F11 |
 | `POST /api/rencana/[id]/kunci` | Kunci rencana jika dua calon setuju | F11 |

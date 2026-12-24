@@ -19,6 +19,7 @@ import {
 } from '../hitung/pesta.js';
 import { cariRumahTerdekat } from '../hitung/rumah-terdekat.js';
 import { cekKelayakanKprSubsidi, type StatusNikah } from '../hitung/subsidi.js';
+import { emailMasukResendSchema } from '../kontrak/api.js';
 import type {
   BuatPesanInput,
   BuatRencanaInput,
@@ -41,6 +42,7 @@ import {
 } from '../kontrak/umum.js';
 import { buatBalasanVendorSimulasi } from '../vendor-simulasi/pemuat.js';
 import {
+  ambilIsiEmailMasukResend,
   cekStatusResend,
   ekstrakRencanaDariEmailMasuk,
   kirimEmailVendorResend,
@@ -61,10 +63,20 @@ import {
 import type {
   AntarmukaPenyimpanan,
   BarisPenawaran,
+  BarisPesanVendor,
   BarisRiwayatAgen,
   BarisSkenario,
+  JenisKuota,
   KonteksAkses,
 } from './penyimpanan.js';
+import {
+  adalahPihakSaya,
+  adalahRencanaNyata,
+  namaVendorSama,
+  pasanganSudahBergabung,
+  pesanUntukVendor,
+  vendorPesanTerakhir,
+} from './aturan-akses.js';
 import { pilihanSamaDisetujui } from './persetujuan.js';
 import {
   cariBenturanTanpaBocorkanRahasia,
@@ -77,7 +89,20 @@ export const BATAS_KUOTA_HARIAN = {
   panggilan_ai: 40,
   pesan_terkirim: 10,
   atur_ulang: 20,
+  email_terkirim: 5,
 } as const;
+
+/** Batas seluruh aplikasi. Login anonim bisa dibuat berulang, jadi batas per pengguna saja tidak cukup. */
+export const BATAS_HARIAN_APLIKASI = {
+  panggilan_ai: 2_000,
+  email_terkirim: 20,
+} as const;
+
+/** Balasan dari luar (portal dan email) yang diterima untuk satu pesan terkirim. */
+export const BATAS_BALASAN_PER_PESAN = 10;
+
+const MASA_UNDANGAN_PASANGAN_MS = 7 * 24 * 3_600_000;
+const NAMA_VENDOR_BAWAAN = 'Vendor Pernikahan';
 
 /**
  * Jatah pencarian web per hari untuk seluruh aplikasi, bukan per pengguna, karena siapa pun bisa
@@ -292,11 +317,8 @@ export class LayananSejalan {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pihak tidak ditemukan pada rencana ini.', 404);
     }
     // Di Mode Nyata 2 Perangkat, perangkat hanya boleh mengisi batas_rahasia miliknya sendiri
-    if (!rencana.mode_demo && pihak.peran !== 'keluarga') {
-      const milikSaya =
-        pihak.pengguna_id === akses.userId ||
-        (pihak.peran === 'calon_a' && rencana.pemilik === akses.userId);
-      if (!milikSaya) {
+    if (adalahRencanaNyata(rencana) && pihak.peran !== 'keluarga') {
+      if (!adalahPihakSaya(rencana, pihak, akses.userId)) {
         throw new GalatAplikasi(
           'TIDAK_BERWENANG',
           `Di Mode Nyata, hanya perangkat ${pihak.nama} yang dapat mengubah masukan dan batas pribadinya.`,
@@ -712,10 +734,33 @@ export class LayananSejalan {
     return hasil;
   }
 
+  /** Memotong satu jatah milik pengguna, lalu memastikan jatah seluruh aplikasi hari ini belum habis. */
+  private async pakaiKuotaBersama(
+    pemilik: string,
+    jenis: keyof typeof BATAS_HARIAN_APLIKASI,
+  ): Promise<void> {
+    await this.penyimpanan.pakaiKuotaHarian(pemilik, jenis, BATAS_KUOTA_HARIAN[jenis]);
+    const total = await this.penyimpanan.totalPemakaianHariIni(jenis);
+    if (total <= BATAS_HARIAN_APLIKASI[jenis]) return;
+
+    await this.penyimpanan.kembalikanKuotaHarian(pemilik, jenis);
+    throw new GalatAplikasi(
+      'BATAS_PEMAKAIAN',
+      jenis === 'email_terkirim'
+        ? 'Batas email hari ini sudah tercapai. Coba lagi besok atau pakai portal vendor.'
+        : 'Pemakaian AI hari ini sudah penuh. Hitungan pesta dan KPR tetap dapat digunakan.',
+      429,
+    );
+  }
+
+  async pakaiKuotaAi(pemilik: string): Promise<void> {
+    await this.pakaiKuotaBersama(pemilik, 'panggilan_ai');
+  }
+
   /** Memakai satu jatah AI harian. Mengembalikan false bila jatahnya habis. */
   private async pakaiJatahAi(pemilik: string): Promise<boolean> {
     try {
-      await this.penyimpanan.pakaiKuotaHarian(pemilik, 'panggilan_ai', BATAS_KUOTA_HARIAN.panggilan_ai);
+      await this.pakaiKuotaAi(pemilik);
       return true;
     } catch (galat) {
       const jatahHabis = galat instanceof GalatAplikasi && galat.kode === 'BATAS_PEMAKAIAN';
@@ -1307,6 +1352,10 @@ export class LayananSejalan {
       );
     }
 
+    if (saluranAkhir === 'email_resend' && pesan.status !== 'terkirim') {
+      await this.pastikanBolehKirimEmail(akses, pesan.rencana_id);
+    }
+
     // Audit Fix #5: Cek kuota tanpa langsung memotong; kuota hanya dipotong bila benar-benar terkirim.
     await this.penyimpanan.cekKuotaHarian(
       akses.userId,
@@ -1319,7 +1368,8 @@ export class LayananSejalan {
       const hasilKirim = await this.penyimpanan.kirimPesanAtomik(
         akses,
         pesanId,
-        kunciIdempoten.trim(),
+        // Awalan id pesan: kunci milik pengguna lain tidak bisa membuat pesan ini dianggap sudah terkirim
+        `${pesanId}:${kunciIdempoten.trim()}`,
       );
 
       if (hasilKirim.status === 'SUDAH_TERKIRIM') {
@@ -1330,15 +1380,13 @@ export class LayananSejalan {
         };
       }
 
-      // Baru catat pemakaian kuota setelah pesan benar-benar berstatus 'terkirim'
-      await this.penyimpanan.pakaiKuotaHarian(
-        akses.userId,
-        'pesan_terkirim',
-        BATAS_KUOTA_HARIAN.pesan_terkirim,
-      );
-
       let penawaran: BarisPenawaran | null = null;
-      let infoEmail: { terkirim: boolean; idEmail: string | null; alasan?: string } | null = null;
+      const infoEmail = await this.antarPesanAtauBatalkan(akses, pesan, {
+        saluran: saluranAkhir,
+        emailTujuan: emailTujuanAkhir,
+        vendorNama: vendorNamaAkhir ?? NAMA_VENDOR_BAWAAN,
+      });
+      let perluKodePortalBaru = false;
       let infoSimulatorVendor: {
         aktif: boolean;
         putaran: number;
@@ -1347,25 +1395,21 @@ export class LayananSejalan {
       } | null = null;
 
       if (saluranAkhir === 'email_resend' && emailTujuanAkhir) {
-        infoEmail = await kirimEmailVendorResend({
-          rencanaId: pesan.rencana_id,
-          emailTujuan: emailTujuanAkhir,
-          vendorNama: vendorNamaAkhir ?? 'Vendor Pernikahan',
-          subjek: `Permintaan Penawaran Pernikahan (${pesan.jumlah_tamu} Tamu)`,
-          isiTeks: pesan.isi,
-          putaran: pesan.putaran ?? 1,
-        });
         await this.penyimpanan.perbaruiMetadataPesan(pesan.id, {
           saluran: 'email_resend',
           email_tujuan: emailTujuanAkhir,
           vendor_nama_bebas: vendorNamaAkhir,
-          email_message_id: infoEmail.idEmail,
+          email_message_id: infoEmail?.idEmail ?? null,
         });
       } else if (saluranAkhir === 'portal_vendor') {
         await this.penyimpanan.perbaruiMetadataPesan(pesan.id, {
           saluran: 'portal_vendor',
           vendor_nama_bebas: vendorNamaAkhir,
         });
+        perluKodePortalBaru = !(await this.penyimpanan.ikatVendorPortal(
+          pesan.rencana_id,
+          vendorNamaAkhir ?? NAMA_VENDOR_BAWAAN,
+        ));
       } else {
         // Saluran simulasi:
         // - Mode Demo Putaran #1: memakai templat PRD deterministik agar angka Rp135 jt / 23 bulan konsisten.
@@ -1484,9 +1528,7 @@ export class LayananSejalan {
         langkah_ke: 1,
         sub_tugas:
           saluranAkhir === 'email_resend'
-            ? infoEmail?.terkirim
-              ? `Mengirim permintaan penawaran ke email ${emailTujuanAkhir} setelah izin dua calon tercatat`
-              : `Email ke ${emailTujuanAkhir} gagal dikirim. Pesan tetap tercatat dan bisa dibuka lewat portal vendor`
+            ? `Mengirim permintaan penawaran ke email ${emailTujuanAkhir} setelah izin dua calon tercatat`
             : saluranAkhir === 'portal_vendor'
               ? 'Mengirim pesan ke Portal Cosplay Vendor (menunggu balasan live)'
               : 'Mengirim permintaan penawaran setelah izin dua calon tercatat',
@@ -1513,16 +1555,23 @@ export class LayananSejalan {
         penawaran,
         email: infoEmail,
         simulator_vendor: infoSimulatorVendor,
+        perlu_kode_portal_baru: perluKodePortalBaru,
       };
     } catch (galat) {
       // Uji B1: percobaan kirim tanpa persetujuan wajib ditolak DAN tercatat di riwayat_agen!
+      const gagalMengantar =
+        !(galat instanceof GalatAplikasi) ||
+        galat.kode === 'KESALAHAN_SERVER' ||
+        galat.kode === 'BATAS_PEMAKAIAN';
       await this.penyimpanan.catatRiwayatAgen({
         rencana_id: pesan.rencana_id,
         langkah_ke: 1,
-        sub_tugas: 'Percobaan kirim pesan vendor ditolak gerbang persetujuan',
+        sub_tugas: gagalMengantar
+          ? 'Pesan vendor belum terkirim karena kendala pengiriman atau batas harian'
+          : 'Percobaan kirim pesan vendor ditolak gerbang persetujuan',
         alat: 'kirim_permintaan',
         masukan: saringObjekSensitif({ pesan_id: pesanId }),
-        hasil: { ditolak: true },
+        hasil: { ditolak: !gagalMengantar },
         durasi_ms: Date.now() - mulai,
         galat: galat instanceof Error ? galat.message : 'Gagal mengirim pesan',
       });
@@ -1534,6 +1583,73 @@ export class LayananSejalan {
    * Audit Fix #1: Penawaran manual dari juri/pengguna dibedah oleh Agnes AI -> Gemini -> deterministik,
    * tetap memvalidasi kutipan persis di isi_asli, mendeteksi prompt injection, dan menghitung dampak KPR.
    */
+  /** Email asli keluar atas nama aplikasi, jadi hanya untuk rencana yang dipegang dua orang sungguhan. */
+  private async pastikanBolehKirimEmail(akses: KonteksAkses, rencanaId: string): Promise<void> {
+    if (!cekStatusResend().aktif) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        'Pengiriman email belum diaktifkan. Pakai portal vendor untuk mengirim pesan ini.',
+        400,
+      );
+    }
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana || rencana.mode_demo || !pasanganSudahBergabung(rencana)) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Email ke vendor baru bisa dikirim setelah pasanganmu bergabung dari perangkatnya sendiri.',
+        403,
+      );
+    }
+  }
+
+  /**
+   * Memotong kuota lalu mengirim email bila salurannya email. Bila gagal, pesan kembali menjadi draf dan
+   * kuotanya dikembalikan, sehingga pasangan bisa mencoba lagi tanpa meminta persetujuan ulang.
+   */
+  private async antarPesanAtauBatalkan(
+    akses: KonteksAkses,
+    pesan: BarisPesanVendor,
+    tujuan: { saluran: SaluranPesan; emailTujuan: string | null; vendorNama: string },
+  ): Promise<{ terkirim: boolean; idEmail: string | null } | null> {
+    const kuotaTerpotong: JenisKuota[] = [];
+    try {
+      await this.penyimpanan.pakaiKuotaHarian(
+        akses.userId,
+        'pesan_terkirim',
+        BATAS_KUOTA_HARIAN.pesan_terkirim,
+      );
+      kuotaTerpotong.push('pesan_terkirim');
+      if (tujuan.saluran !== 'email_resend' || !tujuan.emailTujuan) return null;
+
+      await this.pakaiKuotaBersama(akses.userId, 'email_terkirim');
+      kuotaTerpotong.push('email_terkirim');
+      const { alasan, ...hasil } = await kirimEmailVendorResend({
+        rencanaId: pesan.rencana_id,
+        pesanId: pesan.id,
+        emailTujuan: tujuan.emailTujuan,
+        vendorNama: tujuan.vendorNama,
+        subjek: `Permintaan Penawaran Pernikahan (${pesan.jumlah_tamu} Tamu)`,
+        isiTeks: pesan.isi,
+        putaran: pesan.putaran ?? 1,
+      });
+      if (!hasil.terkirim) {
+        throw new GalatAplikasi(
+          'KESALAHAN_SERVER',
+          'Email ke vendor belum terkirim. Pesan disimpan lagi sebagai draf dan izin kalian tetap berlaku. Coba kirim lagi sebentar lagi.',
+          502,
+          alasan,
+        );
+      }
+      return hasil;
+    } catch (galat) {
+      await this.penyimpanan.kembalikanPesanKeDraf(pesan.id);
+      for (const jenis of kuotaTerpotong) {
+        await this.penyimpanan.kembalikanKuotaHarian(akses.userId, jenis);
+      }
+      throw galat;
+    }
+  }
+
   async terimaPenawaranManual(
     akses: KonteksAkses,
     rencanaId: string,
@@ -1711,17 +1827,16 @@ export class LayananSejalan {
       );
     }
     // Di Mode Nyata 2 Perangkat, perangkat hanya boleh menyetujui atas nama perannya sendiri!
-    if (!rencana.mode_demo) {
-      const adalahSaya =
-        pihak.pengguna_id === akses.userId ||
-        (pihak.peran === 'calon_a' && rencana.pemilik === akses.userId);
-      if (!adalahSaya) {
-        throw new GalatAplikasi(
-          'TIDAK_BERWENANG',
-          `Di Mode Nyata, persetujuan atas nama ${pihak.nama} wajib dilakukan langsung dari perangkat ${pihak.nama}.`,
-          403,
-        );
-      }
+    if (adalahRencanaNyata(rencana) && !adalahPihakSaya(rencana, pihak, akses.userId)) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        `Di Mode Nyata, persetujuan atas nama ${pihak.nama} wajib dilakukan langsung dari perangkat ${pihak.nama}.`,
+        403,
+      );
+    }
+
+    if (input.objek === 'pesan_vendor') {
+      this.pastikanPesanMilikRencana(rencana, input.objek_id ?? null);
     }
 
     if (input.keputusan === 'setuju') {
@@ -1814,21 +1929,26 @@ export class LayananSejalan {
     };
   }
 
+  /** Persetujuan pesan harus menunjuk satu pesan di rencana ini, supaya tidak berlaku untuk pesan lain. */
+  private pastikanPesanMilikRencana(rencana: RencanaLengkapInternal, pesanId: string | null) {
+    if (!pesanId) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        'Persetujuan pesan vendor harus menyebut pesan yang disetujui.',
+        400,
+      );
+    }
+    if (!rencana.pesan_vendor.some((p) => p.id === pesanId)) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pesan vendor tidak ditemukan pada rencana ini.', 404);
+    }
+  }
+
   /**
    * Dana darurat tidak boleh terpakai (F1 PRD). Website mematikan tombolnya, dan di sini aturannya ditegakkan.
    * Persetujuan juga harus menunjuk hasil hitungan yang ada pada versi ini.
    */
   private pastikanBolehDisetujui(rencana: RencanaLengkapInternal, input: PersetujuanInput) {
-    if (input.objek === 'pesan_vendor') {
-      if (!input.objek_id) {
-        throw new GalatAplikasi(
-          'DATA_TIDAK_VALID',
-          'Persetujuan pesan vendor harus menyebut pesan yang disetujui.',
-          400,
-        );
-      }
-      return;
-    }
+    if (input.objek === 'pesan_vendor') return;
 
     const skenario = (rencana.skenario as unknown as BarisSkenario[]).filter(
       (s) => s.versi === rencana.versi,
@@ -1902,7 +2022,7 @@ export class LayananSejalan {
 
   async aturUlangDemo(akses: KonteksAkses, rencanaId: string) {
     const sekarang = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
-    if (sekarang && !sekarang.mode_demo) {
+    if (sekarang && adalahRencanaNyata(sekarang)) {
       throw new GalatAplikasi(
         'TIDAK_BERWENANG',
         'Atur ulang hanya untuk rencana contoh. Rencana kalian tidak diubah.',
@@ -1981,15 +2101,18 @@ export class LayananSejalan {
   async buatUndanganPasangan(akses: KonteksAkses, rencanaId: string) {
     const kodeMentah = randomBytes(16).toString('hex');
     const kodeHash = createHash('sha256').update(kodeMentah).digest('hex');
+    const berlakuSampai = new Date(Date.now() + MASA_UNDANGAN_PASANGAN_MS).toISOString();
     const info = await this.penyimpanan.simpanKodeUndanganPasangan(
       akses,
       rencanaId,
       kodeHash,
+      berlakuSampai,
     );
     return {
       rencana_id: rencanaId,
       pihak_id: info.pihak_id,
       nama: info.nama,
+      berlaku_sampai: berlakuSampai,
       kode: kodeMentah,
       jalur_gabung: `/gabung?kode=${kodeMentah}`,
       catatan:
@@ -2007,12 +2130,22 @@ export class LayananSejalan {
     const acak = randomBytes(6).toString('hex').toUpperCase();
     const kodePortal = `SJ-${acak.slice(0, 4)}-${acak.slice(4, 8)}-${acak.slice(8, 12)}`;
     const kodeHash = createHash('sha256').update(kodePortal).digest('hex');
-    await this.penyimpanan.simpanKodePortalVendor(akses, rencanaId, kodeHash);
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    // Kode terikat ke vendor yang terakhir dikirimi pesan. Bila belum ada, terikat saat pesan portal dikirim.
+    const pesanKeVendorAsli = (rencana.pesan_vendor as unknown as BarisPesanVendor[]).filter(
+      (p) => p.saluran !== 'simulasi',
+    );
+    const vendorNama = vendorPesanTerakhir(pesanKeVendorAsli);
+    await this.penyimpanan.simpanKodePortalVendor(akses, rencanaId, kodeHash, vendorNama);
     return {
       rencana_id: rencanaId,
+      vendor_nama: vendorNama,
       kode_portal: kodePortal,
       jalur_portal: `/portal-vendor?kode=${kodePortal}`,
-      email_resend: cekStatusResend(),
+      email_resend: { aktif: cekStatusResend().aktif },
     };
   }
 
@@ -2027,7 +2160,15 @@ export class LayananSejalan {
         404,
       );
     }
-    return ruang;
+    const { vendor_portal: vendorTerikat, pesan: semuaPesan, ...info } = ruang;
+    const vendorNama =
+      vendorTerikat ?? vendorPesanTerakhir(semuaPesan.filter((p) => p.saluran !== 'email_resend'));
+    // Vendor hanya melihat percakapannya sendiri. Penawaran vendor lain tidak boleh ikut terbaca.
+    const pesanVendorIni = semuaPesan.filter(
+      (p) =>
+        vendorNama !== null && namaVendorSama(p.vendor_nama_bebas ?? NAMA_VENDOR_BAWAAN, vendorNama),
+    );
+    return { ...info, vendor_nama: vendorNama, pesan: pesanVendorIni.map(pesanUntukVendor) };
   }
 
   async terimaBalasanPortalVendor(input: {
@@ -2037,25 +2178,35 @@ export class LayananSejalan {
     isi_balasan: string;
   }) {
     const ruang = await this.ambilRuangPortalVendor(input.kode);
+    const vendorNama = ruang.vendor_nama;
+    const sudahAdaPesanPasangan = ruang.pesan.some((p) => p.arah !== 'masuk');
+    if (!vendorNama || !sudahAdaPesanPasangan) {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Belum ada pesan dari pasangan untuk dibalas. Tunggu pesannya masuk dulu.',
+        409,
+      );
+    }
     const putaranTerakhir = ruang.pesan.reduce(
       (maks, p) => Math.max(maks, Number(p.putaran ?? 1)),
       1,
     );
     const tersimpan = await this.penyimpanan.simpanBalasanVendorMasuk({
       rencana_id: ruang.rencana_id,
-      vendor_nama: input.vendor_nama,
+      vendor_nama: vendorNama,
       kategori: input.kategori,
       sumber: 'portal_vendor',
       isi_asli: input.isi_balasan,
       putaran: putaranTerakhir,
+      batas_per_putaran: BATAS_BALASAN_PER_PESAN,
     });
 
     await this.penyimpanan.catatRiwayatAgen({
       rencana_id: ruang.rencana_id,
       langkah_ke: 1,
-      sub_tugas: `Menerima balasan live dari ${input.vendor_nama} via Portal Vendor (Putaran #${putaranTerakhir})`,
+      sub_tugas: `Menerima balasan live dari ${vendorNama} via Portal Vendor (Putaran #${putaranTerakhir})`,
       alat: 'baca_penawaran',
-      masukan: { vendor_nama: input.vendor_nama, sumber: 'portal_vendor', putaran: putaranTerakhir },
+      masukan: { vendor_nama: vendorNama, sumber: 'portal_vendor', putaran: putaranTerakhir },
       hasil: { penawaran_id: tersimpan.penawaran.id, pesan_id: tersimpan.pesan.id },
       durasi_ms: 1,
     });
@@ -2063,7 +2214,7 @@ export class LayananSejalan {
     return {
       rencana_id: ruang.rencana_id,
       putaran: putaranTerakhir,
-      pesan: tersimpan.pesan,
+      pesan: pesanUntukVendor(tersimpan.pesan),
       penawaran: tersimpan.penawaran,
     };
   }
@@ -2075,6 +2226,7 @@ export class LayananSejalan {
     subject?: string;
     text: string;
     kategori?: KategoriVendor;
+    email_message_id?: string | null;
   }) {
     const ident = ekstrakRencanaDariEmailMasuk({
       rencana_id: input.rencana_id,
@@ -2104,6 +2256,8 @@ export class LayananSejalan {
       isi_asli: input.text,
       putaran: 1,
       email_pengirim: input.from,
+      email_message_id: input.email_message_id ?? null,
+      batas_per_putaran: BATAS_BALASAN_PER_PESAN,
     });
 
     await this.penyimpanan.catatRiwayatAgen({
@@ -2121,6 +2275,46 @@ export class LayananSejalan {
       pesan: tersimpan.pesan,
       penawaran: tersimpan.penawaran,
     };
+  }
+
+  /**
+   * Webhook resmi Resend hanya membawa data ringkas, jadi isi emailnya diambil lagi dari Resend.
+   * Yang tidak bisa diproses dijawab "diabaikan" (200) supaya Resend tidak mengirim ulang terus-menerus.
+   */
+  async terimaWebhookResend(peristiwa: { type: string; data?: unknown }) {
+    if (peristiwa.type !== 'email.received') {
+      return { diabaikan: true as const, alasan: 'Jenis peristiwa tidak dipakai.' };
+    }
+    const terurai = emailMasukResendSchema.safeParse(peristiwa.data);
+    if (!terurai.success) {
+      return { diabaikan: true as const, alasan: 'Data email tidak dikenali.' };
+    }
+    const email = terurai.data;
+    const nomorEmail = email.message_id ?? email.email_id;
+    if (await this.penyimpanan.adaEmailMasuk(nomorEmail)) {
+      return { diabaikan: true as const, alasan: 'Email ini sudah diterima sebelumnya.' };
+    }
+
+    const isi = (await ambilIsiEmailMasukResend(email.email_id)).slice(0, 10_000);
+    if (isi.length < 5) {
+      return { diabaikan: true as const, alasan: 'Isi email kosong.' };
+    }
+    try {
+      const hasil = await this.terimaWebhookEmailVendor({
+        from: email.from,
+        to: email.to,
+        subject: email.subject,
+        text: isi,
+        email_message_id: nomorEmail,
+      });
+      return { diabaikan: false as const, ...hasil };
+    } catch (galat) {
+      const tidakPerluDiulang =
+        galat instanceof GalatAplikasi &&
+        (galat.kode === 'TIDAK_DITEMUKAN' || galat.kode === 'BATAS_PEMAKAIAN');
+      if (!tidakPerluDiulang) throw galat;
+      return { diabaikan: true as const, alasan: galat.message };
+    }
   }
 
   /**

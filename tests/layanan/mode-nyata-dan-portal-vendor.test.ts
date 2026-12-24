@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { PenyediaLlmGanda } from '../../src/agen/penyedia-llm.js';
 import { buatAplikasi } from '../../src/app.js';
 import { PenyimpananMemori } from '../../src/basisdata/penyimpanan-memori.js';
@@ -277,15 +277,20 @@ describe('Mode Nyata 2 Perangkat, Portal Cosplay Vendor Multi-Putaran, & Webhook
     expect(jsonNego.data.putaran).toBe(2);
 
     // Uji Webhook Email Masuk Vendor dengan prefix [SEJALAN:<8-char>]
+    vi.stubEnv('RESEND_WEBHOOK_SECRET', 'rahasia-uji-webhook');
     const resWebhook = await app.request('/api/webhook/email-vendor', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-sejalan-webhook-secret': 'rahasia-uji-webhook',
+      },
       body: JSON.stringify({
         from: 'sales@cateringmelati.id',
         subject: `Re: Penawaran [SEJALAN:${r.id.slice(0, 8)}]`,
         text: 'Baik kak, kami beri diskon all-in Rp180.000 per tamu sudah termasuk pajak dan listrik, tanpa biaya lembur.',
       }),
     });
+    vi.unstubAllEnvs();
     expect(resWebhook.status).toBe(201);
   });
 

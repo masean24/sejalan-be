@@ -92,7 +92,20 @@ export interface KonteksAkses {
   tokenAkses?: string;
 }
 
-export type JenisKuota = 'panggilan_ai' | 'pesan_terkirim' | 'atur_ulang';
+export type JenisKuota = 'panggilan_ai' | 'pesan_terkirim' | 'atur_ulang' | 'email_terkirim';
+
+export interface BalasanVendorMasuk {
+  rencana_id: string;
+  vendor_nama: string;
+  kategori: KategoriVendor;
+  sumber: 'simulasi' | 'portal_vendor' | 'email_resend';
+  isi_asli: string;
+  putaran: number;
+  email_pengirim?: string | null;
+  email_message_id?: string | null;
+  /** Jumlah balasan dari luar yang diterima untuk satu pesan terkirim. Kosong = tidak dibatasi. */
+  batas_per_putaran?: number;
+}
 
 export interface RingkasanRencanaMilik {
   id: string;
@@ -277,6 +290,9 @@ export interface AntarmukaPenyimpanan {
     kunciIdempoten: string,
   ): Promise<{ status: 'terkirim' | 'SUDAH_TERKIRIM'; pesan_id: string }>;
 
+  /** Mengembalikan pesan yang gagal dikirim menjadi draf. Persetujuannya tetap berlaku. */
+  kembalikanPesanKeDraf(pesanId: string): Promise<void>;
+
   simpanPenawaran(
     akses: KonteksAkses,
     data: {
@@ -364,6 +380,12 @@ export interface AntarmukaPenyimpanan {
     batasMaksimal: number,
   ): Promise<{ terpakai: number; batas: number }>;
 
+  /** Mengembalikan satu jatah yang sudah dipotong, misalnya karena emailnya gagal terkirim. */
+  kembalikanKuotaHarian(pemilik: string, jenis: JenisKuota): Promise<void>;
+
+  /** Pemakaian hari ini oleh semua pengguna. */
+  totalPemakaianHariIni(jenis: JenisKuota): Promise<number>;
+
   /** Hasil pencarian pasar yang sama sejak waktu tertentu, atau null bila belum ada. */
   ambilHasilPencarian(kunci: string, sejak: Date): Promise<HasilPencarianPasarLive | null>;
 
@@ -392,6 +414,7 @@ export interface AntarmukaPenyimpanan {
     akses: KonteksAkses,
     rencanaId: string,
     kodeHash: string,
+    berlakuSampai: string,
   ): Promise<{ pihak_id: string; nama: string }>;
 
   gabungPasanganDenganKode(
@@ -404,6 +427,7 @@ export interface AntarmukaPenyimpanan {
     akses: KonteksAkses,
     rencanaId: string,
     kodeHash: string,
+    vendorNama: string | null,
   ): Promise<void>;
 
   ambilRuangPortalVendor(kodeHash: string): Promise<{
@@ -413,18 +437,19 @@ export interface AntarmukaPenyimpanan {
     kota_kab: string;
     target_tamu: number;
     nama_pasangan: string;
+    vendor_portal: string | null;
     pesan: BarisPesanVendor[];
   } | null>;
 
-  simpanBalasanVendorMasuk(data: {
-    rencana_id: string;
-    vendor_nama: string;
-    kategori: KategoriVendor;
-    sumber: 'simulasi' | 'portal_vendor' | 'email_resend';
-    isi_asli: string;
-    putaran: number;
-    email_pengirim?: string | null;
-  }): Promise<{ pesan: BarisPesanVendor; penawaran: BarisPenawaran }>;
+  /** Mengikat kode portal yang belum punya vendor. Mengembalikan false bila kodenya milik vendor lain. */
+  ikatVendorPortal(rencanaId: string, vendorNama: string): Promise<boolean>;
+
+  simpanBalasanVendorMasuk(
+    data: BalasanVendorMasuk,
+  ): Promise<{ pesan: BarisPesanVendor; penawaran: BarisPenawaran }>;
+
+  /** Penyedia email bisa mengirim webhook yang sama lebih dari sekali. */
+  adaEmailMasuk(emailMessageId: string): Promise<boolean>;
 
   cariRencanaIdDariPrefix(prefix: string): Promise<string | null>;
 }

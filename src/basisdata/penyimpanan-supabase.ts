@@ -14,17 +14,24 @@ import {
 } from '../kontrak/umum.js';
 import type { ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
 import type { HasilPencarianPasarLive } from '../layanan/pencarian-pasar.js';
-import type {
-  AntarmukaPenyimpanan,
-  BarisPenawaran,
-  BarisPesanVendor,
-  BarisRiwayatAgen,
-  BarisSkenario,
-  BarisVendor,
-  JenisKuota,
-  KonteksAkses,
+import {
+  type AntarmukaPenyimpanan,
+  type BalasanVendorMasuk,
+  type BarisPenawaran,
+  type BarisPesanVendor,
+  type BarisRiwayatAgen,
+  type BarisSkenario,
+  type BarisVendor,
+  type JenisKuota,
+  type KonteksAkses,
 } from '../layanan/penyimpanan.js';
 import type { DataPihakLengkap, RencanaLengkapInternal } from '../layanan/privasi.js';
+import {
+  galatBalasanTerlaluBanyak,
+  galatUndanganSudahDipakai,
+  namaVendorSama,
+  pastikanUndanganBolehDipakai,
+} from '../layanan/aturan-akses.js';
 import { buatKlienAdmin, buatKlienPengguna } from './klien.js';
 
 function petakanGalatPostgres(pesan: string): GalatAplikasi {
@@ -51,13 +58,17 @@ function petakanGalatPostgres(pesan: string): GalatAplikasi {
     'KESALAHAN_SERVER',
     'Terjadi kendala saat mengakses basis data.',
     500,
+    pesan, // Hanya untuk catatan server, tidak ikut ke respons
   );
 }
 
+const MAKS_PERCOBAAN_KUOTA = 12;
+
 /**
  * Implementasi produksi penyimpanan berbasis Supabase Postgres + RLS.
- * Klien pengguna dipakai agar RLS tetap aktif; klien admin hanya untuk operasi khusus
- * (batas_rahasia tersaring server, RPC atomik, riwayat_agen, pemakaian, dan tautan keluarga).
+ * Membaca memakai klien pengguna agar RLS tetap aktif. Menulis selalu lewat `klienTulis`: RLS dulu
+ * memastikan pengguna ini peserta rencana, lalu server yang menulis. Peran `authenticated` sendiri
+ * tidak punya izin tulis, supaya aturan persetujuan tidak bisa dilewati lewat Data API.
  */
 export class PenyimpananSupabase implements AntarmukaPenyimpanan {
   /** Dipakai bila tabel `catatan_pencarian` belum dimigrasi atau sedang tidak terjangkau. */
@@ -168,7 +179,6 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     akses: KonteksAkses,
     data: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
   ): Promise<RencanaLengkapInternal> {
-    const klien = this.klienUntuk(akses);
     const admin = buatKlienAdmin();
 
     const muatanRencana = {
@@ -181,7 +191,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       kebutuhan_lain: data.kebutuhan_lain ?? 60_000_000,
     };
 
-    let { data: rencanaBaru, error: errRencana } = await klien
+    let { data: rencanaBaru, error: errRencana } = await admin
       .from('rencana')
       .insert(muatanRencana)
       .select('*')
@@ -190,7 +200,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     if (errRencana && errRencana.message.includes('mode_demo')) {
       const { mode_demo: _abaikan, ...muatanDasar } = muatanRencana;
       void _abaikan;
-      const resDasar = await klien.from('rencana').insert(muatanDasar).select('*').single();
+      const resDasar = await admin.from('rencana').insert(muatanDasar).select('*').single();
       rencanaBaru = resDasar.data;
       errRencana = resDasar.error;
     }
@@ -211,14 +221,14 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
         muatanPihak.pengguna_id = akses.userId;
       }
 
-      let { data: pihakBaru, error: errPihak } = await klien
+      let { data: pihakBaru, error: errPihak } = await admin
         .from('pihak')
         .insert(muatanPihak)
         .select('id')
         .single();
 
       if (errPihak && errPihak.message.includes('pengguna_id')) {
-        const resLama = await klien
+        const resLama = await admin
           .from('pihak')
           .insert({ rencana_id: rencanaId, peran: p.peran, nama: p.nama })
           .select('id')
@@ -244,7 +254,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     }
 
     if (data.profil_dana) {
-      const { error } = await klien.from('profil_dana').insert({
+      const { error } = await admin.from('profil_dana').insert({
         rencana_id: rencanaId,
         ...data.profil_dana,
       });
@@ -252,7 +262,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     }
 
     if (data.rencana_kpr) {
-      await this.sisipkanAtauPerbaruiRencanaKpr(klien, rencanaId, data.rencana_kpr, 'insert');
+      await this.sisipkanAtauPerbaruiRencanaKpr(admin, rencanaId, data.rencana_kpr, 'insert');
     }
 
     const lengkap = await this.ambilRencanaLengkap(akses, rencanaId);
@@ -260,6 +270,12 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       throw new GalatAplikasi('KESALAHAN_SERVER', 'Gagal membaca rencana baru.', 500);
     }
     return lengkap;
+  }
+
+  /** Klien server untuk menulis, hanya setelah pengguna terbukti peserta rencana ini. */
+  private async klienTulis(akses: KonteksAkses, rencanaId: string): Promise<SupabaseClient> {
+    await this.pastikanPemilik(akses, rencanaId);
+    return buatKlienAdmin();
   }
 
   async ambilRencanaLengkap(
@@ -401,7 +417,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     rencanaId: string,
     statusBaru: StatusRencana,
   ): Promise<void> {
-    const klien = this.klienUntuk(akses);
+    const klien = await this.klienTulis(akses, rencanaId);
     const { error } = await klien
       .from('rencana')
       .update({ status: statusBaru })
@@ -419,7 +435,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       );
     }
     const baru = rencana.jumlah_susun_ulang + 1;
-    const klien = this.klienUntuk(akses);
+    const klien = buatKlienAdmin();
     const { error } = await klien
       .from('rencana')
       .update({ jumlah_susun_ulang: baru })
@@ -447,7 +463,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
         409,
       );
     }
-    const klien = this.klienUntuk(akses);
+    const klien = buatKlienAdmin();
     const muatan: Record<string, unknown> = {
       target_tamu: pengaturan.target_tamu,
       harga_per_tamu: pengaturan.harga_per_tamu,
@@ -472,8 +488,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     rencanaId: string,
     profil: NonNullable<RencanaLengkapInternal['profil_dana']>,
   ): Promise<{ versi: number }> {
-    await this.pastikanPemilik(akses, rencanaId);
-    const klien = this.klienUntuk(akses);
+    const klien = await this.klienTulis(akses, rencanaId);
     const { error } = await klien
       .from('profil_dana')
       .upsert(
@@ -551,8 +566,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     rencanaId: string,
     kpr: NonNullable<RencanaLengkapInternal['rencana_kpr']>,
   ): Promise<{ versi: number }> {
-    await this.pastikanPemilik(akses, rencanaId);
-    const klien = this.klienUntuk(akses);
+    const klien = await this.klienTulis(akses, rencanaId);
     await this.sisipkanAtauPerbaruiRencanaKpr(klien, rencanaId, kpr, 'upsert');
     const terbaru = await this.pastikanPemilik(akses, rencanaId);
     return { versi: terbaru.versi };
@@ -608,7 +622,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     versi: number,
     daftar: Array<Omit<BarisSkenario, 'id' | 'rencana_id' | 'versi'>>,
   ): Promise<BarisSkenario[]> {
-    const klien = this.klienUntuk(akses);
+    const klien = await this.klienTulis(akses, rencanaId);
     await klien
       .from('skenario')
       .delete()
@@ -749,7 +763,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       vendor_nama_bebas?: string | null;
     },
   ): Promise<BarisPesanVendor> {
-    const klien = this.klienUntuk(akses);
+    const klien = await this.klienTulis(akses, data.rencana_id);
     const muatanLengkap = {
       rencana_id: data.rencana_id,
       vendor_id: data.vendor_id,
@@ -848,6 +862,23 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     return hasil;
   }
 
+  async kembalikanPesanKeDraf(pesanId: string): Promise<void> {
+    const admin = buatKlienAdmin();
+    const { data: pesan, error } = await admin
+      .from('pesan_vendor')
+      .update({ status: 'draf', kunci_idempoten: null, dikirim_pada: null })
+      .eq('id', pesanId)
+      .select('rencana_id')
+      .single();
+    if (error || !pesan) throw petakanGalatPostgres(error?.message ?? 'Gagal mengembalikan draf.');
+    const { error: errStatus } = await admin
+      .from('rencana')
+      .update({ status: 'MENUNGGU_IZIN_KIRIM' })
+      .eq('id', pesan.rencana_id)
+      .eq('status', 'MENUNGGU_BALASAN');
+    if (errStatus) throw petakanGalatPostgres(errStatus.message);
+  }
+
   async simpanPenawaran(
     akses: KonteksAkses,
     data: {
@@ -943,7 +974,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     if (!penawaran) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Penawaran tidak ditemukan.', 404);
     }
-    const klien = this.klienUntuk(akses);
+    const klien = await this.klienTulis(akses, penawaran.rencana_id);
     await klien.from('biaya').delete().eq('penawaran_id', penawaranId);
     const { data, error } = await klien
       .from('biaya')
@@ -968,7 +999,9 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
   }
 
   async tandaiPesanDitolak(akses: KonteksAkses, pesanId: string): Promise<void> {
-    const klien = this.klienUntuk(akses);
+    const pesan = await this.ambilPesanById(akses, pesanId);
+    if (!pesan) return;
+    const klien = await this.klienTulis(akses, pesan.rencana_id);
     const { error } = await klien
       .from('pesan_vendor')
       .update({ status: 'ditolak' })
@@ -981,7 +1014,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     akses: KonteksAkses,
     data: Parameters<AntarmukaPenyimpanan['catatPersetujuan']>[1],
   ): Promise<{ id: string }> {
-    const klien = this.klienUntuk(akses);
+    const klien = await this.klienTulis(akses, data.rencana_id);
     // Hindari perilaku ambigu PostgREST upsert dengan NULLS NOT DISTINCT pada objek_id = null
     let qCari = klien
       .from('persetujuan')
@@ -1174,45 +1207,89 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     return { terpakai: saatIni, batas: batasMaksimal };
   }
 
+  /**
+   * Mengubah hitungan hanya bila nilainya masih sama seperti saat dibaca, lalu mencoba lagi bila
+   * didahului permintaan lain. Tanpa ini, permintaan serentak bisa melewati batas harian.
+   */
+  private async ubahKuotaHarian(
+    pemilik: string,
+    jenis: JenisKuota,
+    hitungBaru: (saatIni: number) => number | null,
+  ): Promise<number | null> {
+    const admin = buatKlienAdmin();
+    const hariIni = new Date().toISOString().slice(0, 10);
+
+    for (let percobaan = 0; percobaan < MAKS_PERCOBAAN_KUOTA; percobaan++) {
+      const { data: ada, error } = await admin
+        .from('pemakaian')
+        .select('*')
+        .eq('pemilik', pemilik)
+        .eq('tanggal', hariIni)
+        .maybeSingle();
+      if (error) throw petakanGalatPostgres(error.message);
+
+      const saatIni = ada ? Number(ada[jenis] ?? 0) : 0;
+      const baru = hitungBaru(saatIni);
+      if (baru === null) return null;
+
+      if (ada) {
+        const { data: terubah, error: errUbah } = await admin
+          .from('pemakaian')
+          .update({ [jenis]: baru })
+          .eq('id', ada.id)
+          .eq(jenis, saatIni)
+          .select('id');
+        if (errUbah) throw petakanGalatPostgres(errUbah.message);
+        if ((terubah ?? []).length > 0) return baru;
+      } else {
+        const { error: errBuat } = await admin
+          .from('pemakaian')
+          .insert({ pemilik, tanggal: hariIni, [jenis]: baru });
+        if (!errBuat) return baru;
+        const didahuluiPermintaanLain = errBuat.code === '23505';
+        if (!didahuluiPermintaanLain) throw petakanGalatPostgres(errBuat.message);
+      }
+      await new Promise((lanjut) => setTimeout(lanjut, Math.random() * 40 * (percobaan + 1)));
+    }
+
+    throw new GalatAplikasi(
+      'BATAS_PEMAKAIAN',
+      'Terlalu banyak permintaan bersamaan. Coba lagi sebentar.',
+      429,
+    );
+  }
+
   async pakaiKuotaHarian(
     pemilik: string,
     jenis: JenisKuota,
     batasMaksimal: number,
   ): Promise<{ terpakai: number; batas: number }> {
-    const admin = buatKlienAdmin();
-    const hariIni = new Date().toISOString().slice(0, 10);
-
-    const { data: ada } = await admin
-      .from('pemakaian')
-      .select('*')
-      .eq('pemilik', pemilik)
-      .eq('tanggal', hariIni)
-      .maybeSingle();
-
-    const saatIni = ada ? Number(ada[jenis] ?? 0) : 0;
-    if (saatIni >= batasMaksimal) {
+    const terpakai = await this.ubahKuotaHarian(pemilik, jenis, (saatIni) =>
+      saatIni >= batasMaksimal ? null : saatIni + 1,
+    );
+    if (terpakai === null) {
       throw new GalatAplikasi(
         'BATAS_PEMAKAIAN',
         'Kuota pemakaian harian untuk sesi demo ini sudah tercapai. Hitungan pesta dan KPR tetap dapat digunakan.',
         429,
       );
     }
+    return { terpakai, batas: batasMaksimal };
+  }
 
-    const baru = saatIni + 1;
-    if (!ada) {
-      await admin.from('pemakaian').insert({
-        pemilik,
-        tanggal: hariIni,
-        [jenis]: baru,
-      });
-    } else {
-      await admin
-        .from('pemakaian')
-        .update({ [jenis]: baru })
-        .eq('id', ada.id);
-    }
+  async kembalikanKuotaHarian(pemilik: string, jenis: JenisKuota): Promise<void> {
+    await this.ubahKuotaHarian(pemilik, jenis, (saatIni) => (saatIni > 0 ? saatIni - 1 : null));
+  }
 
-    return { terpakai: baru, batas: batasMaksimal };
+  async totalPemakaianHariIni(jenis: JenisKuota): Promise<number> {
+    const { data, error } = await buatKlienAdmin()
+      .from('pemakaian')
+      .select('*')
+      .eq('tanggal', new Date().toISOString().slice(0, 10))
+      .order(jenis, { ascending: false })
+      .limit(1000);
+    if (error) throw petakanGalatPostgres(error.message);
+    return (data ?? []).reduce((jumlah, baris) => jumlah + Number(baris[jenis] ?? 0), 0);
   }
 
   async ambilHasilPencarian(kunci: string, sejak: Date): Promise<HasilPencarianPasarLive | null> {
@@ -1336,10 +1413,15 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     akses: KonteksAkses,
     rencanaId: string,
     kodeHash: string,
+    berlakuSampai: string,
   ): Promise<{ pihak_id: string; nama: string }> {
     await this.pastikanPemilik(akses, rencanaId);
     const admin = buatKlienAdmin();
-    await admin.from('rencana').update({ mode_demo: false }).eq('id', rencanaId);
+    const { error: errMode } = await admin
+      .from('rencana')
+      .update({ mode_demo: false })
+      .eq('id', rencanaId);
+    if (errMode) throw petakanGalatPostgres(errMode.message);
     const { data: calonB, error } = await admin
       .from('pihak')
       .select('id, nama')
@@ -1351,7 +1433,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     }
     const { error: errUpd } = await admin
       .from('pihak')
-      .update({ kode_undangan_hash: kodeHash })
+      .update({ kode_undangan_hash: kodeHash, berlaku_sampai: berlakuSampai })
       .eq('id', calonB.id);
     if (errUpd) throw petakanGalatPostgres(errUpd.message);
     return { pihak_id: calonB.id as string, nama: calonB.nama as string };
@@ -1365,7 +1447,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     const admin = buatKlienAdmin();
     const { data: calonB, error } = await admin
       .from('pihak')
-      .select('id, rencana_id, nama, pengguna_id')
+      .select('id, rencana_id, nama, pengguna_id, berlaku_sampai')
       .eq('kode_undangan_hash', kodeHash)
       .eq('peran', 'calon_b')
       .maybeSingle();
@@ -1377,23 +1459,35 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
         401,
       );
     }
-    if (calonB.pengguna_id && calonB.pengguna_id !== akses.userId) {
-      throw new GalatAplikasi(
-        'TIDAK_BERWENANG',
-        'Undangan ini sudah dipakai oleh perangkat pasangan lain.',
-        403,
-      );
-    }
+    const { data: rencana, error: errRencana } = await admin
+      .from('rencana')
+      .select('pemilik')
+      .eq('id', calonB.rencana_id)
+      .single();
+    if (errRencana) throw petakanGalatPostgres(errRencana.message);
+    pastikanUndanganBolehDipakai({
+      pemilikRencana: rencana.pemilik as string,
+      penggunaCalonB: calonB.pengguna_id as string | null,
+      berlakuSampai: calonB.berlaku_sampai as string | null,
+      penggunaId: akses.userId,
+    });
     const namaAkhir = namaBaru && namaBaru.trim() ? namaBaru.trim() : (calonB.nama as string);
-    const { error: errUpd } = await admin
+    // Syarat pengguna_id mencegah dua perangkat memakai undangan yang sama pada saat bersamaan
+    const ubahPihak = admin
       .from('pihak')
       .update({ pengguna_id: akses.userId, nama: namaAkhir })
       .eq('id', calonB.id);
+    const { data: terubah, error: errUpd } = await (calonB.pengguna_id
+      ? ubahPihak.eq('pengguna_id', akses.userId)
+      : ubahPihak.is('pengguna_id', null)
+    ).select('id');
     if (errUpd) throw petakanGalatPostgres(errUpd.message);
-    await admin
+    if ((terubah ?? []).length === 0) throw galatUndanganSudahDipakai();
+    const { error: errMode } = await admin
       .from('rencana')
       .update({ mode_demo: false })
       .eq('id', calonB.rencana_id);
+    if (errMode) throw petakanGalatPostgres(errMode.message);
 
     return {
       rencana_id: calonB.rencana_id as string,
@@ -1407,21 +1501,61 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     akses: KonteksAkses,
     rencanaId: string,
     kodeHash: string,
+    vendorNama: string | null,
   ): Promise<void> {
-    await this.pastikanPemilik(akses, rencanaId);
-    const admin = buatKlienAdmin();
+    const admin = await this.klienTulis(akses, rencanaId);
     const { error } = await admin
+      .from('rencana')
+      .update({ kode_portal_vendor_hash: kodeHash, vendor_portal: vendorNama })
+      .eq('id', rencanaId);
+    if (!error) return;
+    if (!error.message.includes('vendor_portal')) throw petakanGalatPostgres(error.message);
+
+    // Kolom vendor_portal belum dimigrasi: ruang mengikuti vendor dari pesan terkirim terakhir
+    const { error: errDasar } = await admin
       .from('rencana')
       .update({ kode_portal_vendor_hash: kodeHash })
       .eq('id', rencanaId);
+    if (errDasar) throw petakanGalatPostgres(errDasar.message);
+  }
+
+  async ikatVendorPortal(rencanaId: string, vendorNama: string): Promise<boolean> {
+    const admin = buatKlienAdmin();
+    const { error } = await admin
+      .from('rencana')
+      .update({ vendor_portal: vendorNama })
+      .eq('id', rencanaId)
+      .not('kode_portal_vendor_hash', 'is', null)
+      .is('vendor_portal', null);
+    if (error) {
+      if (error.message.includes('vendor_portal')) return true;
+      throw petakanGalatPostgres(error.message);
+    }
+    const { data } = await admin
+      .from('rencana')
+      .select('vendor_portal')
+      .eq('id', rencanaId)
+      .maybeSingle();
+    const vendorTerikat = (data?.vendor_portal as string | null | undefined) ?? null;
+    return vendorTerikat === null || namaVendorSama(vendorTerikat, vendorNama);
+  }
+
+  async adaEmailMasuk(emailMessageId: string): Promise<boolean> {
+    const { data, error } = await buatKlienAdmin()
+      .from('pesan_vendor')
+      .select('id')
+      .eq('email_message_id', emailMessageId)
+      .eq('arah', 'masuk')
+      .limit(1);
     if (error) throw petakanGalatPostgres(error.message);
+    return (data ?? []).length > 0;
   }
 
   async ambilRuangPortalVendor(kodeHash: string) {
     const admin = buatKlienAdmin();
     const { data: rencana, error } = await admin
       .from('rencana')
-      .select('id, status, kota_kab, target_tamu, mode_demo')
+      .select('*')
       .eq('kode_portal_vendor_hash', kodeHash)
       .maybeSingle();
     if (error) throw petakanGalatPostgres(error.message);
@@ -1452,19 +1586,43 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       kota_kab: rencana.kota_kab as string,
       target_tamu: Number(rencana.target_tamu ?? 300),
       nama_pasangan: `${a} & ${b}`,
+      vendor_portal: (rencana.vendor_portal as string | null | undefined) ?? null,
       pesan: (pesanRes.data ?? []) as BarisPesanVendor[],
     };
   }
 
-  async simpanBalasanVendorMasuk(data: {
-    rencana_id: string;
-    vendor_nama: string;
-    kategori: KategoriVendor;
-    sumber: 'simulasi' | 'portal_vendor' | 'email_resend';
-    isi_asli: string;
-    putaran: number;
-    email_pengirim?: string | null;
-  }): Promise<{ pesan: BarisPesanVendor; penawaran: BarisPenawaran }> {
+  private async hitungBalasanSejakPesanTerakhir(
+    admin: SupabaseClient,
+    rencanaId: string,
+  ): Promise<number> {
+    const { data: terakhir, error: errTerakhir } = await admin
+      .from('pesan_vendor')
+      .select('dikirim_pada')
+      .eq('rencana_id', rencanaId)
+      .eq('arah', 'keluar')
+      .eq('status', 'terkirim')
+      .order('dikirim_pada', { ascending: false })
+      .limit(1);
+    if (errTerakhir) throw petakanGalatPostgres(errTerakhir.message);
+
+    let kueri = admin
+      .from('pesan_vendor')
+      .select('id', { count: 'exact', head: true })
+      .eq('rencana_id', rencanaId)
+      .eq('arah', 'masuk')
+      .in('saluran', ['portal_vendor', 'email_resend']);
+    const sejak = terakhir?.[0]?.dikirim_pada as string | undefined;
+    if (sejak) kueri = kueri.gte('dibuat', sejak);
+    const { count, error } = await kueri;
+    if (error || count === null) {
+      throw petakanGalatPostgres(error?.message ?? 'Gagal menghitung balasan vendor.');
+    }
+    return count;
+  }
+
+  async simpanBalasanVendorMasuk(
+    data: BalasanVendorMasuk,
+  ): Promise<{ pesan: BarisPesanVendor; penawaran: BarisPenawaran }> {
     const admin = buatKlienAdmin();
     const { data: rencana, error: errR } = await admin
       .from('rencana')
@@ -1491,12 +1649,22 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
         saluran: data.sumber,
         email_tujuan: data.email_pengirim ?? null,
         vendor_nama_bebas: data.vendor_nama,
+        email_message_id: data.email_message_id ?? null,
         dikirim_pada: sekarang,
       })
       .select('*')
       .single();
     if (errP || !pesanRow) {
       throw petakanGalatPostgres(errP?.message ?? 'Gagal menyimpan balasan vendor.');
+    }
+
+    if (data.batas_per_putaran !== undefined) {
+      // Dihitung setelah disimpan, supaya kiriman serentak tidak bisa sama-sama lolos
+      const jumlah = await this.hitungBalasanSejakPesanTerakhir(admin, data.rencana_id);
+      if (jumlah > data.batas_per_putaran) {
+        await admin.from('pesan_vendor').delete().eq('id', pesanRow.id);
+        throw galatBalasanTerlaluBanyak();
+      }
     }
 
     const { data: pnRow, error: errPn } = await admin

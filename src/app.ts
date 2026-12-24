@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
+import { secureHeaders } from 'hono/secure-headers';
 import { streamSSE } from 'hono/streaming';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { PengaturAgenSejalan } from './agen/pengatur.js';
@@ -28,6 +30,7 @@ import {
   masukanPihakSchema,
   penawaranManualSchema,
   pengaturanPestaSchema,
+  peristiwaResendSchema,
   persetujuanSchema,
   portalBalasVendorSchema,
   profilDanaSchema,
@@ -39,6 +42,7 @@ import {
   webhookEmailVendorSchema,
 } from './kontrak/api.js';
 import { GalatAplikasi, uuidSchema } from './kontrak/umum.js';
+import { catatGalat } from './layanan/catatan-galat.js';
 import { cekStatusResend, verifikasiRahasiaWebhookEmail } from './layanan/email-resend.js';
 import { BATAS_PENCARIAN_HARIAN, LayananSejalan } from './layanan/inti.js';
 import type { AntarmukaPencariPasar } from './layanan/pencarian-pasar.js';
@@ -52,6 +56,9 @@ export interface OpsiAplikasi {
   verifikasiToken?: (token: string) => Promise<IdentitasPengguna>;
   asalDiizinkan?: string[];
 }
+
+/** Isian terbesar yang sah (balasan vendor 10.000 huruf) jauh di bawah angka ini. */
+const BATAS_UKURAN_ISI_BYTE = 100 * 1024;
 
 type VariabelHono = {
   akses: KonteksAkses;
@@ -68,6 +75,17 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
 
   const app = new Hono<{ Variables: VariabelHono }>();
 
+  // 0. Header keamanan. API ini hanya mengembalikan JSON/SSE, jadi tidak boleh dibingkai atau memuat apa pun.
+  app.use(
+    '*',
+    secureHeaders({
+      contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+      crossOriginResourcePolicy: 'cross-origin', // Website berada di domain lain
+      xFrameOptions: 'DENY',
+      referrerPolicy: 'no-referrer',
+    }),
+  );
+
   // 1. CORS ketat tanpa wildcard '*' (01-ARSITEKTUR.md)
   app.use(
     '/api/*',
@@ -82,8 +100,18 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     }),
   );
 
+  app.use(
+    '/api/*',
+    bodyLimit({
+      maxSize: BATAS_UKURAN_ISI_BYTE,
+      onError: (c) =>
+        c.json({ ok: false, kode: 'DATA_TIDAK_VALID', pesan: 'Isi permintaan terlalu besar.' }, 413),
+    }),
+  );
+
   // 2. Penangan galat global — selalu mengembalikan format { ok: false, kode, pesan }
-  app.onError((err, c) => {
+  app.onError(async (err, c) => {
+    await catatGalat(err, { metode: c.req.method, jalur: c.req.path });
     if (err instanceof GalatAplikasi) {
       return c.json(
         { ok: false, kode: err.kode, pesan: err.message },
@@ -129,7 +157,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
       status: db.ok ? 'sehat' : 'terganggu',
       versi_aplikasi: '0.5.0',
       basisdata: db,
-      email_resend: cekStatusResend(),
+      email_resend: { aktif: cekStatusResend().aktif },
       waktu: new Date().toISOString(),
     };
     if (!db.ok) {
@@ -193,8 +221,12 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   app.post('/api/webhook/email-vendor', async (c) => {
     const teksMentah = await c.req.text();
     const sah = verifikasiRahasiaWebhookEmail(
-      c.req.header('x-sejalan-webhook-secret'),
-      c.req.header('x-webhook-signature'),
+      {
+        rahasia: c.req.header('x-sejalan-webhook-secret'),
+        svixId: c.req.header('svix-id'),
+        svixTimestamp: c.req.header('svix-timestamp'),
+        svixSignature: c.req.header('svix-signature'),
+      },
       teksMentah,
     );
     if (!sah) {
@@ -205,6 +237,11 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
       jsonMentah = JSON.parse(teksMentah);
     } catch {
       throw new GalatAplikasi('DATA_TIDAK_VALID', 'Body webhook harus berupa JSON valid.', 400);
+    }
+    const peristiwaResend = peristiwaResendSchema.safeParse(jsonMentah);
+    if (peristiwaResend.success) {
+      const hasilResend = await layanan.terimaWebhookResend(peristiwaResend.data);
+      return sukses(c, hasilResend, hasilResend.diabaikan ? 200 : 201);
     }
     const body = parseDenganSkema(jsonMentah, webhookEmailVendorSchema);
     const hasil = await layanan.terimaWebhookEmailVendor(body);
@@ -487,6 +524,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
           });
         });
       } catch (err) {
+        await catatGalat(err, { metode: c.req.method, jalur: c.req.path });
         const muatanGalat =
           err instanceof GalatAplikasi
             ? { ok: false, kode: err.kode, pesan: err.message }
@@ -528,6 +566,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
           });
         });
       } catch (err) {
+        await catatGalat(err, { metode: c.req.method, jalur: c.req.path });
         const muatanGalat =
           err instanceof GalatAplikasi
             ? { ok: false, kode: err.kode, pesan: err.message }
