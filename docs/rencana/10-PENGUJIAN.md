@@ -5,10 +5,10 @@
 | Lapis | Alat | Contoh |
 | --- | --- | --- |
 | Fungsi murni | Vitest di `tests/hitung/` | H1–H9 dan 30 kasus hitung |
-| Layanan dan basis data | Vitest dengan Supabase lokal atau proyek uji | B1, B2, B3, B6, B9 |
+| Layanan dan basis data | Vitest dengan Postgres di dalam proses (PGlite) dan semua migrasi | B1, B2, B3, B6, B9 |
 | Alur penuh | Manual di tautan pratinjau, lalu di produksi | G3 dan 10 kali alur lengkap |
 
-`npm test` di CI hanya menjalankan lapis pertama, karena CI tidak punya basis data. Lapis kedua dijalankan dengan `npm run test:db` di laptop atau terhadap proyek uji.
+`npm test` menjalankan kedua lapis pertama, juga di CI. `npm run test:db` hanya menjalankan tes keamanan dan basis data di `tests/keamanan/`.
 
 ## Kasus perilaku milik Backend
 

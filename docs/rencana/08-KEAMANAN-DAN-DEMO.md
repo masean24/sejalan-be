@@ -61,11 +61,24 @@ Pencarian web (`GET /api/referensi/cari` dan alat agen) dibatasi untuk seluruh a
 
 Saat jatahnya habis, hasil diambil dari katalog lokal (`mode_cadangan: true`). Bila tabelnya belum ada, batas dihitung di memori tiap server, jadi lebih longgar.
 
+Batas laju dihitung di memori tiap server (`src/rute/batas-permintaan.ts`). Angkanya longgar karena juri dan penonton bisa memakai satu jaringan Wi-Fi:
+
+| Hal | Batas awal |
+| --- | --- |
+| Semua permintaan dari satu alamat IP | 1.200 per menit |
+| Semua permintaan satu pengguna | 300 per menit |
+| Kode portal, undangan, atau keluarga yang salah | 30 per 10 menit per alamat IP |
+| Rencana yang disimpan satu pengguna | 30 rencana |
+
+Semua panggilan AI dalam satu permintaan berbagi tenggat 45 detik (`src/agen/tenggat.ts`), karena Vercel memutus permintaan pada detik ke-60. Setelah itu dipakai jawaban cadangan.
+
 ## Email dan portal vendor
 
 - Email asli hanya untuk rencana yang pasangannya sudah bergabung dari perangkat lain. Bila gagal terkirim, pesan kembali menjadi draf, kuotanya kembali, dan persetujuannya tetap berlaku.
 - Webhook email masuk memeriksa tanda tangan Resend (header `svix-*`). Isi `RESEND_WEBHOOK_SECRET` dengan rahasia `whsec_...` dari halaman Webhooks di Resend. Selama kosong, semua email masuk ditolak.
 - Satu kode portal hanya untuk satu vendor. Vendor hanya melihat percakapannya sendiri, dan paling banyak 10 balasan diterima untuk satu pesan.
+- Kode portal berlaku 30 hari. Website sebaiknya mengirimnya lewat header `X-Kode-Portal`, bukan `?kode=`, supaya tidak tercatat di log.
+- Tautan keluarga hanya bisa dikirim sekali. Untuk memperbaiki masukan, pasangan membuat tautan baru.
 - Undangan pasangan berlaku 7 hari dan tidak bisa dipakai pembuat rencananya sendiri.
 
 ## Catatan galat

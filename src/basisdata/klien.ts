@@ -2,6 +2,15 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import { GalatAplikasi } from '../kontrak/umum.js';
 import { bacaEnv } from './env.js';
 
+const BATAS_WAKTU_BASISDATA_MS = 10_000;
+
+/** Permintaan ke Supabase yang menggantung diputus, supaya pengguna mendapat pesan galat dan bukan menunggu terus. */
+const ambilDenganBatasWaktu: typeof fetch = (masukan, init) => {
+  const batas = AbortSignal.timeout(BATAS_WAKTU_BASISDATA_MS);
+  const sinyal = init?.signal ? AbortSignal.any([init.signal, batas]) : batas;
+  return fetch(masukan, { ...init, signal: sinyal });
+};
+
 export interface IdentitasPengguna {
   userId: string;
   isAnonymous: boolean;
@@ -28,6 +37,7 @@ export function buatKlienPengguna(tokenAkses: string): SupabaseClient {
       detectSessionInUrl: false,
     },
     global: {
+      fetch: ambilDenganBatasWaktu,
       headers: {
         Authorization: `Bearer ${tokenAkses}`,
       },
@@ -56,6 +66,7 @@ export function buatKlienAdmin(): SupabaseClient {
       autoRefreshToken: false,
       detectSessionInUrl: false,
     },
+    global: { fetch: ambilDenganBatasWaktu },
   });
 }
 

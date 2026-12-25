@@ -108,6 +108,7 @@ export const BATAS_HARIAN_APLIKASI = {
 export const BATAS_BALASAN_PER_PESAN = 10;
 
 const MASA_UNDANGAN_PASANGAN_MS = 7 * 24 * 3_600_000;
+const MASA_KODE_PORTAL_MS = 30 * 24 * 3_600_000;
 const NAMA_VENDOR_BAWAAN = 'Vendor Pernikahan';
 
 /**
@@ -2207,10 +2208,12 @@ export class LayananSejalan {
       (p) => p.saluran !== 'simulasi',
     );
     const vendorNama = vendorPesanTerakhir(pesanKeVendorAsli);
-    await this.penyimpanan.simpanKodePortalVendor(akses, rencanaId, kodeHash, vendorNama);
+    const berlakuSampai = new Date(Date.now() + MASA_KODE_PORTAL_MS).toISOString();
+    await this.penyimpanan.simpanKodePortalVendor(akses, rencanaId, kodeHash, vendorNama, berlakuSampai);
     return {
       rencana_id: rencanaId,
       vendor_nama: vendorNama,
+      berlaku_sampai: berlakuSampai,
       kode_portal: kodePortal,
       jalur_portal: `/portal-vendor?kode=${kodePortal}`,
       email_resend: { aktif: cekStatusResend().aktif },

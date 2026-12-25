@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { batasWaktuPanggilan, denganBatasWaktu } from '../agen/tenggat.js';
 import { bacaEnv } from '../basisdata/env.js';
 import { bacaCsvHarga, judulSumberHarga, type BarisHarga } from '../basisdata/harga-csv.js';
 import { bacaKatalogRumah, judulSumberRumah } from '../basisdata/rumah-csv.js';
@@ -400,27 +401,6 @@ function dahulukanBankResmi(hasil: HasilPencarianPasarLive): HasilPencarianPasar
   };
 }
 
-function denganBatasWaktu<T>(
-  janji: Promise<T>,
-  batasMs: number,
-  label: string,
-): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const pengatur = setTimeout(() => {
-      reject(new Error(`${label} melewati batas waktu ${batasMs}ms.`));
-    }, batasMs);
-    janji
-      .then((hasil) => {
-        clearTimeout(pengatur);
-        resolve(hasil);
-      })
-      .catch((err) => {
-        clearTimeout(pengatur);
-        reject(err);
-      });
-  });
-}
-
 function deteksiTopikDariKueri(kueri: string, topikBawaan?: TopikPencarianPasar): TopikPencarianPasar {
   if (topikBawaan && topikBawaan !== 'umum') return topikBawaan;
   const teks = kueri.toLowerCase();
@@ -501,7 +481,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
           tools: [{ googleSearch: {} }],
         },
       }),
-      12_000,
+      batasWaktuPanggilan(12_000, 'Gemini Search Grounding'),
       'Gemini Search Grounding',
     );
 
@@ -541,7 +521,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
         max_results: 5,
         exclude_domains: DOMAIN_DIKECUALIKAN,
       }),
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(batasWaktuPanggilan(10_000, 'Tavily Search')),
     });
 
     if (!res.ok) {

@@ -11,8 +11,14 @@ import {
 } from '../kontrak/umum.js';
 import {
   galatBalasanTerlaluBanyak,
+  galatKodePortalKedaluwarsa,
+  galatRencanaTerlaluBanyak,
+  galatTautanKeluargaTidakBerlaku,
+  MAKS_RENCANA_PER_PENGGUNA,
+  MAKS_SUSUN_ULANG,
   namaVendorSama,
   pastikanUndanganBolehDipakai,
+  sudahKedaluwarsa,
 } from '../layanan/aturan-akses.js';
 import type { ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
 import type { HasilPencarianPasarLive } from '../layanan/pencarian-pasar.js';
@@ -131,7 +137,10 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     { rencana_id: string; pihak_id: string; berlaku_sampai: string }
   >();
   /** kodeHash -> ruang. Satu rencana hanya punya satu kode aktif, sama seperti di Supabase. */
-  private portalVendorMap = new Map<string, { rencana_id: string; vendor: string | null }>();
+  private portalVendorMap = new Map<
+    string,
+    { rencana_id: string; vendor: string | null; berlaku_sampai: string }
+  >();
   private hargaDaftar = bacaCsvHarga();
 
   private punyaAkses(rencana: RencanaLengkapInternal, userId: string): boolean {
@@ -190,6 +199,9 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     akses: KonteksAkses,
     data: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
   ): Promise<RencanaLengkapInternal> {
+    const jumlahRencana = [...this.rencanaMap.values()].filter((r) => r.pemilik === akses.userId).length;
+    if (jumlahRencana >= MAKS_RENCANA_PER_PENGGUNA) throw galatRencanaTerlaluBanyak();
+
     const id = randomUUID();
     const sekarang = new Date().toISOString();
     const kedaluwarsa = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -271,7 +283,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
 
   async tambahSusunUlang(akses: KonteksAkses, rencanaId: string): Promise<number> {
     const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
-    if (rencana.jumlah_susun_ulang >= 3) {
+    if (rencana.jumlah_susun_ulang >= MAKS_SUSUN_ULANG) {
       throw new GalatAplikasi(
         'BATAS_SUSUN_ULANG',
         'Agen sudah menyusun ulang maksimal 3 kali. Silakan ubah syarat atau target secara manual.',
@@ -898,13 +910,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     bisaDitawar: string[],
   ): Promise<{ rencana_id: string; pihak_id: string; nama: string }> {
     const dataTautan = this.tautanHashMap.get(kodeHash);
-    if (!dataTautan) {
-      throw new GalatAplikasi(
-        'TIDAK_BERWENANG',
-        'Tautan masukan keluarga tidak ditemukan atau tidak sah.',
-        401,
-      );
-    }
+    if (!dataTautan) throw galatTautanKeluargaTidakBerlaku();
     if (new Date(dataTautan.berlaku_sampai).getTime() < Date.now()) {
       throw new GalatAplikasi(
         'TIDAK_BERWENANG',
@@ -917,6 +923,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     if (!rencana || !pihak) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
     }
+    this.tautanHashMap.delete(kodeHash);
     pihak.masukan = {
       wajib: [...wajib],
       bisa_ditawar: [...bisaDitawar],
@@ -989,12 +996,17 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     rencanaId: string,
     kodeHash: string,
     vendorNama: string | null,
+    berlakuSampai: string,
   ): Promise<void> {
     this.ambilRencanaMilik(akses.userId, rencanaId);
     for (const [hashLama, ruang] of this.portalVendorMap.entries()) {
       if (ruang.rencana_id === rencanaId) this.portalVendorMap.delete(hashLama);
     }
-    this.portalVendorMap.set(kodeHash, { rencana_id: rencanaId, vendor: vendorNama });
+    this.portalVendorMap.set(kodeHash, {
+      rencana_id: rencanaId,
+      vendor: vendorNama,
+      berlaku_sampai: berlakuSampai,
+    });
   }
 
   async ikatVendorPortal(rencanaId: string, vendorNama: string): Promise<boolean> {
@@ -1016,6 +1028,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     const rencanaId = ruang.rencana_id;
     const rencana = this.rencanaMap.get(rencanaId);
     if (!rencana) return null;
+    if (sudahKedaluwarsa(ruang.berlaku_sampai)) throw galatKodePortalKedaluwarsa();
     const calonA = rencana.pihak.find((p) => p.peran === 'calon_a');
     const calonB = rencana.pihak.find((p) => p.peran === 'calon_b');
     const pesan = [...this.pesanMap.values()]

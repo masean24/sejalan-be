@@ -74,6 +74,47 @@ export function galatBalasanTerlaluBanyak(): GalatAplikasi {
   );
 }
 
+/** Cukup longgar untuk mencoba banyak rencana, tetapi basis data tidak bisa dipenuhi satu pengguna. */
+export const MAKS_RENCANA_PER_PENGGUNA = 30;
+export const MAKS_SUSUN_ULANG = 3;
+
+export function galatRencanaTerlaluBanyak(): GalatAplikasi {
+  return new GalatAplikasi(
+    'BATAS_PEMAKAIAN',
+    `Rencana yang kamu buat sudah ${MAKS_RENCANA_PER_PENGGUNA}. Hapus rencana yang tidak dipakai dulu.`,
+    429,
+  );
+}
+
+export function galatTautanKeluargaTidakBerlaku(): GalatAplikasi {
+  return new GalatAplikasi(
+    'TIDAK_BERWENANG',
+    'Tautan ini tidak dikenal atau sudah dipakai. Minta tautan baru ke pasangan.',
+    401,
+  );
+}
+
+export function galatKodePortalKedaluwarsa(): GalatAplikasi {
+  return new GalatAplikasi(
+    'TIDAK_BERWENANG',
+    'Kode ruang ini sudah kedaluwarsa. Minta kode baru ke pasangan.',
+    401,
+  );
+}
+
+export function sudahKedaluwarsa(berlakuSampai: string | null | undefined): boolean {
+  return Boolean(berlakuSampai) && new Date(berlakuSampai!).getTime() < Date.now();
+}
+
+/** Batas bawah dan atas UUID yang diawali potongan ini, misalnya kode di subjek email. */
+export function rentangUuidDariAwalan(awalan: string): { awal: string; akhir: string } | null {
+  const heksa = awalan.toLowerCase().replace(/-/g, '');
+  if (!/^[0-9a-f]{8,32}$/.test(heksa)) return null;
+  const susun = (pengisi: string) =>
+    heksa.padEnd(32, pengisi).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
+  return { awal: susun('0'), akhir: susun('f') };
+}
+
 export function namaVendorSama(a: string | null, b: string | null): boolean {
   const rapikan = (nama: string | null) => (nama ?? '').trim().toLowerCase();
   return rapikan(a) === rapikan(b);

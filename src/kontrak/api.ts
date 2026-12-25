@@ -268,10 +268,19 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
   return {
     versi_kontrak: '2.2.0',
     endpoint: {
+      'GET /api/kesehatan': { deskripsi: 'Publik: keadaan server, basis data, dan email' },
+      'GET /api/kontrak': { deskripsi: 'Publik: daftar endpoint ini' },
       'GET /api/rencana': { deskripsi: 'Daftar rencana milik sesi pengguna aktif (calon_a maupun calon_b)' },
       'POST /api/rencana': z.toJSONSchema(buatRencanaSchema),
+      'GET /api/rencana/:id': {
+        deskripsi:
+          'Rencana lengkap sesuai yang boleh dilihat pengguna. `?sebagai=<pihak_id>` untuk melihat sebagai salah satu calon di rencana contoh',
+      },
       'DELETE /api/rencana/:id': {
         deskripsi: 'Hapus rencana beserta seluruh isinya. Hanya untuk pembuat rencana',
+      },
+      'POST /api/rencana/:id/atur-ulang': {
+        deskripsi: 'Mengembalikan rencana contoh ke keadaan awal. Hanya untuk pembuat rencana contoh',
       },
       'POST /api/rencana/:id/undangan-pasangan': {
         deskripsi: 'Buat kode undangan 2 perangkat agar pasangan bergabung sebagai calon_b (Mode Nyata)',
@@ -304,6 +313,9 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
       'GET /api/rencana/:id/ringkasan-keluarga': {
         deskripsi: 'Ringkasan kesepakatan siap cetak/PDF untuk keluarga (tanpa batas_rahasia)',
       },
+      'GET /api/harga': { query: z.toJSONSchema(queryHargaSchema, { io: 'input' }) },
+      'GET /api/vendor': { deskripsi: 'Daftar vendor simulasi, bisa disaring dengan `?kota_kab=`' },
+      'GET /api/kpr/subsidi': { query: z.toJSONSchema(cekSubsidiQuerySchema, { io: 'input' }) },
       'POST /api/rencana/:id/pesan': z.toJSONSchema(buatPesanSchema),
       'POST /api/rencana/:id/pesan/nego': z.toJSONSchema(buatPesanNegoSchema),
       'POST /api/pesan/:id/kirim': z.toJSONSchema(kirimPesanOpsiSchema),
@@ -311,10 +323,12 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
         deskripsi: 'Buat kode ruang Portal Cosplay Vendor (/portal-vendor) untuk demo saling balas live',
       },
       'GET /api/portal-vendor/ruang': {
-        deskripsi: 'Publik via kode portal: ambil thread pesan aman untuk cosplay vendor (0% data rahasia)',
+        deskripsi:
+          'Publik via kode portal: ambil thread pesan aman untuk cosplay vendor (0% data rahasia). Kirim kodenya lewat header `X-Kode-Portal`; `?kode=` masih diterima',
       },
       'POST /api/portal-vendor/balas': z.toJSONSchema(portalBalasVendorSchema),
       'POST /api/webhook/email-vendor': z.toJSONSchema(webhookEmailVendorSchema),
+      'GET /api/rencana/:id/penawaran': { deskripsi: 'Balasan vendor beserta rincian biayanya' },
       'POST /api/rencana/:id/penawaran-manual': z.toJSONSchema(penawaranManualSchema),
       'POST /api/rencana/:id/persetujuan': z.toJSONSchema(persetujuanSchema),
       'POST /api/rencana/:id/kunci': z.toJSONSchema(kunciRencanaSchema),
@@ -329,6 +343,9 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
       'POST /api/rencana/:id/agen/tanya': z.toJSONSchema(tanyaAgenSchema),
       'POST /api/rencana/:id/agen/tanya/stream': {
         deskripsi: 'Streaming SSE untuk Ko-Pilot interaktif what-if, katalog rumah, dan negosiasi vendor',
+      },
+      'GET /api/rencana/:id/riwayat-agen': {
+        deskripsi: 'Jejak kerja agen: alat yang dipakai, masukan, hasil, dan lamanya',
       },
       'POST /api/rencana/:id/tautan-keluarga': z.toJSONSchema(buatTautanKeluargaSchema),
       'POST /api/keluarga/masukan': z.toJSONSchema(kirimMasukanKeluargaSchema),

@@ -428,6 +428,7 @@ export interface AntarmukaPenyimpanan {
     rencanaId: string,
     kodeHash: string,
     vendorNama: string | null,
+    berlakuSampai: string,
   ): Promise<void>;
 
   ambilRuangPortalVendor(kodeHash: string): Promise<{

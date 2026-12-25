@@ -4,7 +4,7 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['tests/**/*.test.ts'],
-    exclude: ['tests/basisdata/**/*.test.ts', 'node_modules', 'dist'],
+    exclude: ['node_modules', 'dist'],
     globals: false,
   },
 });

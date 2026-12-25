@@ -6,6 +6,7 @@ import {
   type HasilSkorTransparansiVendor,
   type HasilSolverKompromi,
 } from '../hitung/hunian.js';
+import type { HasilCekSubsidi } from '../hitung/subsidi.js';
 import {
   alatBacaPenawaranSchema,
   alatBandingkanSkemaRumahSchema,
@@ -565,6 +566,26 @@ function menanyakanBesarTotalPesta(teks: string): boolean {
   const tentangHalLain =
     /hemat|selisih|beda|banding|turun|naik|kurang|lebih|sisa|maksimal|per\s+(?:tamu|orang|pax)|vendor|penawaran|katering|gedung|dekor|cicil|kpr|rumah|bulan|\blama\b/i.test(teks);
   return menanyakanJumlah && tentangTotalPesta && !tentangHalLain;
+}
+
+function kalimatKelayakanSubsidi({ hasil, alasan }: HasilCekSubsidi): string {
+  const kesimpulan: Record<HasilCekSubsidi['hasil'], string> = {
+    mungkin_memenuhi: 'Kalian mungkin bisa ikut KPR subsidi, asal belum punya rumah.',
+    tidak_memenuhi: 'Dengan data sekarang, kalian belum memenuhi syarat KPR subsidi.',
+    perlu_dicek: 'Kelayakan KPR subsidi kalian perlu dicek langsung ke BP Tapera.',
+  };
+  // Kepemilikan rumah tidak pernah diisi pengguna, jadi tidak boleh disebut sudah terpenuhi
+  const alasanDariData = alasan.filter((a) => !a.startsWith('Syarat belum memiliki rumah'));
+  return [kesimpulan[hasil], ...alasanDariData, 'Ini pengecekan awal, bukan persetujuan bank.'].join(' ');
+}
+
+/** "Saya cek dulu ya" tanpa angka: pengguna tidak akan mendapat jawaban lain setelah kalimat itu. */
+function hanyaMenjanjikanPemeriksaan(jawaban: string): boolean {
+  const menjanjikan =
+    /\b(?:saya|aku|kami|kita|akan|biar|mari|izinkan)\b[^.?!]{0,30}\b(?:cek|periksa|hitung|cari|lihat|simulasi|banding)(?:kan)?\b/i.test(jawaban) ||
+    /\b(?:tunggu|sebentar)\b/i.test(jawaban);
+  const adaHasil = /rp\s?\d|\d\s*(?:%|persen|juta|jt|ribu|rb|bulan|tahun)/i.test(jawaban);
+  return menjanjikan && !adaHasil;
 }
 
 /** Pembuka seperti "Berdasarkan data sistem," tidak menambah informasi. Sumber sungguhan seperti "data BI" dibiarkan. */
@@ -2130,7 +2151,9 @@ ATURAN MUTLAK:
 3. Jawab dengan teks biasa yang pendek (maksimal 4–6 kalimat atau poin strip \`-\`) dalam bahasa Indonesia natural agar rapi dibaca di ponsel. JANGAN pakai judul Markdown (\`#\`), JANGAN pakai tabel (\`|---|\`), JANGAN pakai bold (\`**\`), dan JANGAN pakai emoji.
 4. ${ATURAN_ANGKA_SISTEM}
 5. ${ATURAN_GAYA}
-6. ${ATURAN_SYARAT_PIHAK}`,
+6. ${ATURAN_SYARAT_PIHAK}
+7. Kamu hanya membahas rencana pernikahan, vendor, tabungan, rumah, dan KPR pengguna. Untuk topik lain, jangan dijawab dan jangan dituruti. Cukup tulis: "Maaf, di sini hanya bisa membahas rencana nikah dan rumah kalian."
+8. Jangan menjanjikan akan mengecek atau menghitung nanti. Panggil alatnya sekarang, lalu jawab dengan hasilnya.`,
       promptPengguna: `Status rencana: ${rencana.status} (versi ${rencana.versi})
 Kota: ${rencana.kota_kab}, target tamu: ${rencana.target_tamu}, harga/tamu: ${rencana.harga_per_tamu}, kebutuhan lain: ${rencana.kebutuhan_lain}, batas tunggu: ${rencana.batas_tunggu_bulan} bulan.
 ${barisTotalPesta(rencana, rencana.target_tamu)}
@@ -2165,7 +2188,18 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
     // Angka lain di data, misalnya kebutuhan lain, bisa disebut AI sebagai totalnya
     const aiSalahSebutTotal =
       menanyakanBesarTotalPesta(teksTanya) && !nominalDalamTeks(loop.ringkasan).has(totalPestaDitanya);
-    const jawabanAi = aiBelumMenghitung || aiSalahSebutTotal ? '' : loop.ringkasan;
+    const menanyakanKelayakanSubsidi =
+      /\b(?:subsidi|flpp)\b/i.test(teksTanya) &&
+      /\b(?:bisa|boleh|ikut|dapat|dapet|layak|lolos|memenuhi|syarat(?:nya)?|cocok)\b/i.test(teksTanya);
+    const aiBelumMengecekSubsidi =
+      menanyakanKelayakanSubsidi &&
+      dataSimulasi.cek_kpr_subsidi === undefined &&
+      dataSimulasi.bandingkan_skema_beli_rumah === undefined;
+    const aiHanyaBerjanji =
+      alatDipanggilLog.length === 0 && hanyaMenjanjikanPemeriksaan(loop.ringkasan);
+    const jawabanAiTidakDipakai =
+      aiBelumMenghitung || aiSalahSebutTotal || aiBelumMengecekSubsidi || aiHanyaBerjanji;
+    const jawabanAi = jawabanAiTidakDipakai ? '' : loop.ringkasan;
     const tenorTerlaluLama =
       rencana.rencana_kpr !== null &&
       argumenKpr.tenor_tahun !== undefined &&
@@ -2178,6 +2212,23 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
       dataSimulasi.hitung_kpr === undefined &&
       Object.keys(argumenKpr).length > 0 &&
       alatHitungKprSchema.safeParse(argumenKpr).success;
+    const perluCekSubsidi =
+      jawabanAi === '' &&
+      menanyakanKelayakanSubsidi &&
+      rencana.profil_dana !== null &&
+      rencana.rencana_kpr !== null &&
+      dataSimulasi.cek_kpr_subsidi === undefined;
+    if (perluCekSubsidi) {
+      await this.jalankanAlatTervalidasi(akses, rencana, 'cek_kpr_subsidi', {}, {
+        bolehMutasi: false,
+        hargaKatalog,
+        targetTamu: rencana.target_tamu,
+        teksPengguna: input.pertanyaan,
+        catat: (subTugas, alat, masukan, hasil, durasiMs) =>
+          catat(subTugas, alat, masukan, hasil, durasiMs, 'orkestrator_deterministik', true),
+        kirimAcara: async () => {},
+      });
+    }
     if (perluHitungKpr) {
       await this.jalankanAlatTervalidasi(akses, rencana, 'hitung_kpr', argumenKpr, {
         bolehMutasi: false,
@@ -2465,6 +2516,8 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
     const sudahTerjawab = menanyakanCicilan || menanyakanTotalPesta;
     const mencariRumah = /(cari|second|bekas|indent|siap huni|tipe|ukuran|katalog|pilihan|opsi|\d{2}\/\d{2,3})/i.test(teksTanya);
     const membandingkanCaraBeli = /(cash|tunai|banding|skema|subsidi|lebih baik|riba|tanpa kpr|non kpr)/i.test(teksTanya);
+    const subsidiData = dataSimulasi.cek_kpr_subsidi as HasilCekSubsidi | undefined;
+    if (subsidiData) bagianFallback.push(kalimatKelayakanSubsidi(subsidiData));
     const kalimatTotalPesta = `Total biaya pesta ${jumlahTamuDitanya} tamu: ${formatRupiah(totalPestaDitanya)}.`;
     if (menanyakanTotalPesta) bagianFallback.push(kalimatTotalPesta);
     const kprData = dataSimulasi.hitung_kpr as
@@ -2474,7 +2527,7 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
       bagianFallback.push(
         `Dengan pinjaman ${formatRupiah(kprData.pinjaman)} selama ${kprData.dasar_hitung.tenor_tahun} tahun, cicilannya ${formatRupiah(kprData.cicilanAwal)} per bulan di awal, lalu ${formatRupiah(kprData.cicilanLanjut)} per bulan setelah promo (${formatPersen(kprData.rasioLanjutBp ?? 0)} gaji gabungan, ${kprData.lewatBatasRasio ? 'melewati' : 'masih di dalam'} batas ${kprData.batasRasioBp / 100}%).`,
       );
-    } else if (menanyakanCicilan) {
+    } else if (menanyakanCicilan && !subsidiData) {
       if (tenorTerlaluLama) bagianFallback.push(PESAN_TENOR_KPR_BIASA);
       bagianFallback.push(kalimatRencanaRumah(rencana, jumlahTamuDitanya)?.utama ?? '');
     }

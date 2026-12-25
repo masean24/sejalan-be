@@ -1,6 +1,9 @@
 import { GoogleGenAI, type FunctionDeclaration, Type } from '@google/genai';
 import { OpenAI } from 'openai';
-import type { ChatCompletionMessageParam } from 'openai/resources/chat/completions';
+import type {
+  ChatCompletionCreateParamsNonStreaming,
+  ChatCompletionMessageParam,
+} from 'openai/resources/chat/completions';
 import { z } from 'zod';
 import { bacaEnv } from '../basisdata/env.js';
 import {
@@ -16,6 +19,7 @@ import {
   type ButirBiayaTerbongkar,
 } from '../layanan/ekstraktor-biaya.js';
 import { ATURAN_SYARAT_PIHAK, blokSyaratPihak } from './syarat-pihak.js';
+import { batasWaktuPanggilan, denganBatasWaktu, pastikanAdaTenggatAi } from './tenggat.js';
 
 export interface HasilEkstraksiLlm {
   biaya: ButirBiayaTerbongkar[];
@@ -115,22 +119,47 @@ function ambilJsonDariTeks(mentah: string): unknown {
   return JSON.parse(cocok[0]);
 }
 
-function denganBatasWaktu<T>(janji: Promise<T>, batasMs: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const pengatur = setTimeout(() => {
-      reject(new Error(`${label} melewati batas waktu ${batasMs}ms.`));
-    }, batasMs);
+/** Cukup untuk rincian vendor yang panjang, termasuk token berpikir model. */
+const MAKS_TOKEN_JAWABAN = 8_000;
+/** Daftar biaya dari balasan vendor terpanjang (10.000 huruf) masih di bawah angka ini. */
+const MAKS_HURUF_JSON = 40_000;
+/** Jawaban obrolan diminta 4-6 kalimat, jadi teks sepanjang ini pasti salah. */
+const MAKS_HURUF_OBROLAN = 4_000;
 
-    janji
-      .then((hasil) => {
-        clearTimeout(pengatur);
-        resolve(hasil);
-      })
-      .catch((err) => {
-        clearTimeout(pengatur);
-        reject(err);
-      });
-  });
+/** Menolak jawaban yang terpotong atau terlalu panjang supaya tidak diteruskan ke pengguna. */
+function pastikanJawabanUtuh(
+  penyedia: string,
+  teks: string,
+  alasanBerhenti: string | null | undefined,
+  maksHuruf: number,
+): string {
+  const terpotong = alasanBerhenti === 'length' || alasanBerhenti === 'MAX_TOKENS';
+  if (terpotong) throw new Error(`Jawaban ${penyedia} terpotong.`);
+  if (teks.length > maksHuruf) throw new Error(`Jawaban ${penyedia} terlalu panjang.`);
+  return teks;
+}
+
+/** Jawaban obrolan harus berupa kalimat, bukan potongan JSON yang gagal diolah. */
+function pastikanJawabanObrolan(
+  penyedia: string,
+  mentah: string | null | undefined,
+  alasanBerhenti: string | null | undefined,
+): string {
+  const teks = pastikanJawabanUtuh(penyedia, (mentah ?? '').trim(), alasanBerhenti, MAKS_HURUF_OBROLAN);
+  const berupaJson = /^(?:```(?:json)?\s*)?(?:\{|\[\s*[{"\]])/i.test(teks);
+  if (berupaJson) throw new Error(`Jawaban ${penyedia} bukan kalimat.`);
+  return teks;
+}
+
+/** Mengembalikan null bila argumen dari AI bukan objek JSON yang sah. */
+function bacaArgumenAlat(mentah: string | undefined): Record<string, unknown> | null {
+  try {
+    const argumen: unknown = JSON.parse(mentah || '{}');
+    const berupaObjek = typeof argumen === 'object' && argumen !== null && !Array.isArray(argumen);
+    return berupaObjek ? (argumen as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
 }
 
 async function panggilAgnesJson(
@@ -152,15 +181,17 @@ async function panggilAgnesJson(
   const respons = await klien.chat.completions.create({
     model: env.modelUtama,
     temperature: 0,
+    max_tokens: MAKS_TOKEN_JAWABAN,
     messages: [
       { role: 'system', content: promptSistem },
       { role: 'user', content: promptPengguna },
     ],
   });
 
-  const teks = respons.choices[0]?.message?.content;
+  const pilihan = respons.choices[0];
+  const teks = pilihan?.message?.content;
   if (!teks) throw new Error('Agnes AI mengembalikan respons kosong.');
-  return teks;
+  return pastikanJawabanUtuh('Agnes AI', teks, pilihan.finish_reason, MAKS_HURUF_JSON);
 }
 
 async function panggilGeminiJson(
@@ -177,6 +208,7 @@ async function panggilGeminiJson(
     ai.models.generateContent({
       model: env.modelCadangan,
       contents: `${promptSistem}\n\n${promptPengguna}`,
+      config: { maxOutputTokens: MAKS_TOKEN_JAWABAN },
     }),
     batasWaktuMs,
     'Gemini API',
@@ -184,7 +216,7 @@ async function panggilGeminiJson(
 
   const teks = respons.text;
   if (!teks) throw new Error('Gemini mengembalikan respons kosong.');
-  return teks;
+  return pastikanJawabanUtuh('Gemini', teks, respons.candidates?.[0]?.finishReason, MAKS_HURUF_JSON);
 }
 
 function deklarasiAlatGemini(alatDiizinkan: NamaAlatAgen[]): FunctionDeclaration[] {
@@ -206,6 +238,7 @@ function deklarasiAlatGemini(alatDiizinkan: NamaAlatAgen[]): FunctionDeclaration
  * Tier 1: Agnes AI (OpenAI-compatible `tools` + `tool_choice: 'auto'`)
  * Tier 2: Google Gemini (`functionDeclarations` + batas waktu 15 detik, Uji B8)
  * Tier 3: Circuit Breaker deterministik (`mode_cadangan: true`) agar demo tetap hidup 100%.
+ * Semua panggilan dalam satu permintaan berbagi satu tenggat (lihat tenggat.ts).
  */
 export class PenyediaLlmGanda implements KlienLlmAbstrak {
   constructor(
@@ -213,6 +246,36 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
     private readonly pengujiGemini: typeof panggilGeminiJson = panggilGeminiJson,
     private readonly aktifkanLoopNative = true,
   ) {}
+
+  private async tanyaAgnes(
+    promptSistem: string,
+    promptPengguna: string,
+    batasMs: number,
+    maksHuruf = MAKS_HURUF_OBROLAN,
+  ): Promise<string> {
+    const batas = batasWaktuPanggilan(batasMs, 'Agnes AI');
+    const teks = await denganBatasWaktu(
+      this.pengujiAgnes(promptSistem, promptPengguna, batas),
+      batas,
+      'Agnes AI',
+    );
+    return pastikanJawabanUtuh('Agnes AI', teks, null, maksHuruf);
+  }
+
+  private async tanyaGemini(
+    promptSistem: string,
+    promptPengguna: string,
+    batasMs: number,
+    maksHuruf = MAKS_HURUF_OBROLAN,
+  ): Promise<string> {
+    const batas = batasWaktuPanggilan(batasMs, 'Gemini');
+    const teks = await denganBatasWaktu(
+      this.pengujiGemini(promptSistem, promptPengguna, batas),
+      batas,
+      'Gemini',
+    );
+    return pastikanJawabanUtuh('Gemini', teks, null, maksHuruf);
+  }
 
   async ekstrakPenawaran(
     isiAsli: string,
@@ -224,9 +287,11 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
 
     // Tier 1: Agnes AI
     try {
-      const mentah = await this.pengujiAgnes(
+      const mentah = await this.tanyaAgnes(
         PROMPT_SISTEM_EKSTRAKSI,
         promptPengguna,
+        15_000,
+        MAKS_HURUF_JSON,
       );
       const terparse = responsEkstrakSchema.parse(ambilJsonDariTeks(mentah));
       const tervalidasi = hitungUlangNominalSatuanDanPersen(
@@ -247,9 +312,11 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
 
     // Tier 2: Google Gemini Failover (Uji B8)
     try {
-      const mentah = await this.pengujiGemini(
+      const mentah = await this.tanyaGemini(
         PROMPT_SISTEM_EKSTRAKSI,
         promptPengguna,
+        15_000,
+        MAKS_HURUF_JSON,
       );
       const terparse = responsEkstrakSchema.parse(ambilJsonDariTeks(mentah));
       const tervalidasi = hitungUlangNominalSatuanDanPersen(
@@ -294,7 +361,7 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
     const promptPengguna = `Status: ${konteks.status}\nData terverifikasi: ${konteks.ringkasanData}\nInstruksi: ${konteks.instruksi}`;
 
     try {
-      const teks = await this.pengujiAgnes(promptSistem, promptPengguna, 10_000);
+      const teks = await this.tanyaAgnes(promptSistem, promptPengguna, 10_000);
       return {
         ringkasan: teks.trim(),
         penyediaDipakai: 'agnes',
@@ -302,7 +369,7 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
       };
     } catch {
       try {
-        const teks = await this.pengujiGemini(promptSistem, promptPengguna, 10_000);
+        const teks = await this.tanyaGemini(promptSistem, promptPengguna, 10_000);
         return {
           ringkasan: teks.trim(),
           penyediaDipakai: 'gemini',
@@ -350,13 +417,13 @@ Perkiraan tamu: ${konteks.jumlahTamu} tamu
 ${blokSyaratPihak('Hal wajib yang ingin dijaga pasangan/keluarga', konteks.syaratWajib)}`;
 
     try {
-      const teks = (await this.pengujiAgnes(promptSistem, promptPengguna, 10_000)).trim();
+      const teks = (await this.tanyaAgnes(promptSistem, promptPengguna, 10_000)).trim();
       if (teks.length >= 20 && teks.length <= 1800) {
         return { isi: teks, penyediaDipakai: 'agnes', modeCadangan: false };
       }
     } catch {
       try {
-        const teks = (await this.pengujiGemini(promptSistem, promptPengguna, 10_000)).trim();
+        const teks = (await this.tanyaGemini(promptSistem, promptPengguna, 10_000)).trim();
         if (teks.length >= 20 && teks.length <= 1800) {
           return { isi: teks, penyediaDipakai: 'gemini', modeCadangan: false };
         }
@@ -420,13 +487,13 @@ ${konteks.pesanPasangan}${
     }`;
 
     try {
-      const teks = (await this.pengujiAgnes(promptSistem, promptPengguna, 12_000)).trim();
+      const teks = (await this.tanyaAgnes(promptSistem, promptPengguna, 12_000)).trim();
       if (teks.length >= 25 && teks.length <= 2500) {
         return { isi: teks, penyediaDipakai: 'agnes', modeCadangan: false };
       }
     } catch {
       try {
-        const teks = (await this.pengujiGemini(promptSistem, promptPengguna, 12_000)).trim();
+        const teks = (await this.tanyaGemini(promptSistem, promptPengguna, 12_000)).trim();
         if (teks.length >= 25 && teks.length <= 2500) {
           return { isi: teks, penyediaDipakai: 'gemini', modeCadangan: false };
         }
@@ -443,17 +510,44 @@ ${konteks.pesanPasangan}${
   }
 
   /**
+   * Jawaban akhir yang rusak tidak membuang hasil alat yang sudah dihitung: ringkasannya dikosongkan
+   * supaya pengatur menyusun jawaban cadangan dari hasil itu. Tanpa hasil alat, penyedia berikutnya dicoba.
+   */
+  private hasilLoop(
+    penyediaDipakai: 'agnes' | 'gemini',
+    alatDipanggil: HasilLoopAlatLlm['alatDipanggil'],
+    bacaRingkasan: () => string,
+  ): HasilLoopAlatLlm {
+    try {
+      const ringkasan = bacaRingkasan();
+      return { berhasil: true, ringkasan, alatDipanggil, penyediaDipakai, modeCadangan: false };
+    } catch (galat) {
+      if (alatDipanggil.length === 0) throw galat;
+      return {
+        berhasil: true,
+        ringkasan: '',
+        alatDipanggil,
+        penyediaDipakai,
+        modeCadangan: true,
+        alasanFallback: galat instanceof Error ? galat.message : 'Jawaban AI rusak.',
+      };
+    }
+  }
+
+  /**
    * Menjalankan loop Native Tool Calling sejati ke Agnes AI (OpenAI `tools`) lalu failover ke Gemini.
    * LLM memilih sendiri alat mana yang dipanggil, mengeksekusinya via `eksekutor` tervalidasi Zod,
    * lalu menyusun ringkasan dari hasil alat yang benar-benar kembali dari layanan/DB.
    */
-  async jalankanLoopAlat(opsi: {
-    promptSistem: string;
-    promptPengguna: string;
-    alatDiizinkan: NamaAlatAgen[];
-    eksekutor: EksekutorAlat;
-    maksIterasi?: number;
-  }): Promise<HasilLoopAlatLlm> {
+  async jalankanLoopAlat(
+    opsi: Parameters<KlienLlmAbstrak['jalankanLoopAlat']>[0],
+  ): Promise<HasilLoopAlatLlm> {
+    return pastikanAdaTenggatAi(() => this.jalankanLoopDalamTenggat(opsi));
+  }
+
+  private async jalankanLoopDalamTenggat(
+    opsi: Parameters<KlienLlmAbstrak['jalankanLoopAlat']>[0],
+  ): Promise<HasilLoopAlatLlm> {
     if (!this.aktifkanLoopNative) {
       return {
         berhasil: false,
@@ -475,9 +569,19 @@ ${konteks.pesanPasangan}${
         const klien = new OpenAI({
           apiKey: env.agnesApiKey,
           baseURL: env.agnesBaseUrl,
-          timeout: 18_000,
           maxRetries: 0,
         });
+        const tanya = (isi: Omit<ChatCompletionCreateParamsNonStreaming, 'model'>) => {
+          const batas = batasWaktuPanggilan(18_000, 'Agnes AI');
+          return denganBatasWaktu(
+            klien.chat.completions.create(
+              { model: env.modelUtama, temperature: 0, max_tokens: MAKS_TOKEN_JAWABAN, ...isi },
+              { timeout: batas },
+            ),
+            batas,
+            'Agnes AI',
+          );
+        };
 
         const tools = definisiAlatOpenAi().filter((t) =>
           opsi.alatDiizinkan.includes(t.function.name),
@@ -490,9 +594,7 @@ ${konteks.pesanPasangan}${
         const alatDipanggil: HasilLoopAlatLlm['alatDipanggil'] = [];
 
         for (let putaran = 0; putaran < maksIterasi; putaran++) {
-          const respons = await klien.chat.completions.create({
-            model: env.modelUtama,
-            temperature: 0,
+          const respons = await tanya({
             messages: pesan,
             tools: tools.length > 0 ? tools : undefined,
             tool_choice: tools.length > 0 ? 'auto' : undefined,
@@ -505,13 +607,9 @@ ${konteks.pesanPasangan}${
 
           const toolCalls = pilihan.tool_calls ?? [];
           if (toolCalls.length === 0) {
-            return {
-              berhasil: true,
-              ringkasan: (pilihan.content ?? '').trim(),
-              alatDipanggil,
-              penyediaDipakai: 'agnes',
-              modeCadangan: false,
-            };
+            return this.hasilLoop('agnes', alatDipanggil, () =>
+              pastikanJawabanObrolan('Agnes AI', pilihan.content, respons.choices[0]?.finish_reason),
+            );
           }
 
           for (const panggilan of toolCalls) {
@@ -525,14 +623,17 @@ ${konteks.pesanPasangan}${
               });
               continue;
             }
-            let argumen: Record<string, unknown> = {};
-            try {
-              argumen = JSON.parse(panggilan.function.arguments || '{}') as Record<
-                string,
-                unknown
-              >;
-            } catch {
-              argumen = {};
+            const argumen = bacaArgumenAlat(panggilan.function.arguments);
+            if (argumen === null) {
+              pesan.push({
+                role: 'tool',
+                tool_call_id: panggilan.id,
+                content: JSON.stringify({
+                  ok: false,
+                  galat: 'Argumen alat bukan JSON yang sah. Panggil lagi dengan argumen yang benar.',
+                }),
+              });
+              continue;
             }
 
             alatDipanggil.push({ nama: namaAlat, argumen });
@@ -556,18 +657,11 @@ ${konteks.pesanPasangan}${
         }
 
         // Ambil ringkasan akhir setelah iterasi alat selesai
-        const finalRes = await klien.chat.completions.create({
-          model: env.modelUtama,
-          temperature: 0,
-          messages: pesan,
-        });
-        return {
-          berhasil: true,
-          ringkasan: (finalRes.choices[0]?.message?.content ?? '').trim(),
-          alatDipanggil,
-          penyediaDipakai: 'agnes',
-          modeCadangan: false,
-        };
+        const finalRes = await tanya({ messages: pesan });
+        const pilihanAkhir = finalRes.choices[0];
+        return this.hasilLoop('agnes', alatDipanggil, () =>
+          pastikanJawabanObrolan('Agnes AI', pilihanAkhir?.message?.content, pilihanAkhir?.finish_reason),
+        );
       } catch (err) {
         daftarGalat.push(`Agnes tool-loop: ${err instanceof Error ? err.message : 'gagal'}`);
       }
@@ -587,10 +681,11 @@ ${konteks.pesanPasangan}${
             model: env.modelCadangan,
             contents: `${opsi.promptSistem}\n\n${opsi.promptPengguna}`,
             config: {
+              maxOutputTokens: MAKS_TOKEN_JAWABAN,
               tools: deklarasi.length > 0 ? [{ functionDeclarations: deklarasi }] : undefined,
             },
           }),
-          15_000,
+          batasWaktuPanggilan(15_000, 'Gemini tool-loop'),
           'Gemini tool-loop',
         );
 
@@ -612,26 +707,25 @@ ${konteks.pesanPasangan}${
           }
         }
 
-        let ringkasan = (responsAwal.text ?? '').trim();
-        if (!ringkasan && hasilRingkas.length > 0) {
+        let ringkasan = responsAwal.text;
+        let alasanBerhenti = responsAwal.candidates?.[0]?.finishReason;
+        if (!ringkasan?.trim() && hasilRingkas.length > 0) {
           const lanjutan = await denganBatasWaktu(
             ai.models.generateContent({
               model: env.modelCadangan,
               contents: `${opsi.promptSistem}\n\nHasil eksekusi alat:\n${JSON.stringify(hasilRingkas)}\n\nTulis ringkasan singkat dalam 2 kalimat bahasa Indonesia sederhana tanpa mengubah angka.`,
+              config: { maxOutputTokens: MAKS_TOKEN_JAWABAN },
             }),
-            12_000,
+            batasWaktuPanggilan(12_000, 'Gemini ringkasan'),
             'Gemini ringkasan',
           );
-          ringkasan = (lanjutan.text ?? '').trim();
+          ringkasan = lanjutan.text;
+          alasanBerhenti = lanjutan.candidates?.[0]?.finishReason;
         }
 
-        return {
-          berhasil: true,
-          ringkasan,
-          alatDipanggil,
-          penyediaDipakai: 'gemini',
-          modeCadangan: false,
-        };
+        return this.hasilLoop('gemini', alatDipanggil, () =>
+          pastikanJawabanObrolan('Gemini', ringkasan, alasanBerhenti),
+        );
       } catch (err) {
         daftarGalat.push(`Gemini tool-loop: ${err instanceof Error ? err.message : 'gagal'}`);
       }

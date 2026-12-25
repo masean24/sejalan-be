@@ -694,7 +694,7 @@ export function ekstrakBiayaDeterministik(
     // Pecah sub-klausa jika satu kalimat menyebut beberapa biaya terpisah (mis. ", dan ...", ", serta ..."),
     // termasuk dua persentase dalam satu kalimat ("service charge 11% dan PB1 10%")
     const subKlausa = kalimat
-      .split(/(?:(?<=%)\s*(?:dan|serta|&|\+|,)\s*(?=[^,.]*\d{1,2}\s*%)|,\s*(?:serta|dan|terus buat|sama jangan lupa|kalau kakak)\s+|,\s+(?=[a-zA-Z])|\s+dan\s+(?=(?:biaya|charge|listrik|keamanan|konsumsi|tambahan|parkir|genset|jasa)))/i)
+      .split(/(?:(?<=%)\s*(?:dan|serta|&|\+|,)\s*(?=[^,.]*\d{1,2}\s*%)|,\s*(?:serta|dan|terus buat|sama jangan lupa|kalau kakak)\s+|,\s+(?=[a-zA-Z])|\s+dan\s+(?=(?:biaya|charge|listrik|keamanan|konsumsi|tambahan|parkir|genset|jasa))|\s+sama\s+(?=(?:biaya|charge|listrik|keamanan|kebersihan|konsumsi|tambahan|parkir|genset|jasa|lembur|overtime|transport)\b))/i)
       .map((s) => s.trim())
       .filter((s) => s.length > 4 && !bersihkanDariPerintahInjeksi(s));
 
@@ -762,10 +762,18 @@ export function ekstrakBiayaDeterministik(
       }
 
       const nominal = parseNominalDalamFrasa(klausa);
-      if (nominal === null) continue;
+      const jenis = deteksiJenisBiaya(klausa);
+      if (nominal === null) {
+        // "Sewa gedung 35jt, parkir menyesuaikan": biayanya ada, tetapi besarnya harus ditanyakan
+        const biayaTambahanTanpaAngka =
+          /menyesuaikan/i.test(klausa) && jenis !== 'biaya_lain' && !adalahBiayaPokok(jenis);
+        if (biayaTambahanTanpaAngka) {
+          hasil.push({ jenis, nilai: null, kutipan: klausa, perlu_ditanyakan: true });
+        }
+        continue;
+      }
 
       const adalahPerTamu = adalahHargaPerTamu(klausa);
-      const jenis = deteksiJenisBiaya(klausa);
 
       if (!adalahPerTamu && POLA_PER_TAMU.test(klausa)) {
         hasil.push({

@@ -6,6 +6,7 @@ import { streamSSE } from 'hono/streaming';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { PengaturAgenSejalan } from './agen/pengatur.js';
 import { PenyediaLlmGanda, type KlienLlmAbstrak } from './agen/penyedia-llm.js';
+import { denganTenggatAi } from './agen/tenggat.js';
 import { bacaEnv } from './basisdata/env.js';
 import {
   verifikasiTokenPengguna,
@@ -48,6 +49,14 @@ import { BATAS_PENCARIAN_HARIAN, LayananSejalan } from './layanan/inti.js';
 import type { AntarmukaPencariPasar } from './layanan/pencarian-pasar.js';
 import type { AntarmukaPenyimpanan, KonteksAkses } from './layanan/penyimpanan.js';
 import { bacaJsonValid, parseDenganSkema, sukses } from './rute/bantu.js';
+import {
+  alamatPengirim,
+  BATAS_PERMINTAAN,
+  denganBatasTebakan,
+  pastikanBelumLewatBatas,
+  PenghitungPermintaan,
+  type DaftarBatasPermintaan,
+} from './rute/batas-permintaan.js';
 
 export interface OpsiAplikasi {
   penyimpanan?: AntarmukaPenyimpanan;
@@ -55,6 +64,7 @@ export interface OpsiAplikasi {
   pencariPasar?: AntarmukaPencariPasar;
   verifikasiToken?: (token: string) => Promise<IdentitasPengguna>;
   asalDiizinkan?: string[];
+  batasPermintaan?: Partial<DaftarBatasPermintaan>;
 }
 
 /** Isian terbesar yang sah (balasan vendor 10.000 huruf) jauh di bawah angka ini. */
@@ -72,6 +82,11 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   const agen = new PengaturAgenSejalan(layanan, llm);
   const verifikasiToken = opsi.verifikasiToken ?? verifikasiTokenPengguna;
   const asalDiizinkan = opsi.asalDiizinkan ?? env.asalWebsite;
+
+  const batasPermintaan = { ...BATAS_PERMINTAAN, ...opsi.batasPermintaan };
+  const permintaanPerAlamat = new PenghitungPermintaan(batasPermintaan.per_alamat);
+  const permintaanPerPengguna = new PenghitungPermintaan(batasPermintaan.per_pengguna);
+  const tebakanKodeSalah = new PenghitungPermintaan(batasPermintaan.kode_salah);
 
   const app = new Hono<{ Variables: VariabelHono }>();
 
@@ -94,7 +109,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
         if (!asal) return '';
         return asalDiizinkan.includes(asal) ? asal : '';
       },
-      allowHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key'],
+      allowHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key', 'X-Kode-Portal'],
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       maxAge: 600,
     }),
@@ -108,6 +123,13 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
         c.json({ ok: false, kode: 'DATA_TIDAK_VALID', pesan: 'Isi permintaan terlalu besar.' }, 413),
     }),
   );
+
+  app.use('/api/*', async (c, next) => {
+    const alamat = alamatPengirim(c);
+    pastikanBelumLewatBatas(c, permintaanPerAlamat, alamat);
+    permintaanPerAlamat.tambah(alamat);
+    await denganTenggatAi(next);
+  });
 
   // 2. Penangan galat global — selalu mengembalikan format { ok: false, kode, pesan }
   app.onError(async (err, c) => {
@@ -193,27 +215,30 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   // Endpoint masukan keluarga via tautan hash sekali pakai (tanpa login)
   app.post('/api/keluarga/masukan', async (c) => {
     const body = await bacaJsonValid(c, kirimMasukanKeluargaSchema);
-    const hasil = await layanan.kirimMasukanViaTautanKeluarga(
-      body.kode,
-      body.wajib,
-      body.bisa_ditawar,
+    const hasil = await denganBatasTebakan(c, tebakanKodeSalah, () =>
+      layanan.kirimMasukanViaTautanKeluarga(body.kode, body.wajib, body.bisa_ditawar),
     );
     return sukses(c, hasil);
   });
 
   // Endpoint publik Portal Cosplay Vendor (/portal-vendor) — 0% data keuangan/rahasia
   app.get('/api/portal-vendor/ruang', async (c) => {
-    const kode = c.req.query('kode') ?? '';
+    // Header lebih aman karena alamat permintaan tersimpan di log. `?kode=` tetap diterima untuk website lama.
+    const kode = c.req.header('X-Kode-Portal') ?? c.req.query('kode') ?? '';
     if (kode.trim().length < 8) {
       throw new GalatAplikasi('DATA_TIDAK_VALID', 'Parameter kode portal wajib diisi.', 400);
     }
-    const ruang = await layanan.ambilRuangPortalVendor(kode);
+    const ruang = await denganBatasTebakan(c, tebakanKodeSalah, () =>
+      layanan.ambilRuangPortalVendor(kode),
+    );
     return sukses(c, ruang);
   });
 
   app.post('/api/portal-vendor/balas', async (c) => {
     const body = await bacaJsonValid(c, portalBalasVendorSchema);
-    const hasil = await layanan.terimaBalasanPortalVendor(body);
+    const hasil = await denganBatasTebakan(c, tebakanKodeSalah, () =>
+      layanan.terimaBalasanPortalVendor(body),
+    );
     return sukses(c, hasil, 201);
   });
 
@@ -285,6 +310,8 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     }
 
     const identitas = await verifikasiToken(token);
+    pastikanBelumLewatBatas(c, permintaanPerPengguna, identitas.userId);
+    permintaanPerPengguna.tambah(identitas.userId);
     c.set('akses', { userId: identitas.userId, tokenAkses: token });
     await next();
   });
@@ -303,7 +330,9 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
 
   app.post('/api/rencana/gabung', async (c) => {
     const body = await bacaJsonValid(c, gabungPasanganSchema);
-    const hasil = await layanan.gabungPasangan(c.get('akses'), body.kode, body.nama_baru);
+    const hasil = await denganBatasTebakan(c, tebakanKodeSalah, () =>
+      layanan.gabungPasangan(c.get('akses'), body.kode, body.nama_baru),
+    );
     return sukses(c, hasil);
   });
 
