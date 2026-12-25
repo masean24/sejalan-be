@@ -45,3 +45,4 @@ Guidebook mewajibkan seluruh penggunaan AI dideklarasikan pada Surat Pernyataan 
 | 25 Des 2026 | (isi) | Claude | Menambah gedung, katering, dan WO asli untuk enam daerah Jabodetabek yang belum punya, termasuk tarif gedung milik pemda dari lampiran Perda | `data/harga/harga.csv`, `docs/rencana/06-DATA-HARGA-DAN-KPR.md`, `tests/layanan/` | (isi) |
 | 25 Des 2026 | (isi) | Claude | Melengkapi dokumentasi untuk enam daerah dan dekorasi untuk Kab. Tangerang, sehingga semua jenis vendor ada di setiap daerah Jabodetabek | `data/harga/harga.csv`, `docs/rencana/06-DATA-HARGA-DAN-KPR.md`, `tests/layanan/` | (isi) |
 | 25 Des 2026 | (isi) | Claude | Mengganti 15 baris rumah contoh dengan harga proyek asli dari SiKumbang BP Tapera | `data/harga/harga.csv`, `docs/rencana/06-DATA-HARGA-DAN-KPR.md`, `tests/layanan/pencarian-pasar-live.test.ts` | (isi) |
+| 25 Des 2026 | (isi) | Claude | Menulis ulang README supaya rapi dan sesuai keadaan kode terbaru | `README.md` | (isi) |
