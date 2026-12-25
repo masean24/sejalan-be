@@ -50,6 +50,7 @@ Proyek ini dibuat untuk **Tech League 2026**, cabang Software Development, GDGoC
 | **Batas dana pribadi** | Batas milik satu calon hanya dikirim ke pemiliknya, tidak ke pasangan, vendor, atau AI |
 | **Rencana rumah** | Membandingkan KPR, cash bertahap, dan tunai, serta memeriksa syarat awal KPR subsidi |
 | **Referensi harga** | Mencari harga vendor, harga rumah, dan bunga KPR beserta tautan sumbernya |
+| **Pembanding vendor** | Menanyai sampai tiga katering simulasi sekaligus, lalu mengurutkan total sebenarnya. Pasangan bebas mengganti pilihannya |
 | **Saluran vendor** | Mengirim pesan ke vendor simulasi, portal vendor, atau email |
 
 ## Teknologi
@@ -205,6 +206,7 @@ Bentuk isian yang selalu sesuai kode tersedia di [`GET /api/kontrak`](https://se
 | Rencana | `POST /api/rencana`<br>`GET /api/rencana/:id`<br>`PUT /api/rencana/:id/profil`<br>`POST /api/rencana/:id/skenario` | Ya |
 | Rumah dan harga | `GET /api/rencana/:id/komparasi-skema-rumah`<br>`GET /api/kpr/subsidi`<br>`GET /api/harga` | Ya |
 | Pesan dan penawaran | `POST /api/rencana/:id/pesan`<br>`POST /api/pesan/:id/kirim`<br>`POST /api/rencana/:id/penawaran-manual` | Ya |
+| Banding vendor | `POST /api/rencana/:id/kelompok-pesan/:kelompokId/kirim`<br>`GET /api/rencana/:id/perbandingan-vendor`<br>`POST /api/rencana/:id/vendor-terpilih` | Ya |
 | Persetujuan | `POST /api/rencana/:id/persetujuan`<br>`POST /api/rencana/:id/kunci` | Ya |
 | Agen AI | `POST /api/rencana/:id/agen/jalankan`<br>`POST /api/rencana/:id/agen/tanya`<br>`GET /api/rencana/:id/riwayat-agen` | Ya |
 
@@ -214,7 +216,7 @@ Bentuk isian yang selalu sesuai kode tersedia di [`GET /api/kontrak`](https://se
 | --- | --- | --- |
 | [Harga vendor](data/harga/harga.csv) | Gedung, katering, WO, dekorasi, dokumentasi, dan rias di sembilan daerah Jabodetabek | Halaman harga vendor dan tarif resmi pemda |
 | [Harga rumah](data/rumah/katalog-rumah.csv) | Rumah baru, rumah bekas, dan apartemen | SiKumbang BP Tapera untuk rumah pengembang. Sisanya perkiraan tim |
-| [Balasan vendor](data/balasan-vendor) | 20 balasan untuk vendor simulasi | Karangan tim |
+| [Balasan vendor](data/balasan-vendor) | 22 balasan untuk vendor simulasi | Karangan tim |
 
 - Setiap harga punya tautan sumber, tanggal pengambilan, dan status `terverifikasi` atau `perkiraan`.
 - Nama usaha asli hanya dipakai sebagai acuan harga. Sejalan tidak bekerja sama dengan usaha tersebut, dan harganya bisa berubah.

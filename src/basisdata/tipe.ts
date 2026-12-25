@@ -332,6 +332,7 @@ export type Database = {
           id: string
           isi: string
           jumlah_tamu: number
+          kelompok_id: string | null
           kunci_idempoten: string | null
           rencana_id: string
           status: string
@@ -345,6 +346,7 @@ export type Database = {
           id?: string
           isi: string
           jumlah_tamu?: number
+          kelompok_id?: string | null
           kunci_idempoten?: string | null
           rencana_id: string
           status?: string
@@ -357,6 +359,7 @@ export type Database = {
           id?: string
           isi?: string
           jumlah_tamu?: number
+          kelompok_id?: string | null
           kunci_idempoten?: string | null
           rencana_id?: string
           status?: string
@@ -478,6 +481,7 @@ export type Database = {
           pemilik: string
           status: Database["public"]["Enums"]["status_rencana"]
           target_tamu: number
+          vendor_terpilih: string | null
           versi: number
         }
         ComputedFields: never
@@ -494,6 +498,7 @@ export type Database = {
           pemilik: string
           status?: Database["public"]["Enums"]["status_rencana"]
           target_tamu?: number
+          vendor_terpilih?: string | null
           versi?: number
         }
         Update: {
@@ -509,6 +514,7 @@ export type Database = {
           pemilik?: string
           status?: Database["public"]["Enums"]["status_rencana"]
           target_tamu?: number
+          vendor_terpilih?: string | null
           versi?: number
         }
         Relationships: []
@@ -717,6 +723,16 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      kirim_kelompok_pesan: {
+        Args: {
+          p_balasan: Json
+          p_kelompok_id: string
+          p_kunci_idempoten: string
+          p_pemilik: string
+          p_rencana_id: string
+        }
+        Returns: Json
+      }
       kirim_pesan: {
         Args: {
           p_kunci_idempoten: string

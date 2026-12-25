@@ -11,6 +11,7 @@ import {
   definisiAlatOpenAi,
   type NamaAlatAgen,
 } from '../kontrak/alat.js';
+import { WILAYAH_JABODETABEK } from '../kontrak/umum.js';
 import {
   ekstrakBiayaDeterministik,
   hitungUlangNominalSatuanDanPersen,
@@ -20,6 +21,15 @@ import {
 } from '../layanan/ekstraktor-biaya.js';
 import { ATURAN_SYARAT_PIHAK, blokSyaratPihak } from './syarat-pihak.js';
 import { batasWaktuPanggilan, denganBatasWaktu, pastikanAdaTenggatAi } from './tenggat.js';
+
+/** Benar bila pesan menyebut daerah selain kota rencana, misalnya karena terbawa dari syarat keluarga. */
+export function menyebutKotaLain(teks: string, kotaRencana: string): boolean {
+  const seragam = (s: string) => s.toLowerCase().replace(/\bkab(?:upaten|\.)?\s+/g, 'kab. ');
+  // Nama terpanjang dicocokkan dulu, karena "Kota Tangerang" juga ada di dalam "Kota Tangerang Selatan"
+  const namaKota = WILAYAH_JABODETABEK.map(seragam).sort((a, b) => b.length - a.length);
+  const disebut = seragam(teks).match(new RegExp(namaKota.join('|').replaceAll('.', '\\.'), 'g')) ?? [];
+  return disebut.some((kota) => kota !== seragam(kotaRencana));
+}
 
 export interface HasilEkstraksiLlm {
   biaya: ButirBiayaTerbongkar[];
@@ -413,18 +423,22 @@ ATURAN MUTLAK:
 4. ${ATURAN_SYARAT_PIHAK}`;
 
     const promptPengguna = `Vendor: ${konteks.vendorNama} (${konteks.kategori}, ${konteks.kotaKab})
+Lokasi acara: ${konteks.kotaKab}. Jangan menyebut kota atau kabupaten lain, walau ada di syarat di bawah.
 Perkiraan tamu: ${konteks.jumlahTamu} tamu
 ${blokSyaratPihak('Hal wajib yang ingin dijaga pasangan/keluarga', konteks.syaratWajib)}`;
 
+    const bisaDipakai = (teks: string) =>
+      teks.length >= 20 && teks.length <= 1800 && !menyebutKotaLain(teks, konteks.kotaKab);
+
     try {
       const teks = (await this.tanyaAgnes(promptSistem, promptPengguna, 10_000)).trim();
-      if (teks.length >= 20 && teks.length <= 1800) {
+      if (bisaDipakai(teks)) {
         return { isi: teks, penyediaDipakai: 'agnes', modeCadangan: false };
       }
     } catch {
       try {
         const teks = (await this.tanyaGemini(promptSistem, promptPengguna, 10_000)).trim();
-        if (teks.length >= 20 && teks.length <= 1800) {
+        if (bisaDipakai(teks)) {
           return { isi: teks, penyediaDipakai: 'gemini', modeCadangan: false };
         }
       } catch {

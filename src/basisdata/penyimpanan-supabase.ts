@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { awalHariIni, CatatanPencarianMemori } from './catatan-pencarian-memori.js';
 import { bacaCsvHarga, type BarisHarga } from './harga-csv.js';
@@ -409,6 +410,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       harga_per_tamu: Number(rencana.harga_per_tamu ?? 200_000),
       kebutuhan_lain: Number(rencana.kebutuhan_lain ?? 60_000_000),
       jumlah_susun_ulang: Number(rencana.jumlah_susun_ulang),
+      vendor_terpilih: (rencana.vendor_terpilih as string | null | undefined) ?? null,
       kedaluwarsa: rencana.kedaluwarsa as string,
       dibuat: rencana.dibuat as string,
       pihak: pihakLengkap,
@@ -761,7 +763,8 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     const admin = buatKlienAdmin();
     let q = admin.from('vendor').select('*').eq('simulasi', true);
     if (kotaKab) q = q.ilike('kota_kab', kotaKab);
-    const { data, error } = await q;
+    // Vendor pertama dipakai agen sebagai pilihan bawaan, jadi urutannya harus tetap
+    const { data, error } = await q.order('id');
     if (error) throw petakanGalatPostgres(error.message);
     return (data ?? []) as BarisVendor[];
   }
@@ -888,6 +891,64 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     if (error) throw petakanGalatPostgres(error.message);
     const hasil = data as { status: 'terkirim' | 'SUDAH_TERKIRIM'; pesan_id: string };
     return hasil;
+  }
+
+  async buatDrafKelompok(
+    akses: KonteksAkses,
+    data: Parameters<AntarmukaPenyimpanan['buatDrafKelompok']>[1],
+  ): Promise<BarisPesanVendor[]> {
+    const klien = await this.klienTulis(akses, data.rencana_id);
+    const kelompokId = randomUUID();
+    // Satu perintah insert, jadi tidak ada kelompok yang tersimpan sebagian
+    const { data: baris, error } = await klien
+      .from('pesan_vendor')
+      .insert(
+        data.pesan.map((p) => ({
+          ...p,
+          rencana_id: data.rencana_id,
+          versi_rencana: data.versi_rencana,
+          jumlah_tamu: data.jumlah_tamu,
+          status: 'draf',
+          arah: 'keluar',
+          putaran: 1,
+          saluran: 'simulasi',
+          kelompok_id: kelompokId,
+        })),
+      )
+      .select('*');
+    if (error) throw petakanGalatPostgres(error.message);
+    return (baris ?? []) as BarisPesanVendor[];
+  }
+
+  async kirimKelompokAtomik(
+    akses: KonteksAkses,
+    data: Parameters<AntarmukaPenyimpanan['kirimKelompokAtomik']>[1],
+  ): Promise<{ status: 'terkirim' | 'SUDAH_TERKIRIM' }> {
+    const { data: hasil, error } = await buatKlienAdmin().rpc('kirim_kelompok_pesan', {
+      p_rencana_id: data.rencana_id,
+      p_kelompok_id: data.kelompok_id,
+      p_kunci_idempoten: data.kunci_idempoten,
+      p_pemilik: akses.userId,
+      p_balasan: data.balasan,
+    });
+    if (error) throw petakanGalatPostgres(error.message);
+    return hasil as { status: 'terkirim' | 'SUDAH_TERKIRIM' };
+  }
+
+  async pilihVendorRencana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    versi: number,
+    vendorNama: string,
+  ): Promise<{ persetujuan_dibatalkan: number }> {
+    const { data, error } = await buatKlienAdmin().rpc('pilih_vendor_rencana', {
+      p_rencana_id: rencanaId,
+      p_versi: versi,
+      p_pemilik: akses.userId,
+      p_vendor_nama: vendorNama,
+    });
+    if (error) throw petakanGalatPostgres(error.message);
+    return data as { persetujuan_dibatalkan: number };
   }
 
   async kembalikanPesanKeDraf(pesanId: string): Promise<void> {

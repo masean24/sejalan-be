@@ -168,8 +168,15 @@ export const buatPesanNegoSchema = z.object({
     .optional()
     .default('sopan_tegas'),
   catatan_tambahan: z.string().trim().max(400).optional(),
-  saluran: saluranPesanSchema.optional().default('portal_vendor'),
+  /** Kosong berarti portal vendor, atau simulasi untuk vendor yang ditanyai bersama. */
+  saluran: saluranPesanSchema.optional(),
   email_tujuan: z.string().trim().email('Format email vendor tidak valid.').optional(),
+});
+
+/** Vendor ditunjuk lewat pesan permintaan penawarannya, dari daftar di perbandingan vendor. */
+export const pilihVendorSchema = z.object({
+  pesan_id: uuidSchema,
+  versi: z.number().int().min(1),
 });
 
 export const gabungPasanganSchema = z.object({
@@ -216,14 +223,21 @@ export const penawaranManualSchema = z.object({
   jumlah_tamu: z.number().int().min(0).max(5000).optional(),
 });
 
-export const persetujuanSchema = z.object({
-  pihak_id: uuidSchema,
-  versi: z.number().int().min(1),
-  objek: objekSetujuSchema,
-  objek_id: uuidSchema.nullable().optional(),
-  keputusan: keputusanSchema,
-  catatan: z.string().trim().max(500).optional().default(''),
-});
+export const persetujuanSchema = z
+  .object({
+    pihak_id: uuidSchema,
+    versi: z.number().int().min(1),
+    objek: objekSetujuSchema,
+    objek_id: uuidSchema.nullable().optional(),
+    /** Memutuskan semua pesan di satu kelompok vendor sekaligus. Dicatat untuk tiap pesannya. */
+    kelompok_id: uuidSchema.optional(),
+    keputusan: keputusanSchema,
+    catatan: z.string().trim().max(500).optional().default(''),
+  })
+  .refine((p) => p.kelompok_id === undefined || (p.objek === 'pesan_vendor' && !p.objek_id), {
+    message: 'kelompok_id hanya untuk pesan vendor, dan tidak dipakai bersama objek_id.',
+    path: ['kelompok_id'],
+  });
 
 export const kunciRencanaSchema = z.object({
   versi: z.number().int().min(1),
@@ -237,6 +251,8 @@ export const jalankanAgenSchema = z.object({
     .optional()
     .default('Lanjutkan langkah terbaik berikutnya.'),
   jumlah_tamu: z.number().int().min(0).max(5000).optional(),
+  /** Banyaknya katering simulasi yang ditanyai sekaligus saat menyusun pesan. Hanya untuk rencana contoh. */
+  jumlah_vendor: z.number().int().min(1).max(3).optional(),
 });
 
 export const buatTautanKeluargaSchema = z.object({
@@ -258,6 +274,7 @@ export type MasukanPihakInput = z.infer<typeof masukanPihakSchema>;
 export type HitungSkenarioRequest = z.infer<typeof hitungSkenarioRequestSchema>;
 export type BuatPesanInput = z.infer<typeof buatPesanSchema>;
 export type PenawaranManualInput = z.infer<typeof penawaranManualSchema>;
+export type PilihVendorInput = z.infer<typeof pilihVendorSchema>;
 export type PersetujuanInput = z.infer<typeof persetujuanSchema>;
 export type JalankanAgenInput = z.infer<typeof jalankanAgenSchema>;
 export type TanyaAgenInput = z.infer<typeof tanyaAgenSchema>;
@@ -266,7 +283,7 @@ export type QueryKatalogRumahInput = z.infer<typeof queryKatalogRumahSchema>;
 /** Mengembalikan skema JSON untuk endpoint GET /api/kontrak bagi tim Frontend. */
 export function eksporKontrakJsonSchema(): Record<string, unknown> {
   return {
-    versi_kontrak: '2.2.0',
+    versi_kontrak: '2.3.0',
     endpoint: {
       'GET /api/kesehatan': { deskripsi: 'Publik: keadaan server, basis data, dan email' },
       'GET /api/kontrak': { deskripsi: 'Publik: daftar endpoint ini' },
@@ -319,6 +336,15 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
       'POST /api/rencana/:id/pesan': z.toJSONSchema(buatPesanSchema),
       'POST /api/rencana/:id/pesan/nego': z.toJSONSchema(buatPesanNegoSchema),
       'POST /api/pesan/:id/kirim': z.toJSONSchema(kirimPesanOpsiSchema),
+      'POST /api/rencana/:id/kelompok-pesan/:kelompokId/kirim': {
+        deskripsi:
+          'Mengirim semua pesan di satu kelompok vendor simulasi sekaligus, setelah kedua calon menyetujui semuanya. Wajib header `Idempotency-Key`',
+      },
+      'GET /api/rencana/:id/perbandingan-vendor': {
+        deskripsi:
+          'Total sebenarnya dari tiap vendor yang ditanyai bersama, vendor yang diusulkan beserta alasannya, dan acuan harga asli di kota itu',
+      },
+      'POST /api/rencana/:id/vendor-terpilih': z.toJSONSchema(pilihVendorSchema),
       'POST /api/rencana/:id/portal-vendor/kode': {
         deskripsi: 'Buat kode ruang Portal Cosplay Vendor (/portal-vendor) untuk demo saling balas live',
       },

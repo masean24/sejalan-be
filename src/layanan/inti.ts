@@ -29,6 +29,7 @@ import type {
   PenawaranManualInput,
   PengaturanPestaInput,
   PersetujuanInput,
+  PilihVendorInput,
   ProfilDanaInput,
   RencanaKprInput,
 } from '../kontrak/api.js';
@@ -69,6 +70,7 @@ import type {
   BarisPesanVendor,
   BarisRiwayatAgen,
   BarisSkenario,
+  BarisVendor,
   JenisKuota,
   KonteksAkses,
 } from './penyimpanan.js';
@@ -80,6 +82,12 @@ import {
   pesanUntukVendor,
   vendorPesanTerakhir,
 } from './aturan-akses.js';
+import {
+  bandingkanKelompok,
+  kelompokAktif,
+  type KlasifikasiBiayaTambahan,
+  type VendorDibandingkan,
+} from './perbandingan-vendor.js';
 import { pilihanSamaDisetujui } from './persetujuan.js';
 import {
   cariBenturanBersama,
@@ -93,7 +101,8 @@ import {
 
 export const BATAS_KUOTA_HARIAN = {
   panggilan_ai: 40,
-  pesan_terkirim: 10,
+  // Satu permintaan bisa memakai tiga jatah, dan demo sering diulang
+  pesan_terkirim: 30,
   atur_ulang: 20,
   email_terkirim: 5,
 } as const;
@@ -211,6 +220,31 @@ export function dataContohDemoPrd(): Parameters<AntarmukaPenyimpanan['buatRencan
       batas_rasio_bp: 3000,
     },
   };
+}
+
+const daftarPesan = (rencana: RencanaLengkapInternal) =>
+  rencana.pesan_vendor as unknown as BarisPesanVendor[];
+
+const pesanKelompok = (rencana: RencanaLengkapInternal, kelompokId: string) =>
+  daftarPesan(rencana).filter((p) => p.kelompok_id === kelompokId && p.arah !== 'masuk');
+
+/** Kalimat untuk menawar, memakai harga asli di kota itu bila lebih murah. */
+function kalimatTawaran(
+  vendor: VendorDibandingkan,
+  acuan: { kota_kab: string; min_per_tamu: number; maks_per_tamu: number } | null,
+): string | null {
+  if (!acuan || vendor.harga_per_tamu === null || vendor.harga_per_tamu <= acuan.maks_per_tamu) return null;
+  return `Kisaran harga katering yang kami temukan di ${acuan.kota_kab} ${formatRupiah(acuan.min_per_tamu)} sampai ${formatRupiah(acuan.maks_per_tamu)} per orang. Isi paketnya mungkin berbeda. Apakah ada paket yang lebih dekat ke kisaran itu, dan apa saja yang berubah?`;
+}
+
+function pastikanKunciKirim(kunciIdempoten: string): void {
+  if (!kunciIdempoten || kunciIdempoten.trim().length < 4) {
+    throw new GalatAplikasi(
+      'DATA_TIDAK_VALID',
+      'Header Idempotency-Key wajib diisi (minimal 4 karakter).',
+      400,
+    );
+  }
 }
 
 export class LayananSejalan {
@@ -866,6 +900,7 @@ export class LayananSejalan {
     rencanaId: string,
     opsi: {
       target_tamu?: number;
+      harga_per_tamu?: number;
       batas_tunggu_bulan?: number;
       harga_rumah?: number;
       jenis_hunian?: JenisKpr;
@@ -907,7 +942,7 @@ export class LayananSejalan {
       bungaLanjutBp: kpr.bunga_lanjut_bp,
       batasRasioBp: kpr.batas_rasio_bp,
       targetTamuSaatIni: opsi.target_tamu ?? rencana.target_tamu,
-      hargaPerTamu: rencana.harga_per_tamu,
+      hargaPerTamu: opsi.harga_per_tamu ?? rencana.harga_per_tamu,
       kebutuhanLain: rencana.kebutuhan_lain,
       persenPajakBp: opsi.persen_pajak_bp ?? 0,
       biayaTetapTambahan: opsi.biaya_tetap_tambahan ?? 0,
@@ -1029,6 +1064,7 @@ export class LayananSejalan {
         vendor_nama: p.vendor_nama,
         kategori: p.kategori,
         sumber: p.sumber,
+        dihitung: p.dihitung,
         biaya: p.biaya.filter((b) => !b.digantikan),
       })),
       persetujuan_versi_terkini: persetujuanVersiIni,
@@ -1253,13 +1289,7 @@ export class LayananSejalan {
     };
   }
 
-  async buatDrafPesan(
-    akses: KonteksAkses,
-    rencanaId: string,
-    input: BuatPesanInput,
-  ) {
-    const rencana = await this.pastikanBelumTerkunci(akses, rencanaId);
-
+  private pastikanIsiPesanAman(akses: KonteksAkses, rencana: RencanaLengkapInternal, isi: string) {
     // Pastikan pesan vendor tidak membocorkan batas rahasia, tabungan, atau gaji (02-SKEMA-DATA.md)
     // Hanya batas milik pengirim yang dicocokkan. Penolakan karena batas pasangan justru membocorkan angkanya.
     const angkaSensitif = [
@@ -1270,7 +1300,7 @@ export class LayananSejalan {
       rencana.profil_dana?.gaji_gabungan,
     ].filter((v): v is number => typeof v === 'number' && v > 0);
 
-    const isiAngkaPolos = input.isi.replace(/\./g, '');
+    const isiAngkaPolos = isi.replace(/\./g, '');
     for (const angka of angkaSensitif) {
       if (isiAngkaPolos.includes(String(angka))) {
         throw new GalatAplikasi(
@@ -1280,6 +1310,38 @@ export class LayananSejalan {
         );
       }
     }
+  }
+
+  /** Menyiapkan pertanyaan yang sama untuk beberapa vendor simulasi, lalu menunggu izin kedua calon. */
+  async buatDrafKelompok(
+    akses: KonteksAkses,
+    rencanaId: string,
+    input: { jumlah_tamu: number; pesan: Array<{ vendor: BarisVendor; isi: string }> },
+  ) {
+    const rencana = await this.pastikanBelumTerkunci(akses, rencanaId);
+    for (const { isi } of input.pesan) this.pastikanIsiPesanAman(akses, rencana, isi);
+    const draf = await this.penyimpanan.buatDrafKelompok(akses, {
+      rencana_id: rencanaId,
+      versi_rencana: rencana.versi,
+      jumlah_tamu: input.jumlah_tamu,
+      pesan: input.pesan.map(({ vendor, isi }) => ({
+        vendor_id: vendor.id,
+        vendor_nama_bebas: vendor.nama,
+        isi,
+      })),
+    });
+    await this.penyimpanan.ubahStatusRencana(akses, rencanaId, 'MENUNGGU_IZIN_KIRIM');
+    return draf;
+  }
+
+  async buatDrafPesan(
+    akses: KonteksAkses,
+    rencanaId: string,
+    input: BuatPesanInput,
+  ) {
+    const rencana = await this.pastikanBelumTerkunci(akses, rencanaId);
+
+    this.pastikanIsiPesanAman(akses, rencana, input.isi);
 
     let vendorId: string | null = input.vendor_id ?? null;
     let vendorNamaBebas: string | null = input.vendor_nama_bebas ?? null;
@@ -1355,17 +1417,19 @@ export class LayananSejalan {
       vendor_nama_bebas?: string;
     } = {},
   ) {
-    if (!kunciIdempoten || kunciIdempoten.trim().length < 4) {
-      throw new GalatAplikasi(
-        'DATA_TIDAK_VALID',
-        'Header Idempotency-Key wajib diisi (minimal 4 karakter).',
-        400,
-      );
-    }
+    pastikanKunciKirim(kunciIdempoten);
 
     const pesan = await this.penyimpanan.ambilPesanById(akses, pesanId);
     if (!pesan) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pesan vendor tidak ditemukan.', 404);
+    }
+
+    if (pesan.kelompok_id && pesan.status === 'draf') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Pesan ini disusun bersama vendor lain, jadi dikirim sekaligus lewat kelompoknya.',
+        409,
+      );
     }
 
     // Yang dikirim adalah yang disetujui: saluran dan penerima diambil dari draf, bukan dari permintaan kirim.
@@ -1499,10 +1563,18 @@ export class LayananSejalan {
             mode_cadangan: false,
           };
         } else {
-          const penawaranSebelum = (
-            await this.penyimpanan.ambilDaftarPenawaran(akses, pesan.rencana_id)
-          )[0];
-          const hargaDasar = rencanaTerkini?.harga_per_tamu ?? 200_000;
+          const dibandingkan = rencanaTerkini
+            ? (await this.vendorDibandingkan(akses, rencanaTerkini))?.daftar.find((v) =>
+                namaVendorSama(v.vendor_nama, namaVendor),
+              )
+            : undefined;
+          const daftarPenawaran = await this.penyimpanan.ambilDaftarPenawaran(akses, pesan.rencana_id);
+          // Vendor hanya boleh melihat penawarannya sendiri, bukan milik vendor lain di kelompok
+          const penawaranSebelum = dibandingkan
+            ? daftarPenawaran.find((p) => p.id === dibandingkan.penawaran_id)
+            : daftarPenawaran[0];
+          const hargaDasar =
+            dibandingkan?.harga_per_tamu ?? rencanaTerkini?.harga_per_tamu ?? 200_000;
           const fallbackNego =
             putaranPesan >= 2
               ? this.buatFallbackBalasanNegoSimulator({
@@ -1621,6 +1693,245 @@ export class LayananSejalan {
       });
       throw galat;
     }
+  }
+
+  /**
+   * Mengirim semua pesan di satu kelompok vendor simulasi dan menyimpan balasannya sekaligus, supaya agen
+   * tidak mulai membandingkan saat baru satu vendor yang menjawab.
+   */
+  async kirimKelompokPesan(
+    akses: KonteksAkses,
+    rencanaId: string,
+    kelompokId: string,
+    kunciIdempoten: string,
+  ) {
+    pastikanKunciKirim(kunciIdempoten);
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    const anggota = pesanKelompok(rencana, kelompokId).filter((p) => p.status !== 'ditolak');
+    if (anggota.length === 0) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pesan untuk vendor ini tidak ditemukan.', 404);
+    }
+    const draf = anggota.filter((p) => p.status === 'draf');
+    const sudahTerkirim = {
+      status: 'SUDAH_TERKIRIM' as const,
+      kelompok_id: kelompokId,
+      pesan_id: anggota.map((p) => p.id),
+    };
+    if (draf.length === 0) return sudahTerkirim;
+
+    const balasan = await Promise.all(
+      draf.map(async (pesan) => {
+        const vendor = pesan.vendor_id
+          ? await this.penyimpanan.ambilVendorById(pesan.vendor_id)
+          : null;
+        if (!vendor) {
+          throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Vendor simulasi tidak ditemukan.', 404);
+        }
+        return {
+          pesan_id: pesan.id,
+          vendor_nama: vendor.nama,
+          kategori: vendor.kategori,
+          isi_asli: buatBalasanVendorSimulasi(vendor.gaya_balasan, pesan.jumlah_tamu).isiAsli,
+        };
+      }),
+    );
+
+    const mulai = Date.now();
+    const catat = (sub_tugas: string, hasil: Record<string, unknown>, galat?: string) =>
+      this.penyimpanan.catatRiwayatAgen({
+        rencana_id: rencanaId,
+        langkah_ke: 1,
+        sub_tugas,
+        alat: 'kirim_permintaan',
+        masukan: { kelompok_id: kelompokId, vendor: draf.map((p) => p.vendor_nama_bebas) },
+        hasil,
+        durasi_ms: Date.now() - mulai,
+        galat,
+      });
+
+    let jatahTerpotong = 0;
+    const kembalikanJatah = async () => {
+      for (; jatahTerpotong > 0; jatahTerpotong -= 1) {
+        await this.penyimpanan.kembalikanKuotaHarian(akses.userId, 'pesan_terkirim');
+      }
+    };
+    try {
+      for (let i = 0; i < draf.length; i += 1) {
+        await this.penyimpanan.pakaiKuotaHarian(
+          akses.userId,
+          'pesan_terkirim',
+          BATAS_KUOTA_HARIAN.pesan_terkirim,
+        );
+        jatahTerpotong += 1;
+      }
+      const { status } = await this.penyimpanan.kirimKelompokAtomik(akses, {
+        rencana_id: rencanaId,
+        kelompok_id: kelompokId,
+        kunci_idempoten: kunciIdempoten.trim(),
+        balasan,
+      });
+      if (status === 'SUDAH_TERKIRIM') {
+        await kembalikanJatah();
+        return sudahTerkirim;
+      }
+    } catch (galat) {
+      await kembalikanJatah();
+      await catat(
+        'Percobaan kirim pesan ke beberapa vendor ditolak, tidak ada pesan yang terkirim',
+        { ditolak: true },
+        galat instanceof Error ? galat.message : 'Gagal mengirim pesan',
+      );
+      throw galat;
+    }
+
+    await catat(`Mengirim permintaan penawaran ke ${draf.length} vendor setelah izin dua calon tercatat`, {
+      status: 'terkirim',
+      jumlah_vendor: draf.length,
+    });
+    return {
+      status: 'terkirim' as const,
+      kelompok_id: kelompokId,
+      pesan_id: draf.map((p) => p.id),
+      status_rencana: 'MEMERIKSA_BIAYA' as const,
+    };
+  }
+
+  /** Perbandingan vendor yang sedang berjalan, atau null bila pasangan hanya bertanya ke satu vendor. */
+  async vendorDibandingkan(
+    akses: KonteksAkses,
+    rencana: RencanaLengkapInternal,
+    jumlahTamu = rencana.target_tamu,
+  ) {
+    const pesanVendor = daftarPesan(rencana);
+    const kelompok = kelompokAktif(pesanVendor);
+    if (!kelompok) return null;
+    const penawaran = await this.penyimpanan.ambilDaftarPenawaran(akses, rencana.id);
+    return {
+      kelompok_id: kelompok.id,
+      ...bandingkanKelompok(kelompok, penawaran, pesanVendor, jumlahTamu),
+    };
+  }
+
+  /** Isi `GET /perbandingan-vendor`. Tetap bisa dibaca setelah halaman dimuat ulang. */
+  async perbandinganVendor(akses: KonteksAkses, rencanaId: string, jumlahTamu?: number) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    const hasil = await this.vendorDibandingkan(akses, rencana, jumlahTamu);
+    if (!hasil) return { ada_perbandingan: false as const, daftar: [] };
+
+    const { usulan, daftar, ...ringkasan } = hasil;
+    const acuan = await this.acuanHargaKatering(rencana.kota_kab);
+    const vendorTerpilih = rencana.vendor_terpilih ?? null;
+    const terpilih = daftar.find((v) => namaVendorSama(v.vendor_nama, vendorTerpilih));
+    return {
+      ada_perbandingan: true as const,
+      ...ringkasan,
+      kota_kab: rencana.kota_kab,
+      versi: rencana.versi,
+      vendor_terpilih: terpilih?.vendor_nama ?? null,
+      vendor_diusulkan: usulan?.vendor_nama ?? null,
+      daftar: daftar.map((v) => ({
+        ...v,
+        terpilih: v === terpilih,
+        diusulkan: v === usulan,
+      })),
+      acuan_harga: acuan,
+      draf_tawaran: terpilih ? kalimatTawaran(terpilih, acuan) : null,
+    };
+  }
+
+  /** Harga katering asli di kota ini, sebagai pembanding vendor simulasi. Kota lain tidak dipinjam. */
+  private async acuanHargaKatering(kotaKab: string) {
+    const daftar = (
+      await this.penyimpanan.ambilDaftarHarga({ kategori: 'katering', kota_kab: kotaKab })
+    ).filter((h) => h.satuan === 'per_tamu');
+    if (daftar.length === 0) return null;
+    return {
+      kota_kab: kotaKab,
+      min_per_tamu: Math.min(...daftar.map((h) => h.harga_min)),
+      maks_per_tamu: Math.max(...daftar.map((h) => h.harga_maks)),
+      sumber: daftar.map((h) => ({
+        nama_item: h.nama_item,
+        harga_min: h.harga_min,
+        harga_maks: h.harga_maks,
+        status: h.status,
+        sumber_url: h.sumber_url,
+        diambil_pada: h.diambil_pada,
+      })),
+      catatan: 'Harga dari vendor sungguhan di kota ini. Isi paketnya bisa berbeda, jadi pakai sebagai gambaran saja.',
+    };
+  }
+
+  /** Mengganti vendor yang dipakai di hitungan. Persetujuan akhir untuk vendor lama ikut dibatalkan. */
+  async pilihVendor(akses: KonteksAkses, rencanaId: string, input: PilihVendorInput) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+    if (rencana.status !== 'MENUNGGU_KUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Vendor bisa dipilih setelah semua balasannya dibandingkan, sebelum rencana dikunci.',
+        409,
+      );
+    }
+    const dipilih = (await this.vendorDibandingkan(akses, rencana))?.daftar.find(
+      (v) => v.pesan_id === input.pesan_id,
+    );
+    if (!dipilih) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Vendor ini tidak ada di perbandingan.', 404);
+    }
+    if (!dipilih.bisa_dipilih) {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        `${dipilih.vendor_nama} belum bisa dipilih. ${dipilih.catatan[0] ?? ''}`.trim(),
+        400,
+      );
+    }
+
+    const mulai = Date.now();
+    const { persetujuan_dibatalkan } = await this.penyimpanan.pilihVendorRencana(
+      akses,
+      rencanaId,
+      input.versi,
+      dipilih.vendor_nama,
+    );
+    const { skenario } = await this.hitungSkenarioVendor(akses, rencana, dipilih);
+    await this.penyimpanan.catatRiwayatAgen({
+      rencana_id: rencanaId,
+      langkah_ke: 1,
+      sub_tugas: `Memakai ${dipilih.vendor_nama} di hitungan rencana sesuai pilihan pasangan`,
+      alat: 'hitung_skenario',
+      masukan: { vendor_nama: dipilih.vendor_nama, versi: input.versi },
+      hasil: { total: dipilih.total, persetujuan_dibatalkan },
+      durasi_ms: Date.now() - mulai,
+    });
+    return {
+      persetujuan_dibatalkan,
+      skenario,
+      perbandingan: await this.perbandinganVendor(akses, rencanaId),
+    };
+  }
+
+  /** Menghitung pilihan pesta memakai harga paket dan biaya tambahan vendor, bukan perkiraan di rencana. */
+  async hitungSkenarioVendor(
+    akses: KonteksAkses,
+    rencana: RencanaLengkapInternal,
+    vendor: { harga_per_tamu: number | null; rincian: KlasifikasiBiayaTambahan },
+  ) {
+    return this.hitungSkenario(akses, rencana.id, {
+      harga_per_tamu: vendor.harga_per_tamu ?? rencana.harga_per_tamu,
+      kebutuhan_lain: rencana.kebutuhan_lain,
+      biaya_tambahan: vendor.rincian.totalTambahanPenuh,
+      persen_pajak_bp: vendor.rincian.persenPajakBp,
+      biaya_tetap_tambahan: vendor.rincian.biayaTetapTambahan,
+      biaya_lembur: vendor.rincian.biayaLembur,
+    });
   }
 
   /**
@@ -1833,10 +2144,16 @@ export class LayananSejalan {
     // Satu balasan pasti dihitung, jadi rencana lengkapnya tidak perlu dibaca lagi
     const rencana =
       daftar.length > 1 ? await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId) : null;
-    const dihitung = balasanYangDihitung(
-      daftar,
-      (rencana?.pesan_vendor ?? []) as unknown as BarisPesanVendor[],
-    );
+    const pesanVendor = rencana ? daftarPesan(rencana) : [];
+    const kelompok = kelompokAktif(pesanVendor);
+    // Selama belum ada yang dipilih, yang ditampilkan adalah vendor di urutan teratas perbandingan
+    const vendorDipakai =
+      rencana && kelompok
+        ? (rencana.vendor_terpilih ??
+          bandingkanKelompok(kelompok, daftar, pesanVendor, rencana.target_tamu).daftar[0]?.vendor_nama ??
+          null)
+        : null;
+    const dihitung = balasanYangDihitung(daftar, pesanVendor, vendorDipakai);
     const idDihitung = new Set(dihitung.map((p) => p.id));
     const idBerlaku = new Set(
       gabungkanBacaan(
@@ -1904,6 +2221,10 @@ export class LayananSejalan {
       );
     }
 
+    if (input.kelompok_id) {
+      return this.catatPersetujuanKelompok(akses, rencana, { ...input, kelompok_id: input.kelompok_id });
+    }
+
     if (input.objek === 'pesan_vendor') {
       this.pastikanPesanMilikRencana(rencana, input.objek_id ?? null);
     }
@@ -1935,8 +2256,19 @@ export class LayananSejalan {
         if (input.objek_id) {
           await this.penyimpanan.tandaiPesanDitolak(akses, input.objek_id);
         }
-        await this.penyimpanan.ubahStatusRencana(akses, rencanaId, 'MENYUSUN_PESAN');
-        statusTerbaru = 'MENYUSUN_PESAN';
+        // Mengeluarkan satu vendor tidak membatalkan pesan untuk vendor lain di kelompoknya
+        const kelompokId = daftarPesan(rencana).find((p) => p.id === input.objek_id)?.kelompok_id;
+        const drafLain = kelompokId
+          ? pesanKelompok(rencana, kelompokId).filter(
+              (p) => p.status === 'draf' && p.id !== input.objek_id,
+            )
+          : [];
+        const masihBisaDikirim = drafLain.some((p) => p.versi_rencana === rencana.versi);
+        if (!masihBisaDikirim) {
+          for (const p of drafLain) await this.penyimpanan.tandaiPesanDitolak(akses, p.id);
+          await this.penyimpanan.ubahStatusRencana(akses, rencanaId, 'MENYUSUN_PESAN');
+          statusTerbaru = 'MENYUSUN_PESAN';
+        }
       } else if (
         input.objek === 'rencana_akhir' &&
         statusTerbaru === 'MENUNGGU_KUNCI'
@@ -1998,6 +2330,93 @@ export class LayananSejalan {
     };
   }
 
+  /** Satu keputusan untuk semua pesan di kelompok. Tetap dicatat per pesan, karena izin kirim diperiksa per pesan. */
+  private async catatPersetujuanKelompok(
+    akses: KonteksAkses,
+    rencana: RencanaLengkapInternal,
+    input: PersetujuanInput & { kelompok_id: string },
+  ) {
+    const draf = pesanKelompok(rencana, input.kelompok_id).filter((p) => p.status === 'draf');
+    if (draf.length === 0) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Tidak ada pesan yang menunggu izin di kelompok ini.', 404);
+    }
+    if (input.keputusan === 'setuju' && draf.some((p) => p.versi_rencana !== rencana.versi)) {
+      throw new GalatAplikasi(
+        'VERSI_BERUBAH',
+        'Rencana sudah berubah sejak pesan ini disusun. Minta agen menyusun ulang pesannya.',
+        409,
+      );
+    }
+
+    for (const p of draf) {
+      await this.penyimpanan.catatPersetujuan(akses, {
+        rencana_id: rencana.id,
+        pihak_id: input.pihak_id,
+        versi: input.versi,
+        objek: 'pesan_vendor',
+        objek_id: p.id,
+        keputusan: input.keputusan,
+        catatan: input.catatan,
+      });
+    }
+    const dasar = {
+      kelompok_id: input.kelompok_id,
+      jumlah_pesan: draf.length,
+      versi: input.versi,
+      objek: input.objek,
+      keputusan: input.keputusan,
+    };
+
+    if (input.keputusan !== 'setuju') {
+      for (const p of draf) await this.penyimpanan.tandaiPesanDitolak(akses, p.id);
+      const perluSusunUlang = rencana.status === 'MENUNGGU_IZIN_KIRIM';
+      if (perluSusunUlang) {
+        await this.penyimpanan.ubahStatusRencana(akses, rencana.id, 'MENYUSUN_PESAN');
+      }
+      return {
+        ...dasar,
+        status_rencana: perluSusunUlang ? 'MENYUSUN_PESAN' : rencana.status,
+        kedua_calon_setuju: false,
+        menunggu: [],
+      };
+    }
+
+    const terbaru = (await this.penyimpanan.ambilRencanaLengkap(akses, rencana.id)) ?? rencana;
+    const drafTerbaru = pesanKelompok(terbaru, input.kelompok_id).filter((p) => p.status === 'draf');
+    const menunggu = terbaru.pihak
+      .filter((pihak) => pihak.peran !== 'keluarga')
+      .filter((pihak) =>
+        drafTerbaru.some(
+          (p) =>
+            !terbaru.persetujuan.some(
+              (ps) =>
+                ps.pihak_id === pihak.id &&
+                ps.versi === terbaru.versi &&
+                ps.objek === 'pesan_vendor' &&
+                ps.objek_id === p.id &&
+                ps.keputusan === 'setuju',
+            ),
+        ),
+      )
+      .map((pihak) => pihak.nama);
+    return {
+      ...dasar,
+      status_rencana: terbaru.status,
+      kedua_calon_setuju: menunggu.length === 0,
+      menunggu,
+    };
+  }
+
+  /** Setelah beberapa vendor dibandingkan, rencana akhir baru jelas bila salah satunya sudah dipilih. */
+  private pastikanVendorDipilih(rencana: RencanaLengkapInternal) {
+    if (rencana.vendor_terpilih || !kelompokAktif(daftarPesan(rencana))) return;
+    throw new GalatAplikasi(
+      'STATUS_TIDAK_SAH',
+      'Pilih dulu vendor yang mau dipakai sebelum menyetujui rencana akhir.',
+      409,
+    );
+  }
+
   /** Persetujuan pesan harus menunjuk satu pesan di rencana ini, supaya tidak berlaku untuk pesan lain. */
   private pastikanPesanMilikRencana(rencana: RencanaLengkapInternal, pesanId: string | null) {
     if (!pesanId) {
@@ -2018,6 +2437,7 @@ export class LayananSejalan {
    */
   private pastikanBolehDisetujui(rencana: RencanaLengkapInternal, input: PersetujuanInput) {
     if (input.objek === 'pesan_vendor') return;
+    if (input.objek === 'rencana_akhir') this.pastikanVendorDipilih(rencana);
 
     const skenario = (rencana.skenario as unknown as BarisSkenario[]).filter(
       (s) => s.versi === rencana.versi,
@@ -2059,6 +2479,7 @@ export class LayananSejalan {
         409,
       );
     }
+    if (rencana) this.pastikanVendorDipilih(rencana);
     const hasil = await this.penyimpanan.kunciRencanaAtomik(akses, rencanaId, versi);
     await this.penyimpanan.catatRiwayatAgen({
       rencana_id: rencanaId,
@@ -2420,11 +2841,12 @@ export class LayananSejalan {
       (maks, p) => Math.max(maks, Number((p as { putaran?: number }).putaran ?? 1)),
       1,
     );
-    const pesanKeluarTerakhir = [...rencana.pesan_vendor]
-      .reverse()
-      .find((p) => (p as { arah?: string }).arah !== 'masuk') as
-      | { vendor_id?: string | null; email_tujuan?: string | null; vendor_nama_bebas?: string | null }
-      | undefined;
+    const pesanKeluar = daftarPesan(rencana).filter((p) => p.arah !== 'masuk');
+    const anggotaKelompok = kelompokAktif(daftarPesan(rencana))?.pesan.find((p) =>
+      namaVendorSama(p.vendor_nama_bebas, audit.vendor_nama ?? null),
+    );
+    // Bila beberapa vendor ditanyai bersama, pesan terakhir belum tentu untuk vendor yang ditawar
+    const pesanKeluarTerakhir = anggotaKelompok ?? pesanKeluar.at(-1);
 
     const draf = await this.penyimpanan.buatDrafPesan(akses, {
       rencana_id: rencanaId,
@@ -2433,7 +2855,7 @@ export class LayananSejalan {
       jumlah_tamu: rencana.target_tamu,
       isi: isiAkhir,
       putaran: putaranTerakhir + 1,
-      saluran: opsi.saluran ?? 'portal_vendor',
+      saluran: opsi.saluran ?? (anggotaKelompok ? 'simulasi' : 'portal_vendor'),
       email_tujuan: opsi.email_tujuan ?? pesanKeluarTerakhir?.email_tujuan ?? null,
       vendor_nama_bebas:
         audit.vendor_nama ?? pesanKeluarTerakhir?.vendor_nama_bebas ?? 'Vendor Pernikahan',

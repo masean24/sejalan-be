@@ -46,6 +46,8 @@ Peran Produk menulis isinya. Backend menyiapkan format, pemuat, dan pengujian.
 | Vendor menolak atau penuh | 1 | Agen mengusulkan vendor lain |
 | Balasan sangat panjang dan berantakan | 1 | Kutipan tetap tepat |
 
+Ditambah 2 balasan pembanding katering: harga per tamu lebih murah tetapi totalnya lebih mahal, dan harga murah dengan biaya listrik tanpa angka.
+
 Target PRD: minimal 90% biaya tambahan ditemukan dari 20 balasan, tanpa biaya karangan.
 
 ## Aturan keamanan

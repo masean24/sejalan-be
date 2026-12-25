@@ -33,6 +33,7 @@ import {
   pengaturanPestaSchema,
   peristiwaResendSchema,
   persetujuanSchema,
+  pilihVendorSchema,
   portalBalasVendorSchema,
   profilDanaSchema,
   queryHargaSchema,
@@ -492,6 +493,25 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
       body,
     );
     return sukses(c, hasil);
+  });
+
+  app.post('/api/rencana/:id/kelompok-pesan/:kelompokId/kirim', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    const kelompokId = parseDenganSkema(c.req.param('kelompokId'), uuidSchema);
+    const kunciIdempoten = c.req.header('Idempotency-Key') ?? '';
+    const hasil = await layanan.kirimKelompokPesan(c.get('akses'), id, kelompokId, kunciIdempoten);
+    return sukses(c, hasil);
+  });
+
+  app.get('/api/rencana/:id/perbandingan-vendor', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    return sukses(c, await layanan.perbandinganVendor(c.get('akses'), id));
+  });
+
+  app.post('/api/rencana/:id/vendor-terpilih', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    const body = await bacaJsonValid(c, pilihVendorSchema);
+    return sukses(c, await layanan.pilihVendor(c.get('akses'), id, body));
   });
 
   app.get('/api/rencana/:id/penawaran', async (c) => {

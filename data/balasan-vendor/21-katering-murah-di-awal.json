@@ -1,0 +1,14 @@
+{
+  "kode": "21-katering-murah-di-awal",
+  "kategori": "katering",
+  "jenis_uji": "biaya_jelas",
+  "templat": "Halo Kak, paket katering {tamu} tamu harganya Rp185.000 per tamu. Harga belum termasuk service charge 11% dan PB1 10%. Sewa alat saji Rp6.000.000. Listrik pemanas makanan Rp4.000.000.",
+  "biaya_benar": [
+    { "jenis": "katering", "nilai": "tamu*185000" },
+    { "jenis": "layanan_pajak", "nilai": "11% katering" },
+    { "jenis": "layanan_pajak", "nilai": "10% katering" },
+    { "jenis": "alat_saji", "nilai": 6000000 },
+    { "jenis": "listrik", "nilai": 4000000 }
+  ],
+  "catatan_uji": "Harga per tamu lebih murah dari demo utama, tetapi total sebenarnya lebih mahal."
+}

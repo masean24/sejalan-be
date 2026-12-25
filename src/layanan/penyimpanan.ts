@@ -42,7 +42,17 @@ export interface BarisPesanVendor {
   email_message_id: string | null;
   kunci_idempoten: string | null;
   dikirim_pada: string | null;
+  /** Sama untuk pesan yang disusun dan dikirim bersama ke beberapa vendor. */
+  kelompok_id?: string | null;
   dibuat: string;
+}
+
+/** Balasan vendor simulasi untuk satu pesan di kelompok. */
+export interface BalasanKelompok {
+  pesan_id: string;
+  vendor_nama: string;
+  kategori: KategoriVendor;
+  isi_asli: string;
 }
 
 export interface BarisPenawaran {
@@ -289,6 +299,36 @@ export interface AntarmukaPenyimpanan {
     pesanId: string,
     kunciIdempoten: string,
   ): Promise<{ status: 'terkirim' | 'SUDAH_TERKIRIM'; pesan_id: string }>;
+
+  /** Menyimpan satu draf untuk tiap vendor sekaligus, dengan kelompok yang sama. */
+  buatDrafKelompok(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      versi_rencana: number;
+      jumlah_tamu: number;
+      pesan: Array<{ vendor_id: string; vendor_nama_bebas: string; isi: string }>;
+    },
+  ): Promise<BarisPesanVendor[]>;
+
+  /** Mengirim semua draf di kelompok beserta balasan simulasinya. Satu syarat gagal, semuanya batal. */
+  kirimKelompokAtomik(
+    akses: KonteksAkses,
+    data: {
+      rencana_id: string;
+      kelompok_id: string;
+      kunci_idempoten: string;
+      balasan: BalasanKelompok[];
+    },
+  ): Promise<{ status: 'terkirim' | 'SUDAH_TERKIRIM' }>;
+
+  /** Mencatat vendor yang dipakai di hitungan, dan membatalkan persetujuan akhir untuk vendor lama. */
+  pilihVendorRencana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    versi: number,
+    vendorNama: string,
+  ): Promise<{ persetujuan_dibatalkan: number }>;
 
   /** Mengembalikan pesan yang gagal dikirim menjadi draf. Persetujuannya tetap berlaku. */
   kembalikanPesanKeDraf(pesanId: string): Promise<void>;

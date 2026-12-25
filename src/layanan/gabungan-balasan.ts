@@ -29,13 +29,20 @@ const waktu = (p: PesanRingkas) => Date.parse(p.dikirim_pada ?? p.dibuat);
  * Chat yang ditempel di perbandingan vendor (tanpa `pesan_id`) juga tidak ikut.
  *
  * @param daftar Penawaran dari yang terbaru.
+ * @param vendorDipakai Nama vendor yang dipakai di hitungan bila beberapa vendor ditanyai bersama.
  * @returns Balasan yang dihitung, dari yang terbaru. Kosong bila belum ada penawaran.
  */
 export function balasanYangDihitung<P extends PenawaranRingkas>(
   daftar: P[],
   pesanVendor: PesanRingkas[],
+  vendorDipakai: string | null = null,
 ): P[] {
-  const terbaru = daftar.find((p) => p.pesan_id !== null) ?? daftar[0];
+  const menjawabPesan = daftar.filter((p) => p.pesan_id !== null);
+  const dariVendorDipakai =
+    vendorDipakai === null
+      ? undefined
+      : menjawabPesan.find((p) => namaVendorSama(p.vendor_nama, vendorDipakai));
+  const terbaru = dariVendorDipakai ?? menjawabPesan[0] ?? daftar[0];
   if (!terbaru) return [];
   const kunci = kunciPutaran(terbaru, pesanVendor);
   if (kunci === null) return [terbaru];

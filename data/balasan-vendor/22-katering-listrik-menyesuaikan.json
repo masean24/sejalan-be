@@ -1,0 +1,11 @@
+{
+  "kode": "22-katering-listrik-menyesuaikan",
+  "kategori": "katering",
+  "jenis_uji": "tanpa_angka",
+  "templat": "Halo Kak, paket prasmanan {tamu} tamu harganya Rp150.000 per tamu. Biaya listrik pemanas dan kebersihan menyesuaikan kondisi gedung di hari H ya Kak.",
+  "biaya_benar": [
+    { "jenis": "katering", "nilai": "tamu*150000" },
+    { "jenis": "listrik", "nilai": null, "perlu_ditanyakan": true }
+  ],
+  "catatan_uji": "Tampak paling murah, tetapi belum boleh disebut termurah karena ada biaya tanpa angka."
+}

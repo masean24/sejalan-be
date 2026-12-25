@@ -40,6 +40,8 @@ export interface RencanaLengkapInternal {
   harga_per_tamu: number;
   kebutuhan_lain: number;
   jumlah_susun_ulang: number;
+  /** Vendor yang dipakai di hitungan setelah beberapa vendor dibandingkan. */
+  vendor_terpilih?: string | null;
   kedaluwarsa: string;
   dibuat: string;
   pihak: DataPihakLengkap[];
@@ -171,6 +173,7 @@ export function tampilanUntuk(
     harga_per_tamu: rencana.harga_per_tamu,
     kebutuhan_lain: rencana.kebutuhan_lain,
     jumlah_susun_ulang: rencana.jumlah_susun_ulang,
+    vendor_terpilih: rencana.vendor_terpilih ?? null,
     kedaluwarsa: rencana.kedaluwarsa,
     dibuat: rencana.dibuat,
     sebagai_pihak_id: pihakEfektifId,

@@ -20,7 +20,7 @@ const POLA_TAMU_TAMBAHAN =
 /** Biaya yang baru ditagih bila tamu yang datang lebih banyak dari pesanan. */
 const POLA_TAMU_BERLEBIH =
   /\bporsi\s+(?:darurat|tambahan|ekstra|extra)\b|\bkelebihan\s+(?:tamu|pax|porsi|orang|undangan)\b|\b(?:tamu|undangan|yang\s+(?:datang|hadir))\b[^,.;\d]{0,30}\b(?:melebihi|lebih\s+dari|lebih\s+banyak)\s+(?:dari\s+)?(?:jumlah\s+)?(?:pesanan|yang\s+dipesan|paket|kuota)\b|\bmelebihi\s+(?:jumlah\s+)?(?:pesanan|kuota)\b/i;
-const JENIS_TAMU_TAMBAHAN = 'tamu_tambahan';
+export const JENIS_TAMU_TAMBAHAN = 'tamu_tambahan';
 /** Cara membayar, bukan biaya: uangnya sudah ada di dalam harga paket. */
 const POLA_CARA_BAYAR =
   /^\W*(?:(?:untuk|dengan|sistem|skema|syarat|minimal|min|cukup|biaya|bayar|pembayaran)\s+){0,2}(?:dp|down\s*payment|uang\s+muka|tanda\s+jadi|booking\s+fee|pelunasan|dilunasi|termin|cicilan|angsuran|sisa\s+(?:pembayaran|bayar|tagihan|pelunasan)|sisanya\s+(?:di)?(?:bayar|lunas\w*)|pembayaran\s+(?:awal|akhir|pertama|kedua|ketiga|bertahap|tahap|ke-?\s?\d))\b/i;

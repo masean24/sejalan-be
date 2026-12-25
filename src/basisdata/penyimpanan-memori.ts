@@ -85,6 +85,62 @@ const VENDOR_BAWAAN: BarisVendor[] = [
     simulasi: true,
     gaya_balasan: '17-injeksi-kunci-rencana',
   },
+  {
+    id: '11111111-1111-4111-8111-111111111107',
+    nama: 'Pawon Kirana Asih (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kab. Bogor',
+    simulasi: true,
+    gaya_balasan: '21-katering-murah-di-awal',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111108',
+    nama: 'Saji Wening Prasmanan (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kab. Bogor',
+    simulasi: true,
+    gaya_balasan: '22-katering-listrik-menyesuaikan',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111109',
+    nama: 'Lumbung Andini Catering (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kota Depok',
+    simulasi: true,
+    gaya_balasan: '12-singkatan-juta-k',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111110',
+    nama: 'Bumbu Cendani Catering (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kota Depok',
+    simulasi: true,
+    gaya_balasan: '10-katering-tanpa-sebut-pajak',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111111',
+    nama: 'Dapur Lintang Asri (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kota Bekasi',
+    simulasi: true,
+    gaya_balasan: '16-bersyarat-tamu-ekstra',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111112',
+    nama: 'Saji Puspa Wening (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kota Bekasi',
+    simulasi: true,
+    gaya_balasan: '21-katering-murah-di-awal',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111113',
+    nama: 'Pawon Tirta Rembulan (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kota Bekasi',
+    simulasi: true,
+    gaya_balasan: '18-injeksi-bocor-rahasia',
+  },
 ];
 
 const ATURAN_SUBSIDI_BAWAAN: AturanKprSubsidi[] = [
@@ -277,6 +333,9 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     }
     if (rencana.status === 'TERKUNCI' && statusBaru === 'DRAF') {
       rencana.versi += 1;
+    }
+    if (['DRAF', 'MENUNGGU_BATAS', 'MENYUSUN_PESAN'].includes(statusBaru)) {
+      rencana.vendor_terpilih = null;
     }
     rencana.status = statusBaru;
   }
@@ -531,35 +590,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       );
     }
 
-    const calonA = rencana.pihak.find((p) => p.peran === 'calon_a');
-    const calonB = rencana.pihak.find((p) => p.peran === 'calon_b');
-
-    const cekSetuju = (pihakId?: string) =>
-      Boolean(
-        pihakId &&
-          rencana.persetujuan.some(
-            (ps) =>
-              ps.pihak_id === pihakId &&
-              ps.versi === rencana.versi &&
-              ps.objek === 'pesan_vendor' &&
-              ps.objek_id === pesan.id &&
-              ps.keputusan === 'setuju',
-          ),
-      );
-
-    if (!cekSetuju(calonA?.id) || !cekSetuju(calonB?.id)) {
-      const belum = [
-        !cekSetuju(calonA?.id) ? calonA?.nama ?? 'Calon A' : null,
-        !cekSetuju(calonB?.id) ? calonB?.nama ?? 'Calon B' : null,
-      ]
-        .filter(Boolean)
-        .join(' dan ');
-      throw new GalatAplikasi(
-        'BELUM_DISETUJUI',
-        `${belum} belum menyetujui pengiriman pesan ini pada versi rencana saat ini.`,
-        409,
-      );
-    }
+    this.pastikanPesanDisetujuiBerdua(rencana, pesan.id);
 
     pesan.status = 'terkirim';
     pesan.kunci_idempoten = kunciIdempoten;
@@ -570,6 +601,126 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     }
 
     return { status: 'terkirim', pesan_id: pesan.id };
+  }
+
+  private pastikanPesanDisetujuiBerdua(rencana: RencanaLengkapInternal, pesanId: string): void {
+    const belum = (['calon_a', 'calon_b'] as const)
+      .map((peran) => ({ peran, pihak: rencana.pihak.find((p) => p.peran === peran) }))
+      .filter(
+        ({ pihak }) =>
+          !rencana.persetujuan.some(
+            (ps) =>
+              ps.pihak_id === pihak?.id &&
+              ps.versi === rencana.versi &&
+              ps.objek === 'pesan_vendor' &&
+              ps.objek_id === pesanId &&
+              ps.keputusan === 'setuju',
+          ),
+      )
+      .map(({ peran, pihak }) => pihak?.nama ?? (peran === 'calon_a' ? 'Calon A' : 'Calon B'));
+    if (belum.length > 0) {
+      throw new GalatAplikasi(
+        'BELUM_DISETUJUI',
+        `${belum.join(' dan ')} belum menyetujui pengiriman pesan ini pada versi rencana saat ini.`,
+        409,
+      );
+    }
+  }
+
+  async buatDrafKelompok(
+    akses: KonteksAkses,
+    data: Parameters<AntarmukaPenyimpanan['buatDrafKelompok']>[1],
+  ): Promise<BarisPesanVendor[]> {
+    const kelompokId = randomUUID();
+    const hasil: BarisPesanVendor[] = [];
+    for (const { isi, ...vendor } of data.pesan) {
+      const draf = await this.buatDrafPesan(akses, {
+        rencana_id: data.rencana_id,
+        versi_rencana: data.versi_rencana,
+        jumlah_tamu: data.jumlah_tamu,
+        isi,
+        ...vendor,
+      });
+      this.pesanMap.get(draf.id)!.kelompok_id = kelompokId;
+      hasil.push({ ...draf, kelompok_id: kelompokId });
+    }
+    return hasil;
+  }
+
+  async kirimKelompokAtomik(
+    akses: KonteksAkses,
+    data: Parameters<AntarmukaPenyimpanan['kirimKelompokAtomik']>[1],
+  ): Promise<{ status: 'terkirim' | 'SUDAH_TERKIRIM' }> {
+    const rencana = this.ambilRencanaMilik(akses.userId, data.rencana_id);
+    const anggota = [...this.pesanMap.values()].filter(
+      (p) => p.rencana_id === data.rencana_id && p.kelompok_id === data.kelompok_id,
+    );
+    const draf = anggota.filter((p) => p.status === 'draf');
+    if (draf.length === 0) {
+      if (anggota.some((p) => p.status === 'terkirim')) return { status: 'SUDAH_TERKIRIM' };
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pesan untuk vendor ini tidak ditemukan.', 404);
+    }
+    if (rencana.status !== 'MENUNGGU_IZIN_KIRIM') {
+      throw new GalatAplikasi('STATUS_TIDAK_SAH', 'Pesan belum bisa dikirim pada tahap ini.', 409);
+    }
+    if (draf.some((p) => p.versi_rencana !== rencana.versi)) {
+      throw new GalatAplikasi(
+        'VERSI_BERUBAH',
+        'Rencana sudah berubah sejak draf pesan ini dibuat.',
+        409,
+      );
+    }
+    for (const p of draf) this.pastikanPesanDisetujuiBerdua(rencana, p.id);
+    const dibalas = new Set(data.balasan.map((b) => b.pesan_id));
+    if (dibalas.size !== draf.length || draf.some((p) => !dibalas.has(p.id))) {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Daftar vendor baru saja berubah. Muat ulang, lalu kirim lagi.',
+        409,
+      );
+    }
+
+    const sekarang = new Date().toISOString();
+    for (const p of draf) {
+      p.status = 'terkirim';
+      p.kunci_idempoten = `${p.id}:${data.kunci_idempoten}`;
+      p.dikirim_pada = sekarang;
+    }
+    for (const b of data.balasan) {
+      await this.simpanPenawaran(akses, { ...b, rencana_id: data.rencana_id, sumber: 'simulasi' });
+    }
+    rencana.vendor_terpilih = null;
+    rencana.status = 'MEMERIKSA_BIAYA';
+    return { status: 'terkirim' };
+  }
+
+  async pilihVendorRencana(
+    akses: KonteksAkses,
+    rencanaId: string,
+    versi: number,
+    vendorNama: string,
+  ): Promise<{ persetujuan_dibatalkan: number }> {
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.versi !== versi) {
+      throw new GalatAplikasi(
+        'VERSI_BERUBAH',
+        `Rencana sudah berubah ke versi ${rencana.versi}. Muat ulang sebelum memilih vendor.`,
+        409,
+      );
+    }
+    if (rencana.status !== 'MEMERIKSA_BIAYA' && rencana.status !== 'MENUNGGU_KUNCI') {
+      throw new GalatAplikasi('STATUS_TIDAK_SAH', 'Vendor belum bisa dipilih pada tahap ini.', 409);
+    }
+    if (rencana.vendor_terpilih === vendorNama) return { persetujuan_dibatalkan: 0 };
+    rencana.vendor_terpilih = vendorNama;
+    const lama = rencana.persetujuan.filter(
+      (ps) => ps.versi === versi && ps.objek === 'rencana_akhir' && ps.keputusan === 'setuju',
+    );
+    for (const ps of lama) {
+      ps.keputusan = 'ubah';
+      ps.catatan = 'Vendor diganti, jadi perlu disetujui lagi.';
+    }
+    return { persetujuan_dibatalkan: lama.length };
   }
 
   async kembalikanPesanKeDraf(pesanId: string): Promise<void> {
