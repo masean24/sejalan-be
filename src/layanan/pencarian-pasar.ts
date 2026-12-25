@@ -1,8 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
 import { bacaEnv } from '../basisdata/env.js';
-import { bacaCsvHarga, judulSumberHarga } from '../basisdata/harga-csv.js';
+import { bacaCsvHarga, judulSumberHarga, type BarisHarga } from '../basisdata/harga-csv.js';
 import { bacaKatalogRumah, judulSumberRumah } from '../basisdata/rumah-csv.js';
 import { formatRupiah } from '../kontrak/umum.js';
+import { menyebutBankKpr, susunAcuanBungaKpr } from './bunga-kpr.js';
 
 export type TopikPencarianPasar = 'rumah' | 'vendor_pesta' | 'bunga_kpr' | 'umum';
 
@@ -36,52 +37,6 @@ export interface AntarmukaPencariPasar {
     hanyaKatalogLokal?: boolean;
   }): Promise<HasilPencarianPasarLive>;
 }
-
-interface AcuanBungaKpr {
-  bank: string;
-  jenis: string;
-  ringkasan: string;
-  url: string;
-}
-
-/** Acuan resmi suku bunga KPR bank di Indonesia 2026 (fallback deterministik saat pencarian live offline). */
-export const ACUAN_BUNGA_KPR_2026: readonly AcuanBungaKpr[] = [
-  {
-    bank: 'BP Tapera (FLPP Subsidi)',
-    jenis: 'KPR Subsidi',
-    ringkasan:
-      'Bunga tetap 5% p.a. hingga 40 tahun, DP mulai 1%, batas harga Jabodetabek Rp185.000.000 (Kepmen PKP No. 1722/KPTS/M/2026).',
-    url: 'https://www.tapera.go.id/kpr-flpp/',
-  },
-  {
-    bank: 'BCA',
-    jenis: 'KPR Komersial',
-    ringkasan:
-      'Promo fixed 1 tahun mulai kisaran 2,49%–2,7% p.a., fixed 3 tahun mulai kisaran 3,90% p.a.; bunga floating pasca-promo kisaran 11,00% p.a.',
-    url: 'https://www.bca.co.id/id/Individu/produk/pinjaman/KPR',
-  },
-  {
-    bank: 'Bank Mandiri',
-    jenis: 'KPR Komersial',
-    ringkasan:
-      'Promo fixed 1 tahun mulai kisaran 2,70% p.a. dan fixed 2–3 tahun kisaran 2,76%–6,25% p.a.; bunga floating kisaran 11,00%–13,00% p.a.',
-    url: 'https://www.bankmandiri.co.id/kpr',
-  },
-  {
-    bank: 'BRI',
-    jenis: 'KPR Komersial',
-    ringkasan:
-      'Promo fixed awal mulai kisaran 1,75%–3,00% p.a. pada event atau developer rekanan; bunga floating komersial kisaran 13,25% p.a.',
-    url: 'https://bri.co.id/kpr',
-  },
-  {
-    bank: 'BTN',
-    jenis: 'KPR Komersial & Subsidi',
-    ringkasan:
-      'Promo fixed tematik kisaran 2,80%–4,50% p.a. di tahun pertama (reguler berjenjang ~6,99% p.a.); floating non-subsidi kisaran 11,50%–13,25% p.a.',
-    url: 'https://www.btn.co.id/id/Conventional/Product-Links/Produk-BTN/Kredit-Pemilikan-Rumah',
-  },
-];
 
 const KATA_WILAYAH_JABODETABEK = [
   'Kab. Bogor',
@@ -228,6 +183,18 @@ const JENIS_VENDOR = [
 
 function deteksiJenisVendor(teks: string): string | null {
   return JENIS_VENDOR.find((j) => new RegExp(`\\b(?:${j.pola})\\b`, 'i').test(teks))?.nama ?? null;
+}
+
+/** Satu vendor per jenis bila jenisnya tidak disebut, supaya acuan tidak hanya berisi gedung dan katering. */
+function pilihAcuanVendor(daftarHarga: BarisHarga[], kueri: string): BarisHarga[] {
+  const jenisDicari = deteksiJenisVendor(kueri);
+  const sesuaiJenis = daftarHarga.filter((h) => h.kategori === jenisDicari);
+  if (sesuaiJenis.length > 0) return sesuaiJenis.slice(0, 5);
+  return daftarHarga.filter((h, urutan) => daftarHarga.findIndex((x) => x.kategori === h.kategori) === urutan);
+}
+
+function tulisRentangRupiah(hargaMin: number, hargaMaks: number): string {
+  return hargaMin === hargaMaks ? formatRupiah(hargaMin) : `${formatRupiah(hargaMin)}–${formatRupiah(hargaMaks)}`;
 }
 
 const POLA_HARGA = 'Rp\\s?\\.?\\s?(\\d(?:[\\d.,]*\\d)?)(?:\\s?(ribu|rb|juta|jt|miliar)\\b)?';
@@ -413,7 +380,7 @@ function denganBatasWaktu<T>(
 function deteksiTopikDariKueri(kueri: string, topikBawaan?: TopikPencarianPasar): TopikPencarianPasar {
   if (topikBawaan && topikBawaan !== 'umum') return topikBawaan;
   const teks = kueri.toLowerCase();
-  if (/(bunga|promo\s+kpr|flpp|bca|mandiri|bri|btn|bsi|floating|fixed)/.test(teks)) {
+  if (/(bunga|promo\s+kpr|flpp|floating|fixed)/.test(teks) || menyebutBankKpr(teks)) {
     return 'bunga_kpr';
   }
   if (/(katering|catering|gedung|venue|dekorasi|wo|wedding|pernikahan|rias|dokumentasi)/.test(teks)) {
@@ -562,20 +529,9 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
     const kalimat: string[] = [];
 
     if (topik === 'bunga_kpr') {
-      const bankCocok = ACUAN_BUNGA_KPR_2026.filter((b) => {
-        const nama = b.bank.toLowerCase();
-        if (nama.includes('mandiri')) return teks.includes('mandiri');
-        if (nama.includes('tapera')) return /(tapera|flpp|subsidi)/.test(teks);
-        return teks.includes(nama.split(' ')[0] ?? '');
-      });
-      const daftar = bankCocok.length > 0 ? bankCocok : ACUAN_BUNGA_KPR_2026;
-      kalimat.push(
-        `Pencarian web live sedang memakai mode cadangan terkurasi. Berikut acuan kisaran suku bunga KPR Indonesia 2026 dari bank utama & BP Tapera:`,
-      );
-      for (const b of daftar.slice(0, 4)) {
-        kalimat.push(`- ${b.bank} (${b.jenis}): ${b.ringkasan}`);
-        kandidatSumber.push({ judul: `${b.bank} — ${b.jenis}`, url: b.url });
-      }
+      const acuan = susunAcuanBungaKpr(teks, tanggal);
+      kalimat.push(...acuan.kalimat);
+      kandidatSumber.push(...acuan.sumber);
     } else if (topik === 'vendor_pesta') {
       const semuaHarga = bacaCsvHarga().filter((h) => h.kategori !== 'lain');
       const wilayahCocok = wilayah ?? deteksiWilayahJabodetabek(kueriBersih);
@@ -584,7 +540,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
             (h) => h.kota_kab.toLowerCase() === wilayahCocok.toLowerCase(),
           )
         : semuaHarga;
-      const sampel = (terfilter.length > 0 ? terfilter : semuaHarga).slice(0, 4);
+      const sampel = pilihAcuanVendor(terfilter.length > 0 ? terfilter : semuaHarga, teks);
 
       if (wilayah && !wilayahCocok) {
         kalimat.push(
@@ -595,10 +551,15 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
           `Kisaran acuan vendor pernikahan${wilayahCocok && terfilter.length > 0 ? ` di ${wilayahCocok}` : ' Jabodetabek'} dari dataset terkurasi:`,
         );
       }
-      kalimat.push('Nama vendor di bawah ini hanya contoh dan harganya perkiraan, bukan penawaran dari vendor sungguhan.');
+      if (sampel.some((s) => s.status === 'terverifikasi')) {
+        kalimat.push('Harga diambil dari halaman yang ditautkan dan bisa berubah. Tanyakan lagi ke vendornya. Sejalan tidak bekerja sama dengan vendor ini.');
+      }
+      if (sampel.some((s) => s.status !== 'terverifikasi')) {
+        kalimat.push('Nama bertanda (Contoh) bukan vendor sungguhan dan harganya perkiraan.');
+      }
       for (const s of sampel) {
         kalimat.push(
-          `- ${s.nama_item} (${s.kategori}): ${formatRupiah(s.harga_min)}–${formatRupiah(s.harga_maks)} ${s.satuan.replaceAll('_', ' ')}.`,
+          `- ${s.nama_item} (${s.kategori}, ${s.kota_kab}): ${tulisRentangRupiah(s.harga_min, s.harga_maks)} ${s.satuan.replaceAll('_', ' ')}. ${s.catatan}.`,
         );
         kandidatSumber.push({
           judul: judulSumberHarga(s),
@@ -653,7 +614,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
       topik,
       wilayah: wilayah ?? deteksiWilayahJabodetabek(kueriBersih),
       ringkasan: kalimat.join('\n'),
-      sumber: saringDanDeduplikasiSumber(kandidatSumber, 5),
+      sumber: saringDanDeduplikasiSumber(kandidatSumber, topik === 'rumah' ? 5 : kandidatSumber.length),
       sumber_mesin: 'katalog_terkurasi_lokal',
       mode_cadangan: true,
       diambil_pada: tanggal,

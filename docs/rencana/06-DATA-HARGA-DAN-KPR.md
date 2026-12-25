@@ -7,7 +7,7 @@ Cakupan wilayah: **Jabodetabek**, yaitu DKI Jakarta, Kota dan Kabupaten Bogor, K
 1. **Setiap angka punya sumber, tanggal, dan status.** Tanpa itu, angka tidak boleh masuk.
 2. **Kumpulkan secara manual.** Rumah123 melarang *scraping* dan pembuatan basis data properti. Situs lain juga jangan di-*scrape* tanpa membaca ketentuannya.
 3. **Harga daerah lain tidak boleh dipinjam.** Jika suatu daerah belum punya data, tampilkan "belum ada data".
-4. **Data demo diberi status `contoh`.** Vendor di demo bernama fiktif dan berlabel simulasi.
+4. **Data demo diberi status `contoh`.** Vendor simulasi di demo bernama fiktif.
 
 ## Target minimum sampai 24 Desember
 
@@ -36,6 +36,13 @@ katering,Kab. Bogor,Paket prasmanan menu A,85000,120000,per_tamu,https://...,202
 
 CSV dimuat ke tabel `harga` lewat migrasi data atau skrip `scripts/muat-harga`. Muat ulang harus aman, misalnya hapus lalu isi ulang dalam satu transaksi.
 
+## Vendor pernikahan
+
+- **Nama asli:** 31 baris `terverifikasi` memakai nama usaha dan harga dari halaman yang ditautkan, dibuka satu per satu pada 25 Desember 2026. Sebagian halaman adalah MantenBaru atau Mustafa Catering, yang menjual paket vendor lain, dan itu ditulis di catatan.
+- **Masih contoh:** dekorasi dan rias di Kota Depok, karena belum ditemukan halaman harga yang jelas.
+- **Paket gabungan tidak dimasukkan** ke kategori gedung bila harganya sudah termasuk katering, supaya katering tidak terhitung dua kali.
+- Harga bisa berubah. Cek ulang sebelum demo.
+
 ## Rumah dan tanah
 
 - **Rumah:** dari isian pengguna, brosur, dan halaman resmi pengembang.
@@ -53,6 +60,22 @@ Catat dari halaman resmi bank. Jangan memakai angka dari blog.
 | Bunga promo dan lamanya | 7%, 3 tahun |
 | Bunga setelah promo | Sering tidak tertulis pasti. Jika begitu, pakai asumsi yang bisa diubah pengguna dan beri status `perkiraan` |
 | Sumber dan tanggal | URL halaman, tanggal dibuka |
+
+### Bank yang dipakai aplikasi
+
+Dicek pada 25 Desember 2026. Datanya ada di `src/layanan/bunga-kpr.ts` dan hanya tampil saat pencarian internet tidak aktif.
+
+| Bank | Berlaku sampai | Cara dicek |
+| --- | --- | --- |
+| BCA, Bank Mandiri | 31 Desember 2026 | Halaman resmi dibuka langsung |
+| CIMB Niaga | 31 Januari 2027 | Halaman resmi dibuka langsung |
+| BTN | Tidak ditulis bank | Halaman resmi dibuka langsung |
+| BRI | 5 Desember 2026, sudah lewat | Halaman resmi dibuka langsung |
+| BNI | 30 September 2026, sudah lewat | Halaman resmi dibuka langsung |
+| Danamon | 31 Desember 2026 | Kutipan halaman resmi di mesin pencari. Buka manual sebelum demo |
+| Maybank, Panin Bank, Permata Bank, UOB Indonesia | Tidak ditulis bank | Kutipan halaman resmi di mesin pencari. Buka manual sebelum demo |
+
+BSI, OCBC, dan bank bjb belum dimasukkan karena promo umumnya sudah berakhir atau angkanya tidak bertanggal. Bunga setelah masa tetap hanya ditulis bila bank mencantumkannya.
 
 ## Aturan KPR subsidi (FLPP)
 

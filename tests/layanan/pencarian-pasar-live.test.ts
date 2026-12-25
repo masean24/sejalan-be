@@ -4,8 +4,8 @@ import { buatAplikasi } from '../../src/app.js';
 import { bacaCsvHarga } from '../../src/basisdata/harga-csv.js';
 import { PenyimpananMemori } from '../../src/basisdata/penyimpanan-memori.js';
 import { bacaKatalogRumah } from '../../src/basisdata/rumah-csv.js';
+import { ACUAN_BUNGA_KPR_2026 } from '../../src/layanan/bunga-kpr.js';
 import {
-  ACUAN_BUNGA_KPR_2026,
   PencariPasarLive,
   sanitasiKueriPublik,
 } from '../../src/layanan/pencarian-pasar.js';
@@ -342,23 +342,38 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     expect(flpp.url).toBe('https://www.tapera.go.id/kpr-flpp/');
   });
 
-  it('seluruh 60 baris harga.csv tidak memakai URL placeholder sejalan.demo', () => {
+  it('seluruh 50 baris harga.csv tidak memakai URL placeholder sejalan.demo', () => {
     const harga = bacaCsvHarga();
-    expect(harga).toHaveLength(60);
+    expect(harga).toHaveLength(50);
 
     for (const baris of harga) {
       expect(baris.sumber_url.startsWith('https://')).toBe(true);
       expect(baris.sumber_url).not.toContain('sejalan.demo');
       expect(baris.sumber_url).not.toContain('rumah123.com');
-      expect(baris.diambil_pada).toMatch(/^2026-12-2[34]$/);
+      expect(baris.diambil_pada).toMatch(/^2026-12-2[345]$/);
       expect(baris.harga_maks).toBeGreaterThanOrEqual(baris.harga_min);
     }
 
     const terverifikasi = harga.filter((h) => h.status === 'terverifikasi');
     expect(terverifikasi.length).toBeGreaterThanOrEqual(2);
-    for (const v of terverifikasi) {
-      expect(v.sumber_url).toBe('https://sikumbang.tapera.go.id/');
+    for (const rumah of terverifikasi.filter((h) => h.kategori === 'lain')) {
+      expect(rumah.sumber_url).toBe('https://sikumbang.tapera.go.id/');
     }
+  });
+
+  it('vendor bernama asli selalu punya halaman harga sendiri, dan nama rekaan selalu ditandai', () => {
+    const vendor = bacaCsvHarga().filter((h) => h.kategori !== 'lain');
+    for (const v of vendor) {
+      const namaRekaan = v.nama_item.includes('(Contoh)');
+      expect(v.status, v.nama_item).toBe(namaRekaan ? 'perkiraan' : 'terverifikasi');
+      if (!namaRekaan) {
+        expect(new URL(v.sumber_url).pathname.length, v.nama_item).toBeGreaterThan(1);
+        expect(v.sumber_url).not.toContain('bridestory.com');
+      }
+    }
+    // Vendor yang bisa dikirimi pesan tetap simulasi, jadi namanya tidak boleh sama dengan usaha asli
+    const namaAsli = vendor.filter((v) => v.status === 'terverifikasi').map((v) => v.nama_item);
+    expect(namaAsli.some((nama) => nama.includes('(Simulasi)'))).toBe(false);
   });
 
   it('sanitasiKueriPublik menghapus kata dan nominal sensitif sebelum pencarian eksternal', () => {
@@ -508,9 +523,21 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     expect(hasil.ringkasan).not.toContain('di Kota Bogor');
   });
 
-  it.each(['vendor gedung pernikahan di Kab. Bogor', 'harga katering pernikahan'])(
-    'acuan vendor cadangan tetap menandai nama contoh dan harga perkiraan: %s',
-    async (kueri) => {
+  it('acuan vendor menampilkan satu nama per jenis bila jenisnya tidak disebut', async () => {
+    const hasil = await new PencariPasarLive({ aktifkanLive: false }).cari({ kueri: 'vendor pernikahan Kota Bekasi', topik: 'vendor_pesta' });
+    for (const jenis of ['gedung', 'katering', 'wo', 'dekorasi', 'dokumentasi', 'rias']) {
+      expect(hasil.ringkasan.split(`(${jenis}, Kota Bekasi)`)).toHaveLength(2);
+    }
+    expect(hasil.sumber).toHaveLength(6);
+  });
+
+  it.each([
+    ['vendor gedung pernikahan di Kab. Bogor', 'Gedung Serbaguna Zam Zam Tirta', false],
+    ['harga katering pernikahan', 'Jagarasa Catering', false],
+    ['dekorasi pernikahan Kota Depok', '(Contoh)', true],
+  ])(
+    'acuan vendor cadangan membedakan vendor asli dan nama contoh: %s',
+    async (kueri, namaVendor, namaRekaan) => {
       const pencari = new PencariPasarLive({
         aktifkanLive: true,
         pengujiGeminiSearch: async () => {
@@ -524,10 +551,12 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
       const barisVendor = hasil.ringkasan.split('\n').filter((baris) => baris.startsWith('- '));
 
       expect(barisVendor.length).toBeGreaterThan(0);
-      for (const baris of barisVendor) expect(baris).toContain('(Contoh)');
-      expect(hasil.ringkasan).toContain('bukan penawaran dari vendor sungguhan');
+      expect(barisVendor[0]).toContain(namaVendor);
+      for (const baris of barisVendor) expect(baris.includes('(Contoh)')).toBe(namaRekaan);
+      expect(hasil.ringkasan.includes('bukan vendor sungguhan')).toBe(namaRekaan);
+      expect(hasil.ringkasan.includes('Sejalan tidak bekerja sama dengan vendor ini')).toBe(!namaRekaan);
       expect(hasil.sumber.length).toBeGreaterThan(0);
-      for (const sumber of hasil.sumber) expect(sumber.judul).toContain('harga adalah perkiraan');
+      for (const sumber of hasil.sumber) expect(sumber.judul.includes('harga adalah perkiraan')).toBe(namaRekaan);
     },
   );
 

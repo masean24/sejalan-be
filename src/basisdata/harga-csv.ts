@@ -16,10 +16,13 @@ export interface BarisHarga {
   catatan: string;
 }
 
-/** Nama vendor dan harga perkiraan tidak berasal dari halaman yang ditautkan, jadi judul tautannya tidak boleh mengklaim begitu. */
-export function judulSumberHarga(harga: Pick<BarisHarga, 'kota_kab' | 'kategori' | 'status'>): string {
-  const judul = `${harga.kota_kab} — Acuan ${harga.kategori}`;
-  return harga.status === 'terverifikasi' ? judul : `${judul} (rujukan umum, harga adalah perkiraan)`;
+/** Harga terverifikasi berasal dari halaman yang ditautkan. Nama vendor dan harga perkiraan tidak, jadi judul tautannya harus mengatakannya. */
+export function judulSumberHarga(
+  harga: Pick<BarisHarga, 'kota_kab' | 'kategori' | 'nama_item' | 'status'>,
+): string {
+  return harga.status === 'terverifikasi'
+    ? `${harga.nama_item} (${harga.kota_kab})`
+    : `${harga.kota_kab} — Acuan ${harga.kategori} (rujukan umum, harga adalah perkiraan)`;
 }
 
 function cariJalurCsvHarga(): string {

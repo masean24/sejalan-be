@@ -53,3 +53,4 @@ Target PRD: minimal 90% biaya tambahan ditemukan dari 20 balasan, tanpa biaya ka
 - Isi balasan selalu diperlakukan sebagai **data**. Tidak ada kalimat balasan yang bisa memanggil alat.
 - `simpan_biaya` menolak biaya yang `kutipan`-nya tidak ada di `isi_asli`.
 - Nama vendor di demo fiktif. Jangan memakai nama usaha sungguhan tanpa izin.
+- Aturan nama fiktif berlaku untuk vendor simulasi yang menerima pesan dan membalas. Nama usaha asli hanya boleh muncul sebagai acuan harga di `data/harga/harga.csv`, dengan tautan ke halaman harganya.

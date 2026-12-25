@@ -201,7 +201,7 @@ export const DAFTAR_SKEMA_ALAT = {
   },
   cari_referensi_pasar_live: {
     deskripsi:
-      'Mencari referensi harga rumah di luar katalog Jabodetabek, promo suku bunga KPR bank terbaru (BCA/Mandiri/BRI/BTN), atau kisaran harga vendor pernikahan terkini melalui pencarian web terverifikasi beserta tautan sumber.',
+      'Mencari referensi harga rumah di luar katalog Jabodetabek, promo suku bunga KPR bank terbaru (BCA, Mandiri, BRI, BTN, BNI, CIMB Niaga, Panin, dan bank lain), atau kisaran harga vendor pernikahan terkini melalui pencarian web terverifikasi beserta tautan sumber.',
     skema: alatCariReferensiPasarLiveSchema,
   },
 } as const;

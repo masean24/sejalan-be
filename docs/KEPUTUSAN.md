@@ -17,6 +17,7 @@ Tambahkan baris baru di bawah. Jangan menghapus keputusan lama; tulis penggantin
 | 21 Des 2026 | Menambah 5 penguat hasil bedah Guidebook: `GET /api/rencana/[id]/riwayat-agen`, `POST /api/rencana/[id]/penawaran-manual`, rincian delta & *stress test* bunga KPR (+1%/+2%), *circuit breaker* kuota AI, serta tautan keluarga (`kode_hash`, modular) | Menjawab langsung rubrik Preliminary (visibilitas *tool calling* di video Hal. 18 & *smoke test* mandiri juri Hal. 23) dan Live Demo Final (Hal. 24) |
 | 21 Des 2026 | Tetap mengikuti aturan Guidebook Hal. 20 poin 5: AI dipakai sebatas *brainstorming*, dokumentasi, *debugging*, dan *refactoring* (kode fitur ditulis sendiri) | Mengamankan kepatuhan Orisinalitas dan bobot 25% *code ownership* pada sesi Tanya Jawab Final |
 | 21 Des 2026 | AI diizinkan penuh untuk pembuatan kode dari 0–100% (menggantikan pembatasan sebelumnya) | Konfirmasi langsung ke panitia lomba; tetap wajib dicatat di `docs/CATATAN-AI.md` untuk deklarasi Orisinalitas dan tetap menjaga pemahaman penuh (*code ownership* 25% di Final) |
+| 25 Des 2026 | Acuan harga vendor memakai nama usaha asli beserta tautan halaman harganya. Vendor simulasi yang dikirimi pesan tetap bernama fiktif | Permintaan anggota tim agar acuan lebih jelas. Mengubah keputusan 21 Des untuk data harga saja, dan perlu disetujui tim sebelum demo |
 
 ## Belum diputuskan
 

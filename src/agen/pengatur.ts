@@ -38,6 +38,7 @@ import {
 } from '../layanan/ekstraktor-biaya.js';
 import { gabungkanBacaan } from '../layanan/gabungan-balasan.js';
 import type { LayananSejalan } from '../layanan/inti.js';
+import { menyebutBankKpr } from '../layanan/bunga-kpr.js';
 import type { SumberReferensiPasar } from '../layanan/pencarian-pasar.js';
 import type { BarisPenawaran, KonteksAkses } from '../layanan/penyimpanan.js';
 import {
@@ -2109,7 +2110,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
 ATURAN MUTLAK:
 1. Kamu DILARANG mengarang angka uang, cicilan, atau harga rumah. SELALU panggil alat yang relevan:
    - Soal rumah second / rumah jadi / ukuran tipe (36/60, 45/72, dll.) / harga daerah Jabodetabek -> WAJIB panggil \`cari_katalog_rumah\`.
-   - Soal promo suku bunga KPR bank terbaru (BCA/Mandiri/BRI/BTN), kota di luar Jabodetabek (mis. Bandung/Surabaya/Jogja), atau cek referensi pasar online terbaru -> WAJIB panggil \`cari_referensi_pasar_live\` dan sertakan sumbernya.
+   - Soal promo suku bunga KPR bank terbaru (BCA, Mandiri, BRI, BTN, BNI, CIMB Niaga, Panin, dan bank lain), kota di luar Jabodetabek (mis. Bandung/Surabaya/Jogja), atau cek referensi pasar online terbaru -> WAJIB panggil \`cari_referensi_pasar_live\` dan sertakan sumbernya.
    - Soal beli rumah tanpa KPR / cash bertahap / cash keras vs KPR -> WAJIB panggil \`bandingkan_skema_beli_rumah\`.
    - Soal "bagaimana kalau tamu X / target bulan Y / bunga naik" -> WAJIB panggil \`cari_solusi_kompromi\`.
    - Soal nego vendor / buat balasan WA / cek biaya tersembunyi -> WAJIB panggil \`susun_balasan_negosiasi\` dan/atau \`bandingkan_vendor_kota\`.
@@ -2188,12 +2189,13 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
         teksTanya,
       );
       const inginReferensiLive =
-        /(bca|mandiri|bri|btn|bsi|promo kpr|suku bunga|bandung|surabaya|jogja|yogyakarta|semarang|malang|bali|medan|makassar|palembang|solo|cari online|terbaru|live|referensi pasar|sumber)/i.test(
+        menyebutBankKpr(teksTanya) ||
+        /(promo kpr|suku bunga|bandung|surabaya|jogja|yogyakarta|semarang|malang|bali|medan|makassar|palembang|solo|cari online|terbaru|live|referensi pasar|sumber)/i.test(
           teksTanya,
         );
 
       if (inginReferensiLive) {
-        const topik = /(bca|mandiri|bri|btn|bsi|promo kpr|suku bunga)/i.test(teksTanya)
+        const topik = menyebutBankKpr(teksTanya) || /(promo kpr|suku bunga)/i.test(teksTanya)
           ? 'bunga_kpr'
           : /(vendor|katering|gedung|dekor|wedding|pernikahan)/i.test(teksTanya)
             ? 'vendor_pesta'

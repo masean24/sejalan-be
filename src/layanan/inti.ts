@@ -1191,7 +1191,7 @@ export class LayananSejalan {
       estimasi_min: number;
       estimasi_maks: number;
       sesuai_batas: boolean;
-      rincian: Array<{ kategori: string; nama_item: string; perkiraan: number }>;
+      rincian: Array<{ kategori: string; nama_item: string; perkiraan: number; status: string; sumber_url: string }>;
     }> = [];
 
     for (let i = 0; i < Math.min(3, Math.max(gedungList.length, kateringList.length)); i++) {
@@ -1209,13 +1209,15 @@ export class LayananSejalan {
         estimasi_maks: estMaks,
         sesuai_batas: estMin <= batasBiaya,
         rincian: [
-          { kategori: 'gedung', nama_item: g.nama_item, perkiraan: g.harga_min },
+          { kategori: 'gedung', nama_item: g.nama_item, perkiraan: g.harga_min, status: g.status, sumber_url: g.sumber_url },
           {
             kategori: 'katering',
             nama_item: `${k.nama_item} (${jumlahTamu} tamu)`,
             perkiraan: k.harga_min * jumlahTamu,
+            status: k.status,
+            sumber_url: k.sumber_url,
           },
-          { kategori: 'wo', nama_item: w.nama_item, perkiraan: w.harga_min },
+          { kategori: 'wo', nama_item: w.nama_item, perkiraan: w.harga_min, status: w.status, sumber_url: w.sumber_url },
         ],
       });
     }
