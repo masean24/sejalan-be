@@ -300,8 +300,27 @@ function hanyaMenyebutTahunLampau(teks: string, sekarang: Date): boolean {
   return daftarTahun.length > 0 && Math.max(...daftarTahun) < tahunTerlama;
 }
 
+function teksUsang(teks: string, sekarang: Date): boolean {
+  return hanyaMenyebutTahunLampau(teks, sekarang) || promoSudahBerakhir(teks, sekarang);
+}
+
+/** Tahun terbit di alamat artikel, misalnya /2022/07/, /20220716/, atau -juli-2022. */
+const POLA_TAHUN_DI_ALAMAT =
+  /(?<![\da-z])(20[12]\d)(?:(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01]))?(?![\da-z])/gi;
+
+/** Judul yang menyebut tahun baru lebih dipercaya, karena halaman lama sering diperbarui tanpa mengganti alamatnya. */
+function artikelUsang(judul: string, url: string, sekarang: Date): boolean {
+  if (teksUsang(judul, sekarang)) return true;
+  const judulMenyebutTahun = /\b20[12]\d\b/.test(judul);
+  if (judulMenyebutTahun || !URL.canParse(url)) return false;
+  const tahunAlamat = [...new URL(url).pathname.matchAll(POLA_TAHUN_DI_ALAMAT)].map((cocok) => cocok[1]);
+  return hanyaMenyebutTahunLampau(tahunAlamat.join(' '), sekarang);
+}
+
+const PEMBUKA_HASIL_INTERNET = 'Ini yang ditemukan di internet:';
+
 /**
- * Ringkasan Tavily dipakai bila berbahasa Indonesia dan tidak usang. Selain itu, ringkasan disusun
+ * Ringkasan Tavily dipakai bila berbahasa Indonesia dan tidak bersumber dari artikel usang. Selain itu, ringkasan disusun
  * dari judul dan kutipan halaman yang masih baru, dan hanya halaman itu yang dicantumkan sebagai sumber.
  */
 function susunHasilTavily(
@@ -310,8 +329,9 @@ function susunHasilTavily(
   konteks: KonteksPencarian,
 ): ResponsTavily {
   const sekarang = new Date();
-  const usang = (teks: string) => hanyaMenyebutTahunLampau(teks, sekarang) || promoSudahBerakhir(teks, sekarang);
-  const jawabanLayak = jawaban !== '' && !berbahasaInggris(jawaban) && !usang(jawaban);
+  const adaArtikelUsang = halaman.some((h) => artikelUsang(h.title ?? '', h.url ?? '', sekarang));
+  const jawabanLayak =
+    jawaban !== '' && !berbahasaInggris(jawaban) && !teksUsang(jawaban, sekarang) && !adaArtikelUsang;
   if (jawabanLayak) {
     return {
       answer: jawaban,
@@ -328,7 +348,15 @@ function susunHasilTavily(
       isi: h.content ?? '',
       kutipan: kutipanHalaman(h.content ?? ''),
     }))
-    .filter((h) => !usang(h.judul) && !promoSudahBerakhir(h.kutipan, sekarang) && !POLA_KARYA_ILMIAH.test(h.judul))
+    .filter((h) => {
+      const bungaLama = konteks.topik === 'bunga_kpr' && hanyaMenyebutTahunLampau(h.kutipan, sekarang);
+      return (
+        !artikelUsang(h.judul, h.url, sekarang) &&
+        !promoSudahBerakhir(h.kutipan, sekarang) &&
+        !bungaLama &&
+        !POLA_KARYA_ILMIAH.test(h.judul)
+      );
+    })
     .filter((h) => {
       const kunciJudul = h.judul.toLowerCase();
       if (judulTerpakai.has(kunciJudul)) return false;
@@ -346,13 +374,29 @@ function susunHasilTavily(
   const adaKutipan = daftarTampil.some((h) => h.kutipan);
   return {
     answer: [
-      'Ini yang ditemukan di internet:',
+      PEMBUKA_HASIL_INTERNET,
       ...daftarTampil.map((h) => (h.kutipan ? `- ${h.judul}: ${h.kutipan}` : `- ${h.judul}`)),
       adaKutipan
         ? 'Angka ini belum tentu tepat dan bisa berubah. Tanyakan dulu ke vendor, penjual rumah, atau bank sebelum memutuskan.'
         : 'Buka halamannya untuk melihat harga dan rinciannya.',
     ].join('\n'),
     sumber: saringDanDeduplikasiSumber(halamanLayak),
+  };
+}
+
+/** Untuk bunga KPR, angka dari situs resmi bank tampil dulu dan hasil internet hanya menjadi tambahan. */
+function dahulukanBankResmi(hasil: HasilPencarianPasarLive): HasilPencarianPasarLive {
+  if (hasil.topik !== 'bunga_kpr') return hasil;
+  const acuan = susunAcuanBungaKpr(hasil.kueri, hasil.diambil_pada, true);
+  const teksInternet = hasil.ringkasan.replace(PEMBUKA_HASIL_INTERNET, '').trim();
+  return {
+    ...hasil,
+    ringkasan: [
+      ...acuan.kalimat,
+      'Tambahan dari internet, angkanya bisa berbeda dengan situs bank:',
+      teksInternet,
+    ].join('\n'),
+    sumber: saringDanDeduplikasiSumber([...acuan.sumber, ...hasil.sumber], acuan.sumber.length + hasil.sumber.length),
   };
 }
 
@@ -655,7 +699,10 @@ ATURAN MUTLAK:
         if (memakaiSitusDikecualikan(hasilGemini)) {
           throw new Error('Jawaban Gemini memakai situs yang dikecualikan.');
         }
-        return {
+        if (topik === 'bunga_kpr' && teksUsang(hasilGemini.text, new Date())) {
+          throw new Error('Jawaban Gemini memakai bunga KPR yang sudah lama.');
+        }
+        return dahulukanBankResmi({
           kueri: kueriBersih,
           topik,
           wilayah,
@@ -666,7 +713,7 @@ ATURAN MUTLAK:
           diambil_pada: tanggal,
           catatan_verifikasi:
             'Diambil langsung melalui Google Search Grounding (read-only). Pastikan memverifikasi penawaran resmi ke bank/vendor sebelum akad.',
-        };
+        });
       } catch {
         // lanjut ke Tier 2
       }
@@ -675,7 +722,7 @@ ATURAN MUTLAK:
       try {
         const kueriTavily = wilayah ? `${kueriBersih} ${wilayah} Indonesia` : `${kueriBersih} Indonesia`;
         const hasilTavily = await this.panggilTavily(kueriTavily, { kueri: kueriBersih, topik, wilayah });
-        return {
+        return dahulukanBankResmi({
           kueri: kueriBersih,
           topik,
           wilayah,
@@ -686,7 +733,7 @@ ATURAN MUTLAK:
           diambil_pada: tanggal,
           catatan_verifikasi:
             'Diambil melalui pencarian web Tavily (read-only). Pastikan memverifikasi penawaran resmi ke bank/vendor sebelum akad.',
-        };
+        });
       } catch {
         // lanjut ke Tier 3
       }

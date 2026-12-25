@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PenyediaLlmGanda } from '../../src/agen/penyedia-llm.js';
 import { buatAplikasi } from '../../src/app.js';
 import { bacaCsvHarga } from '../../src/basisdata/harga-csv.js';
@@ -124,6 +124,94 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
     expect(hasil.ringkasan).toContain('4,55%');
   });
 
+  describe('bunga KPR mendahulukan situs resmi bank', () => {
+    const ARTIKEL_2022 = {
+      title: 'Suku Bunga KPR Terbaru 10 Bank Besar',
+      url: 'https://contoh.test/read/20220716/90/1555700/suku-bunga-kpr-terbaru',
+      content: 'Bunga KPR bank besar mulai 4,50% untuk tahun pertama',
+    };
+    const cariBunga = (kueri: string, daftar = [PROMO_MANDIRI], jawaban = JAWABAN_INGGRIS) =>
+      cariLewatTavily(jawaban, daftar, 'bunga_kpr', kueri);
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-25T05:00:00Z') });
+    });
+
+    it('angka resmi tampil sebelum hasil internet, di ringkasan dan di sumber', async () => {
+      const hasil = await cariBunga('bunga kpr mandiri');
+      const { ringkasan } = hasil;
+      expect(ringkasan.indexOf('- Bank Mandiri (KPR Komersial)')).toBeGreaterThan(-1);
+      expect(ringkasan.indexOf('- Bank Mandiri (KPR Komersial)')).toBeLessThan(ringkasan.indexOf('Tambahan dari internet'));
+      expect(ringkasan.indexOf('Tambahan dari internet')).toBeLessThan(ringkasan.indexOf('4,55%'));
+      expect(ringkasan).not.toContain('Ini yang ditemukan di internet:');
+      expect(hasil.sumber.map((s) => s.domain)).toEqual(['bankmandiri.co.id', 'contoh.test']);
+      expect(hasil.mode_cadangan).toBe(false);
+    });
+
+    it('jawaban Gemini juga ditaruh setelah angka resmi', async () => {
+      const hasil = await new PencariPasarLive({
+        aktifkanLive: true,
+        pengujiGeminiSearch: async () => ({
+          text: 'Promo Panin mulai 7,75% tahun 2026.',
+          sumber: [{ judul: 'Panin', url: 'https://contoh.test/panin', domain: 'contoh.test' }],
+        }),
+      }).cari({ kueri: 'bunga kpr panin', topik: 'bunga_kpr' });
+      expect(hasil.sumber_mesin).toBe('gemini_google_search');
+      expect(hasil.ringkasan).toMatch(/- Panin Bank[\s\S]+Tambahan dari internet[\s\S]+Promo Panin mulai 7,75%/);
+      expect(hasil.sumber[0]?.domain).toBe('panin.co.id');
+    });
+
+    it('jawaban Gemini yang memakai bunga lama tidak dipakai', async () => {
+      const hasil = await new PencariPasarLive({
+        aktifkanLive: true,
+        pengujiGeminiSearch: async () => ({ text: 'Promo BCA mulai 2,65% pada tahun 2022.', sumber: [] }),
+        pengujiTavily: async () => {
+          throw new Error('Tavily offline');
+        },
+      }).cari({ kueri: 'bunga kpr bca', topik: 'bunga_kpr' });
+      expect(hasil.sumber_mesin).toBe('katalog_terkurasi_lokal');
+      expect(hasil.ringkasan).not.toContain('2,65%');
+    });
+
+    it.each([
+      ['tanggal rapat', ARTIKEL_2022.url],
+      ['folder tahun dan bulan', 'https://contoh.test/2022/07/bunga-kpr/'],
+      ['tahun di akhir alamat', 'https://contoh.test/bunga-kpr-juli-2022'],
+    ])('artikel lama disaring dari alamat tautannya: %s', async (_, url) => {
+      const hasil = await cariBunga('bunga kpr mandiri', [{ ...ARTIKEL_2022, url }, PROMO_MANDIRI]);
+      expect(hasil.ringkasan).not.toContain('10 Bank Besar');
+      expect(hasil.sumber.map((s) => s.url)).not.toContain(url);
+      expect(hasil.ringkasan).toContain('4,55%');
+    });
+
+    it.each([
+      ['judulnya menyebut tahun ini', 'Bunga KPR 2026', 'https://contoh.test/2022/07/bunga-kpr/'],
+      ['alamatnya bertahun ini', 'Bunga KPR', 'https://contoh.test/read/20260716/bunga-kpr'],
+      ['angkanya nomor artikel', 'Bunga KPR', 'https://contoh.test/artikel/20159988/bunga-kpr'],
+    ])('halaman tetap dipakai bila %s', async (_, title, url) => {
+      const hasil = await cariBunga('bunga kpr mandiri', [{ ...ARTIKEL_2022, title, url }]);
+      expect(hasil.sumber.map((s) => s.url)).toContain(url);
+    });
+
+    it('ringkasan otomatis tidak dipakai bila salah satu sumbernya artikel lama', async () => {
+      const jawaban = 'Bunga KPR dari bank besar mulai 4,50% untuk tahun pertama dan naik setelahnya.';
+      expect((await cariBunga('bunga kpr mandiri', [PROMO_MANDIRI], jawaban)).ringkasan).toContain(jawaban);
+      expect((await cariBunga('bunga kpr mandiri', [ARTIKEL_2022, PROMO_MANDIRI], jawaban)).ringkasan).not.toContain(jawaban);
+    });
+
+    it('bank yang belum dicatat tidak disusul daftar bank lain', async () => {
+      const hasil = await cariBunga('bunga kpr bsi');
+      expect(hasil.ringkasan).toContain('Kami belum punya catatan bunga KPR BSI');
+      expect(hasil.ringkasan).not.toContain('- BCA (');
+      expect(hasil.sumber.map((s) => s.domain)).toEqual(['contoh.test']);
+    });
+
+    it('topik lain tidak ikut memuat daftar bank', async () => {
+      const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [halaman('Katering Depok', 'Harga mulai Rp 45.000 per orang', 'a')]);
+      expect(hasil.ringkasan).not.toContain('situs resmi bank');
+    });
+  });
+
   it('semua halaman sudah lama memakai acuan lokal', async () => {
     const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [halaman('Harga katering 2019', 'Harga mulai Rp 20.000 per orang', 'a')]);
     expect(hasil.sumber_mesin).toBe('katalog_terkurasi_lokal');
@@ -159,7 +247,8 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
     ['topiknya bunga KPR', 'KPR KPR BCA Plafon Rp500.000.000 Bank', 'bunga_kpr' as const],
   ])('harga tidak ditampilkan bila %s', async (_, isi, topik) => {
     const hasil = await cariLewatTavily(JAWABAN_INGGRIS, [halaman('Halaman A', isi, 'a')], topik);
-    expect(hasil.ringkasan.split('\n')[1]).toBe('- Halaman A');
+    // Dicocokkan sebagai satu baris utuh, jadi tidak boleh ada harga di belakang judulnya
+    expect(hasil.ringkasan.split('\n')).toContain('- Halaman A');
   });
 
   // Susunan dan angka mengikuti halaman daftar vendor asli, nama usahanya fiktif
@@ -408,9 +497,10 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     });
     expect(hasil.sumber_mesin).toBe('gemini_google_search');
     expect(hasil.mode_cadangan).toBe(false);
-    expect(hasil.sumber[0]?.url).toBe(
+    expect(hasil.sumber.map((s) => s.url)).toEqual([
+      'https://rumahsaya.bca.co.id/id/info-kpr/Sukubunga-kpr',
       'https://www.bca.co.id/id/Individu/produk/pinjaman/KPR',
-    );
+    ]);
   });
 
   describe('hasil Gemini tanpa Rumah123', () => {
@@ -593,7 +683,8 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     };
     expect(jsonCari.ok).toBe(true);
     expect(jsonCari.data.sumber_mesin).toBe('gemini_google_search');
-    expect(jsonCari.data.sumber).toHaveLength(2);
+    // Satu halaman resmi BCA ditambah dua sumber dari Gemini
+    expect(jsonCari.data.sumber).toHaveLength(3);
 
     // Buat rencana dengan batas_rahasia unik
     const resBuat = await app.request('/api/rencana', {

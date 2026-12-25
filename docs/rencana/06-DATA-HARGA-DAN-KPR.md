@@ -63,7 +63,7 @@ Catat dari halaman resmi bank. Jangan memakai angka dari blog.
 
 ### Bank yang dipakai aplikasi
 
-Dicek pada 25 Desember 2026. Datanya ada di `src/layanan/bunga-kpr.ts` dan hanya tampil saat pencarian internet tidak aktif.
+Dicek pada 25 Desember 2026. Datanya ada di `src/layanan/bunga-kpr.ts` dan tampil lebih dulu untuk pertanyaan bunga KPR. Hasil internet hanya menjadi tambahan, dan artikel lama disaring dari judul serta alamat tautannya.
 
 | Bank | Berlaku sampai | Cara dicek |
 | --- | --- | --- |

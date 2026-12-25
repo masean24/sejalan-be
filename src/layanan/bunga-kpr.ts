@@ -6,13 +6,15 @@ export interface AcuanBungaKpr {
   ringkasan: string;
   /** Hari terakhir bunga ini berlaku (YYYY-MM-DD), atau null bila bank tidak menuliskannya. */
   berlaku_sampai: string | null;
+  /** Situs bank menolak dibuka otomatis, jadi angkanya dari kutipan halaman resmi di mesin pencari. */
+  belum_dibuka_langsung?: boolean;
   url: string;
 }
 
 export const TANGGAL_CEK_BUNGA_KPR = '2026-12-25';
 
 /**
- * Bunga KPR yang ditulis bank di situs resminya, dipakai saat pencarian internet tidak aktif.
+ * Bunga KPR yang ditulis bank di situs resminya. Tampil lebih dulu daripada hasil pencarian internet.
  * Bunga setelah masa tetap hanya dicantumkan bila bank menuliskannya.
  */
 export const ACUAN_BUNGA_KPR_2026: readonly AcuanBungaKpr[] = [
@@ -81,6 +83,7 @@ export const ACUAN_BUNGA_KPR_2026: readonly AcuanBungaKpr[] = [
     pola: 'danamon',
     ringkasan: 'Bunga tetap 3 atau 5 tahun 3,75% (rumah baru dari pengembang rekanan) atau 4,75% (rumah bekas).',
     berlaku_sampai: '2026-12-31',
+    belum_dibuka_langsung: true,
     url: 'https://www.danamon.co.id/id/Personal/Promo/Penawaran-Khusus/Promo-KPR/Promo-Spesial-Bunga-Ringan',
   },
   {
@@ -89,6 +92,7 @@ export const ACUAN_BUNGA_KPR_2026: readonly AcuanBungaKpr[] = [
     pola: 'maybank',
     ringkasan: 'Bunga tetap 3 tahun 5,00% (rumah baru) atau 5,50% (rumah bekas), 5 tahun 5,25% atau 5,75%.',
     berlaku_sampai: null,
+    belum_dibuka_langsung: true,
     url: 'https://www.maybank.co.id/id/loans/Mortgage/funnel',
   },
   {
@@ -97,6 +101,7 @@ export const ACUAN_BUNGA_KPR_2026: readonly AcuanBungaKpr[] = [
     pola: 'panin',
     ringkasan: 'Bunga bertahap: tahun pertama 6,75% (rumah baru) atau 7,75% (rumah bekas), tahun ke-2 dan ke-3 7,75% atau 8,75%, lalu naik lagi.',
     berlaku_sampai: null,
+    belum_dibuka_langsung: true,
     url: 'https://www.panin.co.id/id/KPRPanin',
   },
   {
@@ -105,6 +110,7 @@ export const ACUAN_BUNGA_KPR_2026: readonly AcuanBungaKpr[] = [
     pola: 'permata ?bank|bank permata|(?:kpr|bunga) permata|permata ?kpr',
     ringkasan: 'Bunga tetap 3 tahun mulai 4,25%. Setelah itu bunga penjaminan LPS ditambah mulai 6,75%.',
     berlaku_sampai: null,
+    belum_dibuka_langsung: true,
     url: 'https://www.permatabank.com/sites/default/files/2026-10/RIPLAY%20Umum%20KPR%20Keluarga%20ID_Ver.05.08.2026.pdf',
   },
   {
@@ -113,6 +119,7 @@ export const ACUAN_BUNGA_KPR_2026: readonly AcuanBungaKpr[] = [
     pola: 'uob',
     ringkasan: 'Bunga tetap 3 tahun 4,99% (rumah baru) atau 5,25% (rumah bekas), 5 tahun 6,50% atau 6,75%.',
     berlaku_sampai: null,
+    belum_dibuka_langsung: true,
     url: 'https://www.uob.co.id/personal/loan/home-loan/calculator.page',
   },
 ];
@@ -147,23 +154,40 @@ function tulisMasaBerlaku(berlakuSampai: string | null, hariIni: string): string
     : ` Berlaku sampai ${tulisTanggal(berlakuSampai)}.`;
 }
 
-/** Menampilkan bank yang disebut pengguna, atau semua bank bila tidak ada yang disebut. */
+function tulisBarisBank(acuan: AcuanBungaKpr, hariIni: string): string {
+  const catatanSumber = acuan.belum_dibuka_langsung
+    ? ' Angka ini dari kutipan mesin pencari, jadi cek lagi di situs banknya.'
+    : '';
+  return `- ${acuan.bank} (${acuan.jenis}): ${acuan.ringkasan}${tulisMasaBerlaku(acuan.berlaku_sampai, hariIni)}${catatanSumber}`;
+}
+
+/**
+ * Menampilkan bank yang disebut pengguna, atau semua bank bila tidak ada yang disebut.
+ * Bila bank yang ditanyakan belum dicatat dan ada hasil internet, bank lain tidak ikut ditampilkan.
+ */
 export function susunAcuanBungaKpr(
   kueri: string,
   hariIni: string,
+  adaHasilInternet = false,
 ): { kalimat: string[]; sumber: Array<{ judul: string; url: string }> } {
   const bankCocok = ACUAN_BUNGA_KPR_2026.filter((b) => menyebut(b.pola, kueri));
   const bankTanpaCatatan = BANK_TANPA_CATATAN.filter((b) => menyebut(b.pola, kueri)).map((b) => b.bank);
-  const daftar = bankCocok.length > 0 ? bankCocok : ACUAN_BUNGA_KPR_2026;
+  const hanyaBankTanpaCatatan = bankCocok.length === 0 && bankTanpaCatatan.length > 0;
+  const semuaBank = hanyaBankTanpaCatatan && adaHasilInternet ? [] : ACUAN_BUNGA_KPR_2026;
+  const daftar = bankCocok.length > 0 ? bankCocok : semuaBank;
 
   return {
     kalimat: [
       ...(bankTanpaCatatan.length > 0
         ? [`Kami belum punya catatan bunga KPR ${bankTanpaCatatan.join(' dan ')} yang masih berlaku. Tanyakan langsung ke banknya.`]
         : []),
-      `Pencarian internet sedang tidak aktif. Ini bunga KPR per tahun dari situs resmi bank, dicek ${tulisTanggal(TANGGAL_CEK_BUNGA_KPR)}:`,
-      ...daftar.map((b) => `- ${b.bank} (${b.jenis}): ${b.ringkasan}${tulisMasaBerlaku(b.berlaku_sampai, hariIni)}`),
-      'Setelah masa bunga tetap habis, bunga KPR biasa mengikuti pasar dan cicilan bisa naik. Tanyakan angkanya ke bank sebelum memilih.',
+      ...(daftar.length > 0
+        ? [
+            `Ini bunga KPR per tahun dari situs resmi bank, dicek ${tulisTanggal(TANGGAL_CEK_BUNGA_KPR)}:`,
+            ...daftar.map((b) => tulisBarisBank(b, hariIni)),
+            'Setelah masa bunga tetap habis, bunga KPR biasa mengikuti pasar dan cicilan bisa naik. Tanyakan angkanya ke bank sebelum memilih.',
+          ]
+        : []),
     ],
     sumber: daftar.map((b) => ({ judul: `${b.bank} — ${b.jenis}`, url: b.url })),
   };

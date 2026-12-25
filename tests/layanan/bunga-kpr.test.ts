@@ -34,6 +34,12 @@ describe('acuan bunga KPR', () => {
     expect(barisBank('panin')[0]).not.toContain('erlaku');
   });
 
+  it('menandai bank yang angkanya belum dibuka langsung di situsnya', () => {
+    const TANDA = 'dari kutipan mesin pencari';
+    for (const kueri of ['danamon', 'maybank', 'panin', 'bank permata', 'uob']) expect(barisBank(kueri)[0]).toContain(TANDA);
+    for (const kueri of ['bca', 'mandiri', 'bri', 'btn', 'bni', 'cimb']) expect(barisBank(kueri)[0]).not.toContain(TANDA);
+  });
+
   it('jujur bila catatan bank yang ditanyakan belum ada', () => {
     const { kalimat } = susunAcuanBungaKpr('bunga kpr bsi', HARI_INI);
     expect(kalimat[0]).toBe('Kami belum punya catatan bunga KPR BSI yang masih berlaku. Tanyakan langsung ke banknya.');
