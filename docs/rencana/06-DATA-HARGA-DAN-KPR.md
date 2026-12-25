@@ -50,7 +50,8 @@ CSV dimuat ke tabel `harga` lewat migrasi data atau skrip `scripts/muat-harga`. 
 ## Rumah dan tanah
 
 - **Rumah:** dari isian pengguna, brosur, dan halaman resmi pengembang.
-- **Harga pengembang di katalog:** 18 baris `terverifikasi` di `data/rumah/katalog-rumah.csv` berasal dari SiKumbang BP Tapera, yang diisi pengembang. Halamannya dibuka satu per satu. Tanggal di catatan adalah kapan data tipe itu terakhir diubah, belum tentu kapan harganya berubah. Nama proyek tidak ditulis.
+- **Harga pengembang di katalog:** 18 baris `terverifikasi` di `data/rumah/katalog-rumah.csv` berasal dari SiKumbang BP Tapera, yang diisi pengembang. Halamannya dibuka satu per satu. Tanggal di catatan adalah kapan data tipe itu terakhir diubah, belum tentu kapan harganya berubah. Nama proyek tidak ditulis di katalog.
+- **Harga rumah di `data/harga/harga.csv`:** 15 baris proyek asli dari SiKumbang di Kab. Bogor, Kota Depok, dan Kota Bekasi, lengkap dengan nama proyek dan tautannya. Tidak ada lagi baris bertanda (Contoh). Rumah subsidi hanya ada di Kab. Bogor, karena belum ditemukan yang ada di Kota Bekasi dan Kota Depok.
 - **Masih perkiraan:** rumah bekas, apartemen, dan rentang harga umum. Biaya awal di semua baris juga perkiraan tim.
 - **Tanah:** BHUMI ATR/BPN hanya dilihat manual. Izin pemakaian datanya belum dicek, jadi jangan menyalin data dalam jumlah besar.
 

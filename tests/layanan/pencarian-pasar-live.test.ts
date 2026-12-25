@@ -444,10 +444,20 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
       expect(baris.harga_maks).toBeGreaterThanOrEqual(baris.harga_min);
     }
 
-    const terverifikasi = harga.filter((h) => h.status === 'terverifikasi');
-    expect(terverifikasi.length).toBeGreaterThanOrEqual(2);
-    for (const rumah of terverifikasi.filter((h) => h.kategori === 'lain')) {
-      expect(rumah.sumber_url).toBe('https://sikumbang.tapera.go.id/');
+    expect(harga.filter((h) => h.nama_item.includes('(Contoh)'))).toEqual([]);
+  });
+
+  it('15 harga rumah di harga.csv berasal dari halaman proyek asli dan bertanggal', () => {
+    const rumah = bacaCsvHarga().filter((h) => h.kategori === 'lain');
+    expect(rumah).toHaveLength(15);
+    expect(new Set(rumah.map((r) => r.sumber_url)).size).toBe(15);
+    for (const r of rumah) {
+      expect(r.sumber_url).toMatch(/^https:\/\/sikumbang\.tapera\.go\.id\/lokasi-perumahan\/[A-Z]{3}\d{10}T\d{3}$/);
+      expect(r.status).toBe('terverifikasi');
+      expect(r.harga_min).toBe(r.harga_maks);
+      expect(r.catatan).toMatch(/terakhir diubah \d{1,2} \p{L}+ 202[456]/u);
+      const rumahSubsidi = r.nama_item.includes('Rumah subsidi');
+      expect(r.harga_maks <= 185_000_000, r.nama_item).toBe(rumahSubsidi);
     }
   });
 
