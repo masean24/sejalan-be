@@ -39,6 +39,8 @@ CSV dimuat ke tabel `harga` lewat migrasi data atau skrip `scripts/muat-harga`. 
 ## Rumah dan tanah
 
 - **Rumah:** dari isian pengguna, brosur, dan halaman resmi pengembang.
+- **Harga pengembang di katalog:** 18 baris `terverifikasi` di `data/rumah/katalog-rumah.csv` berasal dari SiKumbang BP Tapera, yang diisi pengembang. Halamannya dibuka satu per satu. Tanggal di catatan adalah kapan data tipe itu terakhir diubah, belum tentu kapan harganya berubah. Nama proyek tidak ditulis.
+- **Masih perkiraan:** rumah bekas, apartemen, dan rentang harga umum. Biaya awal di semua baris juga perkiraan tim.
 - **Tanah:** BHUMI ATR/BPN hanya dilihat manual. Izin pemakaian datanya belum dicek, jadi jangan menyalin data dalam jumlah besar.
 
 ## Bunga KPR biasa
@@ -54,18 +56,20 @@ Catat dari halaman resmi bank. Jangan memakai angka dari blog.
 
 ## Aturan KPR subsidi (FLPP)
 
-Sumber yang dipakai PRD masih berita. Sebelum 24 Desember, cocokkan setiap baris dengan BP Tapera atau Kementerian PKP.
+Dicek ke sumber resmi pada 25 Desember 2026. Semua baris berstatus `terverifikasi`.
 
-| Syarat | Nilai sementara | Status |
+| Syarat | Nilai | Sumber |
 | --- | --- | --- |
-| Batas gaji pasangan menikah di Jabodetabek | Rp14 juta per bulan | `perlu_dicek`. Sumber: detikJabar, 20 Juni 2026 |
-| Bunga | Tetap 5% sepanjang tenor | `perlu_dicek`. Sumber: Medcom, 2 Maret 2026 |
-| Uang muka | Mulai 1% | `perlu_dicek` |
-| Tenor maksimal | Sumber berbeda: 20 tahun dan laporan sampai 40 tahun | **Harus dicek** |
-| Batas harga rumah Jabodetabek | Belum ada | **Harus dicari** |
-| Belum punya rumah | Wajib | `perlu_dicek` |
+| Batas gaji di Jabodetabek | Menikah Rp14 juta, belum menikah Rp12 juta per bulan | [Permen PKP 5/2025](https://peraturan.bpk.go.id/Details/350752/permen-pkp-no-5-tahun-2025), berlaku 22 April 2025 |
+| Bunga | Tetap 5% sepanjang tenor. Aturannya juga membolehkan bunga berjenjang | [Kepmen PKP 1722/KPTS/M/2026](https://jdih.pkp.go.id/produk-hukum/kepmen-1722kptsm2026-2026), berlaku 6 Agustus 2026 |
+| Tenor maksimal | 40 tahun | Kepmen yang sama |
+| Batas harga rumah Jabodetabek | Rp185 juta | Kepmen yang sama, mencabut Kepmen PUPR 689/KPTS/M/2023 |
+| Uang muka | Mulai 1% | [BP Tapera](https://www.tapera.go.id/kpr-flpp/). Keputusan yang menetapkan angkanya belum ditemukan |
+| Belum punya rumah dan belum pernah menerima subsidi | Wajib | Kepmen yang sama |
 
-Setelah dicek, ubah status menjadi `terverifikasi`, isi `sumber_url` resmi, dan perbarui kasus H8 dan H9 jika angkanya berubah.
+- Peserta Tapera yang belum menikah punya batas gaji Rp14 juta. Aplikasi belum menanyakan kepesertaan ini, jadi memakai Rp12 juta.
+- Isian tenor di aplikasi masih dibatasi 30 tahun.
+- Belum ada tanggal akhir atau aturan pengganti untuk 2027. Cek lagi sebelum lomba.
 
 ## Batas 30%
 

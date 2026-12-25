@@ -297,6 +297,9 @@ function barisTotalPesta(rencana: RencanaLengkapInternal, jumlahTamu: number): s
   return `Total biaya pesta ${jumlahTamu} tamu menurut sistem: ${formatRupiah(total)}. Sudah termasuk kebutuhan lain.`;
 }
 
+/** Cukup untuk semua baris satu kota di katalog, supaya tidak ada rumah yang diam-diam tersembunyi dari AI. */
+const MAKS_RUMAH_UNTUK_AI = 10;
+
 const formatPersen = (bp: number) => `${(bp / 100).toLocaleString('id-ID', { maximumFractionDigits: 1 })}%`;
 
 /**
@@ -872,7 +875,7 @@ export class PengaturAgenSejalan {
           skema: arg.skema,
           kamar_tidur_min: arg.kamar_tidur_min,
         });
-        for (const { harga_min, harga_maks } of katalog.daftar.slice(0, 6)) {
+        for (const { harga_min, harga_maks } of katalog.daftar.slice(0, MAKS_RUMAH_UNTUK_AI)) {
           for (const harga of [harga_min, harga_maks, Math.round((harga_min + harga_maks) / 2)]) {
             opsi.hargaKatalog.add(harga);
           }
@@ -881,7 +884,7 @@ export class PengaturAgenSejalan {
           status_ketersediaan: katalog.status_ketersediaan,
           jumlah: katalog.jumlah,
           ringkasan_rentang: katalog.ringkasan_rentang,
-          daftar: katalog.daftar.slice(0, 6),
+          daftar: katalog.daftar.slice(0, MAKS_RUMAH_UNTUK_AI),
         };
         break;
       }

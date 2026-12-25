@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { PenyediaLlmGanda } from '../../src/agen/penyedia-llm.js';
 import { buatAplikasi } from '../../src/app.js';
+import { PenyimpananMemori } from '../../src/basisdata/penyimpanan-memori.js';
 import { PenyimpananSupabase } from '../../src/basisdata/penyimpanan-supabase.js';
 import {
   buatSupabaseUji,
@@ -239,6 +240,30 @@ describe('fungsi kirim_pesan setelah migrasi 012', () => {
     await expect(kirim()).rejects.toThrow('BELUM_DISETUJUI');
     await supabase.db.query('update public.persetujuan set objek_id = $1', [pesanId]);
     await expect(kirim()).resolves.toBeDefined();
+    await supabase.db.close();
+  }, 60_000);
+});
+
+describe('data acuan KPR subsidi setelah semua migrasi', () => {
+  it('basis data dan memori memakai aturan yang sama, dengan tenor sampai 40 tahun', async () => {
+    const supabase = await buatSupabaseUji();
+    const { rows } = await supabase.db.query(
+      `select status_nikah as "statusNikah", wilayah, batas_gaji::int as "batasGaji",
+              batas_harga_rumah::int as "batasHargaRumah", bunga_bp as "bungaBp",
+              tenor_maks_tahun as "tenorMaksTahun", uang_muka_min_bp as "uangMukaMinBp",
+              sumber_url as "sumberUrl", diambil_pada::text as "diambilPada",
+              berlaku_mulai::text as "berlakuMulai", status
+         from public.aturan_kpr where jenis = 'subsidi' order by batas_gaji desc`,
+    );
+    const memori = new PenyimpananMemori();
+    expect(rows).toEqual([
+      await memori.ambilAturanSubsidi('Kab. Bogor', 'menikah'),
+      await memori.ambilAturanSubsidi('Kab. Bogor', 'belum_menikah'),
+    ]);
+    expect(rows).toMatchObject([
+      { batasGaji: 14_000_000, tenorMaksTahun: 40, berlakuMulai: '2026-08-06' },
+      { batasGaji: 12_000_000, tenorMaksTahun: 40, berlakuMulai: '2026-08-06' },
+    ]);
     await supabase.db.close();
   }, 60_000);
 });

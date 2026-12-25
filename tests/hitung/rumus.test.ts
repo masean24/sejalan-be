@@ -29,11 +29,11 @@ const ATURAN_FLPP_JABODETABEK_MENIKAH: AturanKprSubsidi = {
   batasGaji: 14_000_000,
   batasHargaRumah: 185_000_000,
   bungaBp: 500,
-  tenorMaksTahun: 20,
+  tenorMaksTahun: 40,
   uangMukaMinBp: 100,
-  sumberUrl: 'https://bp-tapera.go.id/flpp',
-  diambilPada: '2026-12-22',
-  berlakuMulai: '2026-01-01',
+  sumberUrl: 'https://www.tapera.go.id/kpr-flpp/',
+  diambilPada: '2026-12-25',
+  berlakuMulai: '2026-08-06',
   status: 'terverifikasi',
 };
 
@@ -144,7 +144,7 @@ describe('Kasus wajib H1-H9 (04-RUMUS.md)', () => {
       ATURAN_FLPP_JABODETABEK_MENIKAH,
     );
     expect(hasil.hasil).toBe('mungkin_memenuhi');
-    expect(hasil.sumberUrl).toContain('bp-tapera');
+    expect(hasil.sumberUrl).toContain('tapera.go.id');
   });
 
   it('H9: Menikah, Kota Bekasi, gaji Rp15 juta -> tidak memenuhi karena di atas batas Rp14 juta', () => {

@@ -50,8 +50,8 @@ export const ACUAN_BUNGA_KPR_2026: readonly AcuanBungaKpr[] = [
     bank: 'BP Tapera (FLPP Subsidi)',
     jenis: 'KPR Subsidi',
     ringkasan:
-      'Bunga tetap 5% p.a. hingga 20 tahun, DP mulai 1%, batas harga Jabodetabek Rp185.000.000 (Kepmen PUPR No. 689/KPTS/M/2023).',
-    url: 'https://sikumbang.tapera.go.id/',
+      'Bunga tetap 5% p.a. hingga 40 tahun, DP mulai 1%, batas harga Jabodetabek Rp185.000.000 (Kepmen PKP No. 1722/KPTS/M/2026).',
+    url: 'https://www.tapera.go.id/kpr-flpp/',
   },
   {
     bank: 'BCA',

@@ -5,6 +5,7 @@ import { bacaCsvHarga } from '../../src/basisdata/harga-csv.js';
 import { PenyimpananMemori } from '../../src/basisdata/penyimpanan-memori.js';
 import { bacaKatalogRumah } from '../../src/basisdata/rumah-csv.js';
 import {
+  ACUAN_BUNGA_KPR_2026,
   PencariPasarLive,
   sanitasiKueriPublik,
 } from '../../src/layanan/pencarian-pasar.js';
@@ -296,23 +297,49 @@ describe('ringkasan Tavily selalu berbahasa Indonesia', () => {
 });
 
 describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
-  it('seluruh 34 baris katalog-rumah.csv memiliki sumber_url https valid & 3 FLPP terverifikasi', () => {
+  it('seluruh 52 baris katalog-rumah.csv memiliki sumber_url https valid & 3 FLPP terverifikasi', () => {
     const katalog = bacaKatalogRumah();
-    expect(katalog).toHaveLength(34);
+    expect(katalog).toHaveLength(52);
 
     for (const item of katalog) {
       expect(item.sumber_url.startsWith('https://')).toBe(true);
       expect(item.sumber_url).not.toContain('rumah123.com');
-      expect(item.diambil_pada).toMatch(/^2026-12-2[34]$/);
+      expect(item.diambil_pada).toMatch(/^2026-12-2[345]$/);
       expect(item.harga_maks).toBeGreaterThanOrEqual(item.harga_min);
     }
 
-    const subsidi = katalog.filter((x) => x.status === 'terverifikasi');
+    const subsidi = katalog.filter((x) => x.cocok_skema.includes('subsidi'));
     expect(subsidi).toHaveLength(3);
     for (const s of subsidi) {
+      expect(s.status).toBe('terverifikasi');
       expect(s.sumber_url).toBe('https://sikumbang.tapera.go.id/');
-      expect(s.cocok_skema).toContain('subsidi');
+      expect(s.catatan).toContain('1722/KPTS/M/2026');
     }
+  });
+
+  it('18 harga pengembang menunjuk halaman proyeknya, bertanggal, dan ada di kesembilan wilayah', () => {
+    const dariPengembang = bacaKatalogRumah().filter(
+      (x) => x.status === 'terverifikasi' && !x.cocok_skema.includes('subsidi'),
+    );
+    expect(dariPengembang).toHaveLength(18);
+    expect(new Set(dariPengembang.map((x) => x.kota_kab)).size).toBe(9);
+    for (const r of dariPengembang) {
+      expect(r.sumber_url).toMatch(/^https:\/\/sikumbang\.tapera\.go\.id\/lokasi-perumahan\/[A-Z]{3}\d{10}T\d{3}$/);
+      expect(r.tipe_rumah).toBe(`${r.luas_bangunan_m2}/${r.luas_tanah_m2}`);
+      expect(r.harga_min).toBe(r.harga_maks);
+      expect(r.harga_min).toBeGreaterThan(185_000_000);
+      expect(r.kamar_mandi).toBeGreaterThan(0);
+      expect(r.kondisi).toBe('baru_developer');
+      expect(r.catatan).toMatch(/terakhir diubah \d{1,2} \p{L}+ 202[56]/u);
+    }
+  });
+
+  it('tidak ada data yang masih menyebut aturan harga rumah subsidi yang sudah dicabut', () => {
+    const teks = [...bacaKatalogRumah(), ...bacaCsvHarga()].map((x) => x.catatan ?? '').join(' ');
+    expect(teks + JSON.stringify(ACUAN_BUNGA_KPR_2026)).not.toContain('689/KPTS');
+    const flpp = ACUAN_BUNGA_KPR_2026.find((x) => x.jenis === 'KPR Subsidi')!;
+    expect(flpp.ringkasan).toContain('40 tahun');
+    expect(flpp.url).toBe('https://www.tapera.go.id/kpr-flpp/');
   });
 
   it('seluruh 60 baris harga.csv tidak memakai URL placeholder sejalan.demo', () => {
