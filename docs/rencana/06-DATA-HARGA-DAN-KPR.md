@@ -38,8 +38,11 @@ CSV dimuat ke tabel `harga` lewat migrasi data atau skrip `scripts/muat-harga`. 
 
 ## Vendor pernikahan
 
-- **Nama asli:** 31 baris `terverifikasi` memakai nama usaha dan harga dari halaman yang ditautkan, dibuka satu per satu pada 25 Desember 2026. Sebagian halaman adalah MantenBaru atau Mustafa Catering, yang menjual paket vendor lain, dan itu ditulis di catatan.
-- **Masih contoh:** dekorasi dan rias di Kota Depok, karena belum ditemukan halaman harga yang jelas.
+- **Nama asli:** 49 baris `terverifikasi` memakai nama usaha dan harga dari halaman yang ditautkan, dibuka satu per satu pada 25 Desember 2026. Sebagian halaman adalah MantenBaru atau Mustafa Catering, yang menjual paket vendor lain, dan itu ditulis di catatan.
+- **Dekorasi dan rias:** ada di semua daerah Jabodetabek, kecuali dekorasi di Kab. Tangerang yang belum ditemukan halaman harganya. Gedung, katering, WO, dan dokumentasi baru ada untuk Kab. Bogor, Kota Depok, dan Kota Bekasi.
+- **Kantor di daerah lain:** vendor boleh dicatat di daerah yang ditulisnya sebagai daerah layanan. Lokasi kantornya ditulis di catatan.
+- **Harga lama:** Zanita Salon (halaman 2022) dan rias akad Luwes (harga 2024) perlu ditanyakan lagi.
+- **Jangan pakai halaman Sanggar Rias Alikha.** Pada 25 Desember 2026 halamannya memuat tautan sisipan ke situs jam tangan tiruan.
 - **Paket gabungan tidak dimasukkan** ke kategori gedung bila harganya sudah termasuk katering, supaya katering tidak terhitung dua kali.
 - Harga bisa berubah. Cek ulang sebelum demo.
 

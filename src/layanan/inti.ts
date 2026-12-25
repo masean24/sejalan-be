@@ -1156,7 +1156,7 @@ export class LayananSejalan {
       return {
         status_ketersediaan: 'belum_ada_data',
         pesan: filter.kota_kab
-          ? `Belum ada data harga untuk ${filter.kota_kab}. Sejalan tidak meminjam harga daerah lain.`
+          ? `Belum ada data harga ${filter.kategori ? `${filter.kategori} ` : ''}untuk ${filter.kota_kab}. Sejalan tidak meminjam harga daerah lain.`
           : 'Belum ada data harga yang cocok.',
         daftar: [],
       };
@@ -1185,6 +1185,21 @@ export class LayananSejalan {
     const gedungList = semuaHarga.filter((h) => h.kategori === 'gedung');
     const kateringList = semuaHarga.filter((h) => h.kategori === 'katering');
     const woList = semuaHarga.filter((h) => h.kategori === 'wo');
+
+    const kategoriBelumAda = [
+      gedungList.length === 0 && 'gedung',
+      kateringList.length === 0 && 'katering',
+      woList.length === 0 && 'WO',
+    ].filter((nama) => nama !== false);
+    if (kategoriBelumAda.length > 0) {
+      return {
+        kota_kab: kotaKab,
+        status_ketersediaan: 'belum_ada_data',
+        pesan: `Kombinasi vendor untuk ${kotaKab} belum bisa disusun karena belum ada data harga ${kategoriBelumAda.join(', ')}.`,
+        kombinasi: [],
+        vendor_simulasi: vendorSimulasi,
+      };
+    }
 
     const kombinasi: Array<{
       nama_paket: string;

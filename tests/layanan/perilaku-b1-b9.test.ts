@@ -3,6 +3,7 @@ import { buatAplikasi } from '../../src/app.js';
 import { PenyediaLlmGanda } from '../../src/agen/penyedia-llm.js';
 import { PenyimpananMemori } from '../../src/basisdata/penyimpanan-memori.js';
 import { validasiBiayaTerhadapKutipan } from '../../src/layanan/ekstraktor-biaya.js';
+import { LayananSejalan } from '../../src/layanan/inti.js';
 
 function buatAppUji(llm?: PenyediaLlmGanda) {
   const penyimpanan = new PenyimpananMemori();
@@ -541,12 +542,24 @@ describe('Uji Perilaku Wajib Backend & API (B1-B9 + End-to-End)', () => {
 
   it('F7: Daerah tanpa data mengembalikan belum_ada_data dan tidak meminjam harga daerah lain', async () => {
     const { app } = buatAppUji();
-    const res = await reqJson(app, '/api/harga?kota_kab=Kab.%20Tangerang', {
+    const res = await reqJson(app, '/api/harga?kategori=gedung&kota_kab=Kab.%20Tangerang', {
       token: 'tamu-f7',
     });
     expect(res.status).toBe(200);
     expect(res.json.data?.status_ketersediaan).toBe('belum_ada_data');
+    expect(res.json.data?.pesan).toContain('Belum ada data harga gedung untuk Kab. Tangerang');
     expect(res.json.data?.daftar).toEqual([]);
+  });
+
+  it('kombinasi vendor memberi tahu jenis harga yang belum ada, bukan daftar kosong tanpa penjelasan', async () => {
+    const layanan = new LayananSejalan(new PenyimpananMemori());
+    const sebagian = await layanan.susunVendor('Kota Bogor', 200, 120_000_000);
+    expect(sebagian.kombinasi).toEqual([]);
+    expect(sebagian.pesan).toBe('Kombinasi vendor untuk Kota Bogor belum bisa disusun karena belum ada data harga gedung, katering, WO.');
+
+    const lengkap = await layanan.susunVendor('Kota Depok', 200, 120_000_000);
+    expect(lengkap.kombinasi.length).toBeGreaterThan(0);
+    expect(lengkap.pesan).toBeUndefined();
   });
 
   it('Custom Jumlah Tamu, Komparasi DP (10/15/20%), Ringkasan Keluarga (F13), Ubah/Tolak, & Buka Versi Baru', async () => {

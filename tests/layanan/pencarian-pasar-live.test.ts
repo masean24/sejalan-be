@@ -4,6 +4,7 @@ import { buatAplikasi } from '../../src/app.js';
 import { bacaCsvHarga } from '../../src/basisdata/harga-csv.js';
 import { PenyimpananMemori } from '../../src/basisdata/penyimpanan-memori.js';
 import { bacaKatalogRumah } from '../../src/basisdata/rumah-csv.js';
+import { WILAYAH_JABODETABEK } from '../../src/kontrak/umum.js';
 import { ACUAN_BUNGA_KPR_2026 } from '../../src/layanan/bunga-kpr.js';
 import {
   PencariPasarLive,
@@ -431,9 +432,9 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     expect(flpp.url).toBe('https://www.tapera.go.id/kpr-flpp/');
   });
 
-  it('seluruh 50 baris harga.csv tidak memakai URL placeholder sejalan.demo', () => {
+  it('seluruh 64 baris harga.csv tidak memakai URL placeholder sejalan.demo', () => {
     const harga = bacaCsvHarga();
-    expect(harga).toHaveLength(50);
+    expect(harga).toHaveLength(64);
 
     for (const baris of harga) {
       expect(baris.sumber_url.startsWith('https://')).toBe(true);
@@ -456,13 +457,25 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
       const namaRekaan = v.nama_item.includes('(Contoh)');
       expect(v.status, v.nama_item).toBe(namaRekaan ? 'perkiraan' : 'terverifikasi');
       if (!namaRekaan) {
-        expect(new URL(v.sumber_url).pathname.length, v.nama_item).toBeGreaterThan(1);
+        const { hostname, pathname } = new URL(v.sumber_url);
+        const situsSatuVendor = ['trekara-id.vercel.app', 'maeeradecor.id'].includes(hostname);
+        expect(situsSatuVendor || pathname.length > 1, v.nama_item).toBe(true);
         expect(v.sumber_url).not.toContain('bridestory.com');
       }
     }
     // Vendor yang bisa dikirimi pesan tetap simulasi, jadi namanya tidak boleh sama dengan usaha asli
     const namaAsli = vendor.filter((v) => v.status === 'terverifikasi').map((v) => v.nama_item);
     expect(namaAsli.some((nama) => nama.includes('(Simulasi)'))).toBe(false);
+  });
+
+  it('setiap daerah Jabodetabek punya acuan dekorasi atau rias bernama asli', () => {
+    const jenisPerDaerah = (kota: string) =>
+      new Set(bacaCsvHarga().filter((h) => h.kota_kab === kota && h.status === 'terverifikasi').map((h) => h.kategori));
+    for (const kota of WILAYAH_JABODETABEK) {
+      expect(jenisPerDaerah(kota).has('rias'), `rias ${kota}`).toBe(true);
+      // Belum ditemukan dekorator dengan halaman harga yang jelas di Kab. Tangerang
+      expect(jenisPerDaerah(kota).has('dekorasi'), `dekorasi ${kota}`).toBe(kota !== 'Kab. Tangerang');
+    }
   });
 
   it('sanitasiKueriPublik menghapus kata dan nominal sensitif sebelum pencarian eksternal', () => {
@@ -611,6 +624,21 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     const hasil = await new PencariPasarLive({ aktifkanLive: false }).cari({ kueri: 'gedung pernikahan Kota Bogor', topik: 'vendor_pesta' });
     expect(hasil.ringkasan).toContain('Kisaran acuan vendor pernikahan Jabodetabek');
     expect(hasil.ringkasan).not.toContain('di Kota Bogor');
+    expect(hasil.ringkasan).toContain('Belum ada acuan gedung untuk Kota Bogor');
+    expect(hasil.ringkasan).not.toContain('(dekorasi, Kota Bogor)');
+  });
+
+  it.each([
+    ['dekorasi pernikahan Kota Bogor', 'dekorasi, Kota Bogor'],
+    ['rias pengantin Kab. Tangerang', 'rias, Kab. Tangerang'],
+    ['MUA Kota Tangerang Selatan', 'rias, Kota Tangerang Selatan'],
+    ['dekorasi pernikahan DKI Jakarta', 'dekorasi, DKI Jakarta'],
+  ])('acuan dekorasi dan rias hanya berisi daerah yang dicari: %s', async (kueri, label) => {
+    const hasil = await new PencariPasarLive({ aktifkanLive: false }).cari({ kueri, topik: 'vendor_pesta' });
+    const barisVendor = hasil.ringkasan.split('\n').filter((baris) => baris.startsWith('- '));
+    expect(barisVendor.length).toBeGreaterThan(0);
+    for (const baris of barisVendor) expect(baris).toContain(`(${label})`);
+    expect(hasil.ringkasan).not.toContain('Belum ada acuan');
   });
 
   it('acuan vendor menampilkan satu nama per jenis bila jenisnya tidak disebut', async () => {
@@ -624,7 +652,7 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
   it.each([
     ['vendor gedung pernikahan di Kab. Bogor', 'Gedung Serbaguna Zam Zam Tirta', false],
     ['harga katering pernikahan', 'Jagarasa Catering', false],
-    ['dekorasi pernikahan Kota Depok', '(Contoh)', true],
+    ['dekorasi pernikahan Kota Depok', 'Trekara', false],
   ])(
     'acuan vendor cadangan membedakan vendor asli dan nama contoh: %s',
     async (kueri, namaVendor, namaRekaan) => {

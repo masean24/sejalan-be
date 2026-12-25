@@ -584,7 +584,12 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
             (h) => h.kota_kab.toLowerCase() === wilayahCocok.toLowerCase(),
           )
         : semuaHarga;
-      const sampel = pilihAcuanVendor(terfilter.length > 0 ? terfilter : semuaHarga, teks);
+      const jenisDicari = deteksiJenisVendor(teks);
+      const jenisAdaDiDaerahLain = semuaHarga.some((h) => h.kategori === jenisDicari);
+      const jenisAdaDiWilayah = terfilter.some((h) => h.kategori === jenisDicari);
+      const jenisBelumAdaDiWilayah = jenisAdaDiDaerahLain && !jenisAdaDiWilayah;
+      const pakaiDataWilayah = terfilter.length > 0 && !jenisBelumAdaDiWilayah;
+      const sampel = pilihAcuanVendor(pakaiDataWilayah ? terfilter : semuaHarga, teks);
 
       if (wilayah && !wilayahCocok) {
         kalimat.push(
@@ -592,8 +597,11 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
         );
       } else {
         kalimat.push(
-          `Kisaran acuan vendor pernikahan${wilayahCocok && terfilter.length > 0 ? ` di ${wilayahCocok}` : ' Jabodetabek'} dari dataset terkurasi:`,
+          `Kisaran acuan vendor pernikahan${wilayahCocok && pakaiDataWilayah ? ` di ${wilayahCocok}` : ' Jabodetabek'} dari dataset terkurasi:`,
         );
+      }
+      if (wilayahCocok && jenisBelumAdaDiWilayah) {
+        kalimat.push(`Belum ada acuan ${jenisDicari} untuk ${wilayahCocok}. Harga di bawah ini dari daerah lain, jadi hanya untuk gambaran.`);
       }
       if (sampel.some((s) => s.status === 'terverifikasi')) {
         kalimat.push('Harga diambil dari halaman yang ditautkan dan bisa berubah. Tanyakan lagi ke vendornya. Sejalan tidak bekerja sama dengan vendor ini.');
