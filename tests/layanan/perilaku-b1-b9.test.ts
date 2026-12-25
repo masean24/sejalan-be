@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { buatAplikasi } from '../../src/app.js';
 import { PenyediaLlmGanda } from '../../src/agen/penyedia-llm.js';
+import { bacaCsvHarga } from '../../src/basisdata/harga-csv.js';
 import { PenyimpananMemori } from '../../src/basisdata/penyimpanan-memori.js';
 import { validasiBiayaTerhadapKutipan } from '../../src/layanan/ekstraktor-biaya.js';
 import { LayananSejalan } from '../../src/layanan/inti.js';
@@ -542,7 +543,11 @@ describe('Uji Perilaku Wajib Backend & API (B1-B9 + End-to-End)', () => {
   });
 
   it('F7: Daerah tanpa data mengembalikan belum_ada_data dan tidak meminjam harga daerah lain', async () => {
-    const { app } = buatAppUji();
+    const { app, penyimpanan } = buatAppUji();
+    const tanpaDokumentasiKabTangerang = bacaCsvHarga().filter(
+      (h) => !(h.kategori === 'dokumentasi' && h.kota_kab === 'Kab. Tangerang'),
+    );
+    Reflect.set(penyimpanan, 'hargaDaftar', tanpaDokumentasiKabTangerang);
     const res = await reqJson(app, '/api/harga?kategori=dokumentasi&kota_kab=Kab.%20Tangerang', {
       token: 'tamu-f7',
     });

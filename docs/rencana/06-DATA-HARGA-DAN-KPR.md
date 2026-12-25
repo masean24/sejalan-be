@@ -38,9 +38,8 @@ CSV dimuat ke tabel `harga` lewat migrasi data atau skrip `scripts/muat-harga`. 
 
 ## Vendor pernikahan
 
-- **Nama asli:** 93 baris `terverifikasi` memakai nama usaha dan harga dari halaman yang ditautkan, dibuka satu per satu pada 25 Desember 2026. Sebagian halaman adalah MantenBaru atau Mustafa Catering, yang menjual paket vendor lain, dan itu ditulis di catatan.
-- **Dekorasi dan rias:** ada di semua daerah Jabodetabek, kecuali dekorasi di Kab. Tangerang yang belum ditemukan halaman harganya.
-- **Gedung, katering, dan WO:** ada di semua daerah Jabodetabek. Dokumentasi baru ada untuk Kab. Bogor, Kota Depok, dan Kota Bekasi.
+- **Nama asli:** 108 baris `terverifikasi` memakai nama usaha dan harga dari halaman yang ditautkan, dibuka satu per satu pada 25 Desember 2026. Sebagian halaman adalah MantenBaru atau Mustafa Catering, yang menjual paket vendor lain, dan itu ditulis di catatan.
+- **Kelengkapan:** gedung, katering, WO, dekorasi, dokumentasi, dan rias ada di semua daerah Jabodetabek. Dekorasi di Kab. Tangerang baru berupa backdrop kecil 3-5 meter.
 - **Gedung milik pemda:** tarif di Kota Tangerang, Kab. Tangerang, Kota Tangerang Selatan, dan Kab. Bekasi diambil dari lampiran Perda di situs BPK. Nomor halaman PDF ditulis di catatan. Tarif ini belum termasuk biaya lain, dan izin untuk resepsi perlu ditanyakan ke pengelola, terutama Gedung Serba Guna Wibawa Mukti (gedung olahraga) dan Aula PPKD Jakarta Timur.
 - **Kantor di daerah lain:** vendor boleh dicatat di daerah yang ditulisnya sebagai daerah layanan. Lokasi kantornya ditulis di catatan.
 - **Harga lama:** Zanita Salon (halaman 2022) rias akad Luwes (harga 2024), dan Erica Catering (harga Mei 2022) perlu ditanyakan lagi.
