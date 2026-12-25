@@ -432,9 +432,9 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     expect(flpp.url).toBe('https://www.tapera.go.id/kpr-flpp/');
   });
 
-  it('seluruh 64 baris harga.csv tidak memakai URL placeholder sejalan.demo', () => {
+  it('seluruh 108 baris harga.csv tidak memakai URL placeholder sejalan.demo', () => {
     const harga = bacaCsvHarga();
-    expect(harga).toHaveLength(64);
+    expect(harga).toHaveLength(108);
 
     for (const baris of harga) {
       expect(baris.sumber_url.startsWith('https://')).toBe(true);
@@ -458,7 +458,7 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
       expect(v.status, v.nama_item).toBe(namaRekaan ? 'perkiraan' : 'terverifikasi');
       if (!namaRekaan) {
         const { hostname, pathname } = new URL(v.sumber_url);
-        const situsSatuVendor = ['trekara-id.vercel.app', 'maeeradecor.id'].includes(hostname);
+        const situsSatuVendor = ['trekara-id.vercel.app', 'maeeradecor.id', 'nyhendrawan.com', 'cateringtangerangkota.com'].includes(hostname);
         expect(situsSatuVendor || pathname.length > 1, v.nama_item).toBe(true);
         expect(v.sumber_url).not.toContain('bridestory.com');
       }
@@ -468,11 +468,13 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     expect(namaAsli.some((nama) => nama.includes('(Simulasi)'))).toBe(false);
   });
 
-  it('setiap daerah Jabodetabek punya acuan dekorasi atau rias bernama asli', () => {
+  it('setiap daerah Jabodetabek punya acuan gedung, katering, WO, dan rias bernama asli', () => {
     const jenisPerDaerah = (kota: string) =>
       new Set(bacaCsvHarga().filter((h) => h.kota_kab === kota && h.status === 'terverifikasi').map((h) => h.kategori));
     for (const kota of WILAYAH_JABODETABEK) {
-      expect(jenisPerDaerah(kota).has('rias'), `rias ${kota}`).toBe(true);
+      for (const jenis of ['gedung', 'katering', 'wo', 'rias'] as const) {
+        expect(jenisPerDaerah(kota).has(jenis), `${jenis} ${kota}`).toBe(true);
+      }
       // Belum ditemukan dekorator dengan halaman harga yang jelas di Kab. Tangerang
       expect(jenisPerDaerah(kota).has('dekorasi'), `dekorasi ${kota}`).toBe(kota !== 'Kab. Tangerang');
     }
@@ -621,10 +623,10 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
   });
 
   it('acuan vendor tidak mengaku berasal dari kota yang tidak ada di dataset', async () => {
-    const hasil = await new PencariPasarLive({ aktifkanLive: false }).cari({ kueri: 'gedung pernikahan Kota Bogor', topik: 'vendor_pesta' });
+    const hasil = await new PencariPasarLive({ aktifkanLive: false }).cari({ kueri: 'dokumentasi pernikahan Kota Bogor', topik: 'vendor_pesta' });
     expect(hasil.ringkasan).toContain('Kisaran acuan vendor pernikahan Jabodetabek');
     expect(hasil.ringkasan).not.toContain('di Kota Bogor');
-    expect(hasil.ringkasan).toContain('Belum ada acuan gedung untuk Kota Bogor');
+    expect(hasil.ringkasan).toContain('Belum ada acuan dokumentasi untuk Kota Bogor');
     expect(hasil.ringkasan).not.toContain('(dekorasi, Kota Bogor)');
   });
 
@@ -633,7 +635,10 @@ describe('Opsi C: Dataset Pasar Terkurasi & Live Grounded Search', () => {
     ['rias pengantin Kab. Tangerang', 'rias, Kab. Tangerang'],
     ['MUA Kota Tangerang Selatan', 'rias, Kota Tangerang Selatan'],
     ['dekorasi pernikahan DKI Jakarta', 'dekorasi, DKI Jakarta'],
-  ])('acuan dekorasi dan rias hanya berisi daerah yang dicari: %s', async (kueri, label) => {
+    ['gedung pernikahan Kota Tangerang Selatan', 'gedung, Kota Tangerang Selatan'],
+    ['katering pernikahan Kab. Bekasi', 'katering, Kab. Bekasi'],
+    ['wedding organizer DKI Jakarta', 'wo, DKI Jakarta'],
+  ])('acuan per jenis vendor hanya berisi daerah yang dicari: %s', async (kueri, label) => {
     const hasil = await new PencariPasarLive({ aktifkanLive: false }).cari({ kueri, topik: 'vendor_pesta' });
     const barisVendor = hasil.ringkasan.split('\n').filter((baris) => baris.startsWith('- '));
     expect(barisVendor.length).toBeGreaterThan(0);
