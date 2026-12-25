@@ -244,6 +244,41 @@ describe('fungsi kirim_pesan setelah migrasi 012', () => {
   }, 60_000);
 });
 
+describe('tenor rencana KPR di basis data', () => {
+  it('subsidi boleh 40 tahun, KPR biasa tetap paling lama 30 tahun', async () => {
+    const supabase = await buatSupabaseUji();
+    await supabase.tambahPengguna(RARA);
+    vi.stubEnv('SUPABASE_URL', URL_UJI);
+    vi.stubEnv('SUPABASE_PUBLISHABLE_KEY', KUNCI_PUBLIK_UJI);
+    vi.stubEnv('SUPABASE_SECRET_KEY', KUNCI_SERVER_UJI);
+    vi.stubGlobal('fetch', supabase.fetch);
+    try {
+      const { minta } = siapkanApp();
+      const { data: rencana } = await minta<Rencana>('POST', '/api/rencana', RARA, { contoh: true });
+      const simpan = await minta('PUT', `/api/rencana/${rencana.id}/kpr`, RARA, {
+        jenis: 'subsidi',
+        harga_rumah: 185_000_000,
+        biaya_awal: 10_000_000,
+        uang_muka_bp: 100,
+        tenor_tahun: 40,
+      });
+      expect(simpan.status, simpan.pesan).toBe(200);
+      const baca = await minta<{ rencana_kpr: unknown }>('GET', `/api/rencana/${rencana.id}`, RARA);
+      expect(baca.data.rencana_kpr).toMatchObject({ jenis: 'subsidi', tenor_tahun: 40 });
+      await expect(
+        supabase.db.query(`update public.rencana_kpr set jenis = 'biasa' where rencana_id = $1`, [rencana.id]),
+      ).rejects.toThrow('rencana_kpr_tenor_tahun_check');
+      await expect(
+        supabase.db.query('update public.rencana_kpr set tenor_tahun = 41 where rencana_id = $1', [rencana.id]),
+      ).rejects.toThrow('rencana_kpr_tenor_tahun_check');
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      await supabase.db.close();
+    }
+  }, 60_000);
+});
+
 describe('data acuan KPR subsidi setelah semua migrasi', () => {
   it('basis data dan memori memakai aturan yang sama, dengan tenor sampai 40 tahun', async () => {
     const supabase = await buatSupabaseUji();

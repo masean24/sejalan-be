@@ -5,6 +5,7 @@ import {
   kondisiRumahSchema,
   rupiahSchema,
   uuidSchema,
+  TENOR_MAKS_SUBSIDI_TAHUN,
 } from './umum.js';
 
 /**
@@ -22,9 +23,9 @@ export const alatHitungKprSchema = z.object({
   uang_muka_bp: basisPoinSchema.optional(),
   uang_muka: rupiahSchema.optional(),
   pinjaman: rupiahSchema.optional(),
-  tenor_tahun: z.number().int().min(1).max(30).optional(),
+  tenor_tahun: z.number().int().min(1).max(TENOR_MAKS_SUBSIDI_TAHUN).optional(),
   bunga_promo_bp: basisPoinSchema.optional(),
-  lama_promo_tahun: z.number().int().min(0).max(30).optional(),
+  lama_promo_tahun: z.number().int().min(0).max(TENOR_MAKS_SUBSIDI_TAHUN).optional(),
   bunga_lanjut_bp: basisPoinSchema.optional(),
   gaji_gabungan: rupiahSchema.optional(),
   cicilan_lain: rupiahSchema.optional(),

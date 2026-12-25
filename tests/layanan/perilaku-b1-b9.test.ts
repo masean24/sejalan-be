@@ -573,6 +573,10 @@ describe('Uji Perilaku Wajib Backend & API (B1-B9 + End-to-End)', () => {
       expect(lengkap.kombinasi.length, kota).toBeGreaterThan(0);
       expect(lengkap.pesan, kota).toBeUndefined();
     }
+    // Izin dan harga lama tidak dikonfirmasi ke vendor, jadi catatannya harus ikut terbawa
+    const { kombinasi } = await layanan.susunVendor('DKI Jakarta', 200, 120_000_000);
+    const catatan = kombinasi.flatMap((k) => k.rincian.map((r) => `${r.nama_item}: ${r.catatan}`)).join('\n');
+    expect(catatan).toMatch(/Aula PPKD.*tanyakan izin untuk resepsi/);
   });
 
   it('Custom Jumlah Tamu, Komparasi DP (10/15/20%), Ringkasan Keluarga (F13), Ubah/Tolak, & Buka Versi Baru', async () => {

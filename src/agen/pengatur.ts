@@ -24,7 +24,14 @@ import {
   alatSusunVendorSchema,
   type NamaAlatAgen,
 } from '../kontrak/alat.js';
-import { formatRupiah, GalatAplikasi, type StatusData, type StatusRencana } from '../kontrak/umum.js';
+import {
+  formatRupiah,
+  GalatAplikasi,
+  PESAN_TENOR_KPR_BIASA,
+  tenorMelewatiBatasKprBiasa,
+  type StatusData,
+  type StatusRencana,
+} from '../kontrak/umum.js';
 import { judulSumberRumah } from '../basisdata/rumah-csv.js';
 import {
   adalahBiayaPokok,
@@ -776,6 +783,9 @@ export class PengaturAgenSejalan {
         const uangMuka = pilihUang('uang_muka', arg.uang_muka, uangMukaPersen);
         const pinjaman = pilihUang('pinjaman', arg.pinjaman, Math.max(0, hargaRumah - uangMuka));
         const tenorTahun = pilihTahun('tenor_tahun', arg.tenor_tahun, kpr.tenor_tahun);
+        if (tenorMelewatiBatasKprBiasa(kpr.jenis, tenorTahun)) {
+          throw new GalatAplikasi('DATA_TIDAK_VALID', PESAN_TENOR_KPR_BIASA, 400);
+        }
         const bungaPromoBp = pilihBunga('bunga_promo_bp', arg.bunga_promo_bp, adalahSubsidi ? 500 : kpr.bunga_promo_bp);
         const lamaPromoTahun = pilihTahun(
           'lama_promo_tahun',
@@ -2156,8 +2166,13 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
     const aiSalahSebutTotal =
       menanyakanBesarTotalPesta(teksTanya) && !nominalDalamTeks(loop.ringkasan).has(totalPestaDitanya);
     const jawabanAi = aiBelumMenghitung || aiSalahSebutTotal ? '' : loop.ringkasan;
+    const tenorTerlaluLama =
+      rencana.rencana_kpr !== null &&
+      argumenKpr.tenor_tahun !== undefined &&
+      tenorMelewatiBatasKprBiasa(rencana.rencana_kpr.jenis, argumenKpr.tenor_tahun);
     const perluHitungKpr =
       jawabanAi === '' &&
+      !tenorTerlaluLama &&
       rencana.profil_dana !== null &&
       rencana.rencana_kpr !== null &&
       dataSimulasi.hitung_kpr === undefined &&
@@ -2460,6 +2475,7 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
         `Dengan pinjaman ${formatRupiah(kprData.pinjaman)} selama ${kprData.dasar_hitung.tenor_tahun} tahun, cicilannya ${formatRupiah(kprData.cicilanAwal)} per bulan di awal, lalu ${formatRupiah(kprData.cicilanLanjut)} per bulan setelah promo (${formatPersen(kprData.rasioLanjutBp ?? 0)} gaji gabungan, ${kprData.lewatBatasRasio ? 'melewati' : 'masih di dalam'} batas ${kprData.batasRasioBp / 100}%).`,
       );
     } else if (menanyakanCicilan) {
+      if (tenorTerlaluLama) bagianFallback.push(PESAN_TENOR_KPR_BIASA);
       bagianFallback.push(kalimatRencanaRumah(rencana, jumlahTamuDitanya)?.utama ?? '');
     }
     if (referensiLiveData?.ringkasan) {

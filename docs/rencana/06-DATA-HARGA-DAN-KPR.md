@@ -45,6 +45,7 @@ CSV dimuat ke tabel `harga` lewat migrasi data atau skrip `scripts/muat-harga`. 
 - **Harga lama:** Zanita Salon (halaman 2022) rias akad Luwes (harga 2024), dan Erica Catering (harga Mei 2022) perlu ditanyakan lagi.
 - **Jangan pakai halaman Sanggar Rias Alikha.** Pada 25 Desember 2026 halamannya memuat tautan sisipan ke situs jam tangan tiruan.
 - **Paket gabungan tidak dimasukkan** ke kategori gedung bila harganya sudah termasuk katering, supaya katering tidak terhitung dua kali.
+- **Tidak dikonfirmasi ke vendor.** Tim memutuskan tidak menghubungi vendor. Harga lama, promo, dan izin gedung yang belum pasti tetap ditulis di catatan, dan catatannya ikut dikirim saat aplikasi menampilkan acuan atau menyusun kombinasi vendor.
 - Harga bisa berubah. Cek ulang sebelum demo.
 
 ## Rumah dan tanah
@@ -96,7 +97,7 @@ Dicek ke sumber resmi pada 25 Desember 2026. Semua baris berstatus `terverifikas
 | Belum punya rumah dan belum pernah menerima subsidi | Wajib | Kepmen yang sama |
 
 - Peserta Tapera yang belum menikah punya batas gaji Rp14 juta. Aplikasi belum menanyakan kepesertaan ini, jadi memakai Rp12 juta.
-- Isian tenor di aplikasi masih dibatasi 30 tahun.
+- Tenor sampai 40 tahun hanya bisa dipilih untuk KPR subsidi. KPR biasa dibatasi 30 tahun.
 - Belum ada tanggal akhir atau aturan pengganti untuk 2027. Cek lagi sebelum lomba.
 
 ## Batas 30%

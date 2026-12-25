@@ -8,6 +8,7 @@ import {
   bandingkanSkemaHunian,
   cariSolusiKompromi,
   hitungPembelianRumah,
+  ketentuanBungaKpr,
   hitungSkorTransparansiVendor,
 } from '../hitung/hunian.js';
 import { hitungKpr } from '../hitung/kpr.js';
@@ -575,6 +576,13 @@ export class LayananSejalan {
         kebutuhanLain: rencana.kebutuhan_lain,
       });
 
+    const ketentuanKpr = ketentuanBungaKpr({
+      jenis: kpr.jenis,
+      tenorTahun: kpr.tenor_tahun,
+      bungaPromoBp: kpr.bunga_promo_bp,
+      lamaPromoTahun: kpr.lama_promo_tahun,
+      bungaLanjutBp: kpr.bunga_lanjut_bp,
+    });
     const perbandingan = opsi.daftar_dp_bp.map((dpBp) => {
       const hasilPesta = hitungSkenarioPesta({
         tabungan: profil.tabungan,
@@ -589,10 +597,7 @@ export class LayananSejalan {
       const pinjaman = Math.max(0, kpr.harga_rumah - hasilPesta.uangMuka);
       const hasilKpr = hitungKpr({
         pinjaman,
-        tenorTahun: kpr.tenor_tahun,
-        bungaPromoBp: kpr.bunga_promo_bp,
-        lamaPromoTahun: kpr.lama_promo_tahun,
-        bungaLanjutBp: kpr.bunga_lanjut_bp,
+        ...ketentuanKpr,
         gajiGabungan: profil.gaji_gabungan,
         cicilanLain: profil.cicilan_lain,
         batasRasioBp: kpr.batas_rasio_bp,
@@ -1206,7 +1211,7 @@ export class LayananSejalan {
       estimasi_min: number;
       estimasi_maks: number;
       sesuai_batas: boolean;
-      rincian: Array<{ kategori: string; nama_item: string; perkiraan: number; status: string; sumber_url: string }>;
+      rincian: Array<{ kategori: string; nama_item: string; perkiraan: number; status: string; sumber_url: string; catatan: string }>;
     }> = [];
 
     for (let i = 0; i < Math.min(3, Math.max(gedungList.length, kateringList.length)); i++) {
@@ -1224,15 +1229,16 @@ export class LayananSejalan {
         estimasi_maks: estMaks,
         sesuai_batas: estMin <= batasBiaya,
         rincian: [
-          { kategori: 'gedung', nama_item: g.nama_item, perkiraan: g.harga_min, status: g.status, sumber_url: g.sumber_url },
+          { kategori: 'gedung', nama_item: g.nama_item, perkiraan: g.harga_min, status: g.status, sumber_url: g.sumber_url, catatan: g.catatan },
           {
             kategori: 'katering',
             nama_item: `${k.nama_item} (${jumlahTamu} tamu)`,
             perkiraan: k.harga_min * jumlahTamu,
             status: k.status,
             sumber_url: k.sumber_url,
+            catatan: k.catatan,
           },
-          { kategori: 'wo', nama_item: w.nama_item, perkiraan: w.harga_min, status: w.status, sumber_url: w.sumber_url },
+          { kategori: 'wo', nama_item: w.nama_item, perkiraan: w.harga_min, status: w.status, sumber_url: w.sumber_url, catatan: w.catatan },
         ],
       });
     }

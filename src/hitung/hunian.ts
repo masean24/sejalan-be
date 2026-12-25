@@ -1,4 +1,4 @@
-import { formatRupiah, type JenisKpr, type KondisiRumah } from '../kontrak/umum.js';
+import { formatRupiah, TENOR_MAKS_KPR_BIASA_TAHUN, type JenisKpr, type KondisiRumah } from '../kontrak/umum.js';
 import { hitungKpr, type HasilUjiKejutBunga } from './kpr.js';
 import {
   bagiBulatKeAtas,
@@ -7,6 +7,26 @@ import {
   hitungSkenarioPesta,
   type HasilHitungPesta,
 } from './pesta.js';
+
+/** Rencana subsidi bisa bertenor 40 tahun, tetapi pembandingnya, KPR biasa, tidak. */
+function tenorUntukKprBiasa(tenorTahun: number): number {
+  return Math.min(tenorTahun, TENOR_MAKS_KPR_BIASA_TAHUN);
+}
+
+/** Bunga KPR subsidi tetap 5% sampai lunas. Selain itu memakai bunga promo lalu bunga lanjut dari rencana. */
+export function ketentuanBungaKpr(
+  kpr: Pick<MasukanHitungHunian, 'jenis' | 'tenorTahun' | 'bungaPromoBp' | 'lamaPromoTahun' | 'bungaLanjutBp'>,
+) {
+  if (kpr.jenis === 'subsidi') {
+    return { tenorTahun: kpr.tenorTahun, bungaPromoBp: 500, lamaPromoTahun: kpr.tenorTahun, bungaLanjutBp: 500 };
+  }
+  return {
+    tenorTahun: tenorUntukKprBiasa(kpr.tenorTahun),
+    bungaPromoBp: kpr.bungaPromoBp,
+    lamaPromoTahun: kpr.lamaPromoTahun,
+    bungaLanjutBp: kpr.bungaLanjutBp,
+  };
+}
 
 export interface MasukanHitungHunian {
   jenis: JenisKpr;
@@ -294,13 +314,9 @@ export function hitungPembelianRumah(
     batasTungguBulan: masukan.batasTungguBulan,
   });
   const pinjaman = Math.max(0, masukan.hargaRumah - hasilPesta.uangMuka);
-  const adalahSubsidi = masukan.jenis === 'subsidi';
   const hasilKpr = hitungKpr({
     pinjaman,
-    tenorTahun: masukan.tenorTahun,
-    bungaPromoBp: adalahSubsidi ? 500 : masukan.bungaPromoBp,
-    lamaPromoTahun: adalahSubsidi ? masukan.tenorTahun : masukan.lamaPromoTahun,
-    bungaLanjutBp: adalahSubsidi ? 500 : masukan.bungaLanjutBp,
+    ...ketentuanBungaKpr(masukan),
     gajiGabungan: masukan.gajiGabungan,
     cicilanLain: masukan.cicilanLain,
     batasRasioBp: masukan.batasRasioBp,
@@ -379,7 +395,7 @@ export function bandingkanSkemaHunian(params: {
     {
       jenis: 'biasa',
       uangMukaBp: params.uangMukaBpSaatIni,
-      ringkasan: `DP ${(params.uangMukaBpSaatIni / 100).toFixed(0)}%, tenor ${params.tenorTahunKpr} tahun, promo ${(params.bungaPromoBp / 100).toFixed(1)}% lalu floating ${(params.bungaLanjutBp / 100).toFixed(1)}%.`,
+      ringkasan: `DP ${(params.uangMukaBpSaatIni / 100).toFixed(0)}%, tenor ${tenorUntukKprBiasa(params.tenorTahunKpr)} tahun, promo ${(params.bungaPromoBp / 100).toFixed(1)}% lalu floating ${(params.bungaLanjutBp / 100).toFixed(1)}%.`,
       kelebihan: [
         'Bisa menempati rumah lebih cepat dengan DP fleksibel (10%–20%).',
         'Berlaku untuk rumah baru developer, rumah jadi, maupun rumah second.',
@@ -658,7 +674,7 @@ export function cariSolusiKompromi(
       const um = hitungPersenBasisPoin(masukan.hargaRumah, dp);
       const cek = hitungKpr({
         pinjaman: Math.max(0, masukan.hargaRumah - um),
-        tenorTahun: masukan.tenorTahun,
+        tenorTahun: tenorUntukKprBiasa(masukan.tenorTahun),
         bungaPromoBp: masukan.bungaPromoBp,
         lamaPromoTahun: masukan.lamaPromoTahun,
         bungaLanjutBp: masukan.bungaLanjutBp,
@@ -682,7 +698,7 @@ export function cariSolusiKompromi(
       const um = hitungPersenBasisPoin(mid, masukan.uangMukaBp);
       const cek = hitungKpr({
         pinjaman: Math.max(0, mid - um),
-        tenorTahun: masukan.tenorTahun,
+        tenorTahun: tenorUntukKprBiasa(masukan.tenorTahun),
         bungaPromoBp: masukan.bungaPromoBp,
         lamaPromoTahun: masukan.lamaPromoTahun,
         bungaLanjutBp: masukan.bungaLanjutBp,

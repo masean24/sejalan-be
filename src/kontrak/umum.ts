@@ -121,6 +121,16 @@ export class GalatAplikasi extends Error {
 export const statusRencanaSchema = z.enum(STATUS_RENCANA);
 export const peranPihakSchema = z.enum(PERAN_PIHAK);
 export const jenisKprSchema = z.enum(JENIS_KPR);
+
+/** Tenor 40 tahun hanya untuk KPR subsidi (Kepmen PKP No. 1722/KPTS/M/2026). */
+export const TENOR_MAKS_SUBSIDI_TAHUN = 40;
+export const TENOR_MAKS_KPR_BIASA_TAHUN = 30;
+export const PESAN_TENOR_KPR_BIASA = `Tenor KPR biasa paling lama ${TENOR_MAKS_KPR_BIASA_TAHUN} tahun. Tenor sampai ${TENOR_MAKS_SUBSIDI_TAHUN} tahun hanya untuk KPR subsidi.`;
+
+export function tenorMelewatiBatasKprBiasa(jenis: JenisKpr, tenorTahun: number): boolean {
+  return jenis === 'biasa' && tenorTahun > TENOR_MAKS_KPR_BIASA_TAHUN;
+}
+
 export const kondisiRumahSchema = z.enum(KONDISI_RUMAH);
 export const kategoriVendorSchema = z.enum(KATEGORI_VENDOR);
 export const statusDataSchema = z.enum(STATUS_DATA);

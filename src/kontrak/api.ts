@@ -7,7 +7,10 @@ import {
   kondisiRumahSchema,
   objekSetujuSchema,
   rupiahSchema,
+  PESAN_TENOR_KPR_BIASA,
   saluranPesanSchema,
+  TENOR_MAKS_SUBSIDI_TAHUN,
+  tenorMelewatiBatasKprBiasa,
   uuidSchema,
 } from './umum.js';
 
@@ -46,12 +49,15 @@ export const rencanaKprSchema = z.object({
   biaya_awal: rupiahSchema,
   biaya_renovasi: rupiahSchema.optional().default(0),
   uang_muka_bp: z.number().int().min(0).max(10_000).default(2000),
-  tenor_tahun: z.number().int().min(1).max(30).default(20),
+  tenor_tahun: z.number().int().min(1).max(TENOR_MAKS_SUBSIDI_TAHUN).default(20),
   tenor_bulan: z.number().int().min(1).max(360).nullable().optional().default(null),
   bunga_promo_bp: basisPoinSchema.default(700),
   lama_promo_tahun: z.number().int().min(0).max(30).default(3),
   bunga_lanjut_bp: basisPoinSchema.default(1100),
   batas_rasio_bp: z.number().int().min(500).max(10_000).default(3000),
+}).refine((kpr) => !tenorMelewatiBatasKprBiasa(kpr.jenis, kpr.tenor_tahun), {
+  path: ['tenor_tahun'],
+  message: PESAN_TENOR_KPR_BIASA,
 });
 
 export const queryKatalogRumahSchema = z.object({
