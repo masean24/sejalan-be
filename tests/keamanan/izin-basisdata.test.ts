@@ -93,7 +93,8 @@ describe.each([
     await supabase.db.close();
   });
 
-  it('alur lengkap backend tetap berjalan: hitung, setujui berdua, kirim, periksa, kunci', async () => {
+  // Backend sekarang memakai fungsi migrasi 013, dan migrasi 012 sudah aktif lebih dulu di proyek hosted
+  it.runIf(sudahDiperketat)('alur lengkap backend tetap berjalan: hitung, setujui berdua, kirim, periksa, kunci', async () => {
     const { minta } = siapkanApp();
     const { id, a, b } = await rencanaBerdua(minta);
     const baca = async () => (await minta<Rencana>('GET', `/api/rencana/${id}`, RARA)).data;

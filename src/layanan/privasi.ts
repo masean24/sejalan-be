@@ -1,5 +1,5 @@
 import type { JenisKpr, KondisiRumah, PeranPihak } from '../kontrak/umum.js';
-import { adalahRencanaNyata } from './aturan-akses.js';
+import { adalahPihakSaya, adalahRencanaNyata } from './aturan-akses.js';
 
 export interface DataPihakLengkap {
   id: string;
@@ -178,19 +178,75 @@ export function tampilanUntuk(
     pihak: pihakTersaring,
     profil_dana: rencana.profil_dana ? { ...rencana.profil_dana } : null,
     rencana_kpr: rencana.rencana_kpr ? { ...rencana.rencana_kpr } : null,
-    skenario: rencana.skenario,
+    skenario: rencana.skenario.map((skenario) =>
+      denganBenturanPribadi(rencana, penggunaAktifId ?? null, skenario),
+    ),
     persetujuan: rencana.persetujuan,
     pesan_vendor: rencana.pesan_vendor,
   };
 }
 
+const KODE_BATAS_PRIBADI = 'LEWAT_BATAS_PRIBADI';
+
 /**
- * Mencari benturan antara biaya pesta, target KPR, dan batas dana rahasia masing-masing pihak
- * TANPA PERNAH menuliskan angka batas rahasia di hasil penjelasan.
+ * Pihak yang batas pribadinya boleh dipakai untuk menjawab pengguna ini. Pada rencana dua perangkat hanya
+ * dirinya sendiri: jawaban "lewat atau tidak" untuk batas pasangan sudah cukup untuk menebak angkanya
+ * dengan mencoba-coba biaya.
  */
-export function cariBenturanTanpaBocorkanRahasia(params: {
-  pihak: DataPihakLengkap[];
-  biayaPesta: number;
+export function pihakDenganBatasTerlihat(
+  rencana: RencanaLengkapInternal,
+  penggunaId: string | null,
+): DataPihakLengkap[] {
+  if (penggunaId === null) return [];
+  if (!adalahRencanaNyata(rencana)) return rencana.pihak;
+  return rencana.pihak.filter((p) => adalahPihakSaya(rencana, p, penggunaId));
+}
+
+/** Peringatan batas pribadi untuk satu pengguna. Jangan disimpan: isi basis data dibaca kedua calon. */
+export function cariBenturanPribadi(
+  rencana: RencanaLengkapInternal,
+  penggunaId: string | null,
+  biayaPesta: number,
+): BenturanRencana[] {
+  return pihakDenganBatasTerlihat(rencana, penggunaId)
+    .filter((p) => {
+      const batas = p.masukan?.batas_rahasia;
+      return batas !== null && batas !== undefined && biayaPesta > batas;
+    })
+    .map((p) => ({
+      kode: KODE_BATAS_PRIBADI,
+      pihak_terkait: p.nama,
+      // DILARANG keras menampilkan nilai `batas` di kalimat ini (Aturan 5)
+      penjelasan: `Batas dana pribadi ${p.nama} lebih rendah dari perkiraan biaya pesta ini.`,
+    }));
+}
+
+/**
+ * Menambahkan peringatan batas pribadi ke skenario yang akan dikirim ke satu pengguna. Peringatan yang
+ * telanjur disimpan versi lama dibuang dulu, karena bisa jadi milik pasangannya.
+ */
+export function denganBenturanPribadi<S extends { biaya_pesta?: unknown; detail_hitung?: unknown }>(
+  rencana: RencanaLengkapInternal,
+  penggunaId: string | null,
+  skenario: S,
+): S {
+  const detail = skenario.detail_hitung as { benturan?: BenturanRencana[] } | null | undefined;
+  if (!detail) return skenario;
+  const benturanBersama = (detail.benturan ?? []).filter((b) => b.kode !== KODE_BATAS_PRIBADI);
+  return {
+    ...skenario,
+    detail_hitung: {
+      ...detail,
+      benturan: [
+        ...benturanBersama,
+        ...cariBenturanPribadi(rencana, penggunaId, Number(skenario.biaya_pesta)),
+      ],
+    },
+  };
+}
+
+/** Mencari benturan yang boleh dilihat kedua calon: dana pesta, waktu tunggu, dan cicilan rumah. */
+export function cariBenturanBersama(params: {
   sanggupDibayar: boolean;
   bulanMenunggu: number | null;
   batasTungguBulan: number;
@@ -225,18 +281,6 @@ export function cariBenturanTanpaBocorkanRahasia(params: {
       penjelasan:
         'Cicilan KPR setelah masa promo ditambah cicilan lain melewati batas rasio gaji yang aman.',
     });
-  }
-
-  for (const p of params.pihak) {
-    const batas = p.masukan?.batas_rahasia;
-    if (batas !== null && batas !== undefined && params.biayaPesta > batas) {
-      benturan.push({
-        kode: 'LEWAT_BATAS_PRIBADI',
-        pihak_terkait: p.nama,
-        // DILARANG keras menampilkan nilai `batas` di kalimat ini (Aturan 5)
-        penjelasan: `Batas dana pribadi ${p.nama} lebih rendah dari perkiraan biaya pesta ini.`,
-      });
-    }
   }
 
   return benturan;

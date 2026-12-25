@@ -17,6 +17,17 @@ const POLA_KRU = /\b(?:kru|crew|panitia)\b/i;
 /** Biaya untuk tamu di luar jumlah paket. Banyaknya belum diketahui. */
 const POLA_TAMU_TAMBAHAN =
   /\b(?:kelebihan|penambahan|tambahan|tambah|ekstra|extra|melebihi)\s+(?:jumlah\s+)?(?:\d+\s+)?(?:tamu|pax|porsi|orang|undangan)\b/i;
+/** Biaya yang baru ditagih bila tamu yang datang lebih banyak dari pesanan. */
+const POLA_TAMU_BERLEBIH =
+  /\bporsi\s+(?:darurat|tambahan|ekstra|extra)\b|\bkelebihan\s+(?:tamu|pax|porsi|orang|undangan)\b|\b(?:tamu|undangan|yang\s+(?:datang|hadir))\b[^,.;\d]{0,30}\b(?:melebihi|lebih\s+dari|lebih\s+banyak)\s+(?:dari\s+)?(?:jumlah\s+)?(?:pesanan|yang\s+dipesan|paket|kuota)\b|\bmelebihi\s+(?:jumlah\s+)?(?:pesanan|kuota)\b/i;
+const JENIS_TAMU_TAMBAHAN = 'tamu_tambahan';
+/** Cara membayar, bukan biaya: uangnya sudah ada di dalam harga paket. */
+const POLA_CARA_BAYAR =
+  /^\W*(?:(?:untuk|dengan|sistem|skema|syarat|minimal|min|cukup|biaya|bayar|pembayaran)\s+){0,2}(?:dp|down\s*payment|uang\s+muka|tanda\s+jadi|booking\s+fee|pelunasan|dilunasi|termin|cicilan|angsuran|sisa\s+(?:pembayaran|bayar|tagihan|pelunasan)|sisanya\s+(?:di)?(?:bayar|lunas\w*)|pembayaran\s+(?:awal|akhir|pertama|kedua|ketiga|bertahap|tahap|ke-?\s?\d))\b/i;
+/** "DP 30% dari total paket Rp60.000.000" tetap memuat harga paketnya. */
+const POLA_MENYEBUT_HARGA_PAKET = /\b(?:total|harga|paket)\b\D{0,25}\d/i;
+const POLA_NAMA_PAKET =
+  /^(?:(?:total|harga|biaya)\s+)*paket(?:\s+(?:utama|lengkap|pernikahan|wedding|nikah|vendor|all\s*-?in))*$/i;
 const POLA_MAKANAN = /katering|catering|prasmanan|buffet|menu|hidangan|makanan|snack|gubukan|stall/i;
 /** Jasa yang harganya mengikuti orang yang dilayani atau bertugas, bukan jumlah tamu. */
 const POLA_JASA_PER_ORANG =
@@ -38,7 +49,11 @@ function bagianHargaUtama(teks: string): string {
 function adalahHargaPerTamu(teks: string): boolean {
   if (!POLA_PER_TAMU.test(teks)) return false;
   const hargaUtama = bagianHargaUtama(teks);
-  if (POLA_KRU.test(hargaUtama) || POLA_TAMU_TAMBAHAN.test(hargaUtama)) return false;
+  const bukanUntukSemuaTamu =
+    POLA_KRU.test(hargaUtama) ||
+    POLA_TAMU_TAMBAHAN.test(hargaUtama) ||
+    POLA_TAMU_BERLEBIH.test(hargaUtama);
+  if (bukanUntukSemuaTamu) return false;
   return POLA_MAKANAN.test(teks) || !POLA_JASA_PER_ORANG.test(hargaUtama);
 }
 
@@ -198,6 +213,29 @@ export function biayaTambahanGratis(isiAsli: string): Array<{ jenis: string; kut
   return hasil;
 }
 
+function hanyaCaraBayar(item: Pick<ButirBiayaTerbongkar, 'jenis' | 'kutipan'>): boolean {
+  if (POLA_CARA_BAYAR.test(item.jenis.replaceAll('_', ' '))) return true;
+  return POLA_CARA_BAYAR.test(item.kutipan) && !POLA_MENYEBUT_HARGA_PAKET.test(item.kutipan);
+}
+
+/**
+ * AI sering hanya mengutip "Rp210.000 per tamu" dan membuang syarat di dekatnya ("bila tamu melebihi pesanan").
+ * Syarat dicari di klausa yang sama dengan kutipan.
+ */
+function hanyaUntukTamuBerlebih(item: Pick<ButirBiayaTerbongkar, 'jenis' | 'kutipan'>, kalimat: string): boolean {
+  if (POLA_TAMU_BERLEBIH.test(bagianHargaUtama(item.jenis.replaceAll('_', ' ')))) return true;
+  const kalimatRapi = normalisasiSpasi(kalimat);
+  const kutipan = normalisasiSpasi(item.kutipan);
+  const posisi = kalimatRapi.indexOf(kutipan);
+  if (posisi < 0) return false;
+  // Kutipan yang memuat dua harga per tamu menerangkan harga pertama, bukan syaratnya
+  const [kutipanHargaPertama = ''] = kutipan.split(/,\s*(?:dan\s+)?(?:jika|bila|kalau|kalo|apabila|kelebihan)\b/i);
+  const sebelum = kalimatRapi.slice(0, posisi).split(/\d[\d.,]*/).at(-1) ?? '';
+  const sesudah = kalimatRapi.slice(posisi + kutipan.length).split(/[,.;\d]/)[0] ?? '';
+  const konteks = kutipanHargaPertama === kutipan ? `${sebelum}${kutipan}${sesudah}` : kutipanHargaPertama;
+  return POLA_TAMU_BERLEBIH.test(konteks);
+}
+
 function normalisasiSpasi(teks: string): string {
   return teks.replace(/\s+/g, ' ').trim().toLowerCase();
 }
@@ -266,10 +304,11 @@ export function validasiBiayaTerhadapKutipan(
  * (Aturan 2: AI hanya mengekstrak kutipan & satuan; kode murni yang mengalikan per-tamu dan persen pajak).
  */
 export function hitungUlangNominalSatuanDanPersen(
-  daftarBiaya: ButirBiayaTerbongkar[],
+  daftarDariAi: ButirBiayaTerbongkar[],
   jumlahTamu: number,
   isiAsli?: string,
 ): ButirBiayaTerbongkar[] {
+  const daftarBiaya = daftarDariAi.filter((item) => !hanyaCaraBayar(item));
   // AI kadang tidak mengembalikan butir apa pun walau vendor menulis harga
   if (daftarBiaya.length === 0 && isiAsli) {
     return ekstrakBiayaDeterministik(isiAsli, jumlahTamu).biaya;
@@ -289,6 +328,10 @@ export function hitungUlangNominalSatuanDanPersen(
     // AI bisa memberi Rp0 untuk gratis yang bersyarat. Biayanya masih mungkin ditagih, jadi ditanyakan.
     if (item.nilai === 0 && POLA_GRATIS.test(item.kutipan)) {
       return { ...item, nilai: null, perlu_ditanyakan: true };
+    }
+
+    if (POLA_PER_TAMU.test(item.kutipan) && hanyaUntukTamuBerlebih(item, kalimat)) {
+      return { ...item, jenis: JENIS_TAMU_TAMBAHAN, nilai: null, perlu_ditanyakan: true };
     }
 
     if (!adalahPerTamu && POLA_PER_TAMU.test(item.kutipan)) {
@@ -323,6 +366,10 @@ export function hitungUlangNominalSatuanDanPersen(
   // Tahap 2: Hitung ulang SEMUA komponen persentase (pajak / layanan / service) dari basis katering secara deterministik
   const adalahButirPajak = (item: ButirBiayaTerbongkar): boolean => {
     if (!/\d{1,2}\s*%/.test(item.kutipan)) return false;
+    // "Paket katering Rp190.000 per tamu, pajak 11%" sebagai kutipan katering tetap harga kateringnya
+    const jenisHargaPaket =
+      !POLA_PAJAK_LAYANAN.test(item.jenis) && adalahBiayaPokok(seragamkanNamaJenis(item.jenis));
+    if (jenisHargaPaket && adalahHargaPerTamu(item.kutipan)) return false;
     return (
       !adalahHargaPaketPerTamu(item.kutipan) &&
       (POLA_PAJAK_LAYANAN.test(item.jenis) || POLA_PAJAK_LAYANAN.test(item.kutipan))
@@ -407,6 +454,7 @@ function buangBiayaGanda(daftar: ButirBiayaTerbongkar[]): ButirBiayaTerbongkar[]
 
 /** Harga paket utama vendor. Jenis lain dihitung sebagai biaya tambahan di luar brosur. */
 const JENIS_BIAYA_POKOK = new Set([
+  'paket',
   'katering',
   'sewa_gedung',
   'paket_wo',
@@ -426,6 +474,11 @@ export function adalahBiayaPokok(jenis: string): boolean {
   return JENIS_BIAYA_POKOK.has(jenis.toLowerCase());
 }
 
+function seragamkanNamaJenis(jenis: string): string {
+  const jenisBerspasi = jenis.replace(/_/g, ' ').trim();
+  return POLA_NAMA_PAKET.test(jenisBerspasi) ? 'paket' : deteksiJenisBiaya(jenisBerspasi);
+}
+
 /**
  * LLM bebas menamai jenis biaya (mis. "Biaya katering per tamu" atau "Paket katering"),
  * padahal hitungan membedakan harga paket dan biaya tambahan dari nama jenisnya.
@@ -434,6 +487,7 @@ export function adalahBiayaPokok(jenis: string): boolean {
 export function seragamkanJenisBiaya(
   item: Pick<ButirBiayaTerbongkar, 'jenis' | 'kutipan'>,
 ): string {
+  if (item.jenis === JENIS_TAMU_TAMBAHAN) return item.jenis;
   if (POLA_PAJAK_LAYANAN.test(item.jenis) && adalahHargaPaketPerTamu(item.kutipan)) {
     return deteksiJenisBiaya(item.kutipan);
   }
@@ -441,10 +495,12 @@ export function seragamkanJenisBiaya(
   if (POLA_PAJAK_LAYANAN.test(item.jenis) && (adaPersen || /pajak/i.test(item.jenis))) {
     return 'layanan_pajak';
   }
-  const jenisBerspasi = item.jenis.replace(/_/g, ' ');
-  const dariJenis = deteksiJenisBiaya(jenisBerspasi);
-  if (dariJenis !== 'biaya_lain') return dariJenis;
+  const dariJenis = seragamkanNamaJenis(item.jenis);
+  const jenisSudahJelas = dariJenis !== 'biaya_lain' && dariJenis !== 'paket';
+  if (jenisSudahJelas) return dariJenis;
   const dariKutipan = deteksiJenisBiaya(item.kutipan);
+  // "Paket" dari AI dipersempit oleh kutipannya, mis. "Paket katering", tetapi tidak menjadi biaya tambahan
+  if (dariJenis === 'paket') return adalahBiayaPokok(dariKutipan) ? dariKutipan : 'paket';
   return dariKutipan !== 'biaya_lain' ? dariKutipan : item.jenis;
 }
 
@@ -585,6 +641,7 @@ function deteksiJenisBiaya(frasa: string): string {
   if (/dekorasi|pelaminan/.test(f)) return 'dekorasi';
   if (/dokumentasi|foto\s+dan\s+video|liputan/.test(f)) return 'dokumentasi';
   if (/rias|busana/.test(f)) return 'rias_pengantin';
+  if (/\b(?:total|harga)\s+paket\b|\bpaket\s+(?:lengkap|pernikahan|wedding|nikah|all\s*-?in)\b/.test(f)) return 'paket';
   return 'biaya_lain';
 }
 
@@ -643,7 +700,15 @@ export function ekstrakBiayaDeterministik(
 
     const daftarKlausa = subKlausa.length > 0 ? subKlausa : [kalimat];
 
-    for (const klausa of daftarKlausa) {
+    for (const klausaAsli of daftarKlausa) {
+      // DP dan pelunasan adalah bagian dari harga paket, bukan biaya baru
+      if (hanyaCaraBayar({ jenis: '', kutipan: klausaAsli })) continue;
+      const diawaliCaraBayar = POLA_CARA_BAYAR.test(klausaAsli);
+      const klausa = diawaliCaraBayar
+        ? klausaAsli.slice(klausaAsli.search(POLA_MENYEBUT_HARGA_PAKET))
+        : klausaAsli;
+      if (diawaliCaraBayar && hasil.some((b) => b.nilai === parseNominalDalamFrasa(klausa))) continue;
+
       // Abaikan klausa syarat porsi darurat agar tidak menimpa harga katering utama
       if (/porsi darurat|melebihi pesanan/i.test(klausa)) {
         continue;

@@ -98,5 +98,6 @@ npx supabase db push
 - Selalu jalankan `--dry-run` dulu dan baca daftar migrasinya.
 - **Urutan untuk `202612240003`: aktifkan backend barunya dulu, baru migrasinya.** Backend lama menulis dengan token pengguna, jadi akan gagal menyimpan setelah migrasi ini. Backend baru berjalan sebelum maupun sesudah migrasi, kecuali email asli yang baru aktif sesudahnya.
 - Karena itu, jangan mengembalikan (rollback) backend ke versi lama setelah migrasi ini tanpa memberi izin tulisnya lagi: `grant insert, update, delete on` tabel `rencana`, `pihak`, `profil_dana`, `rencana_kpr`, `skenario`, `persetujuan`, `pesan_vendor`, `penawaran`, `biaya` `to authenticated`. Itu juga membuka celahnya lagi.
+- **Urutan untuk `202612250001`: terapkan migrasinya dulu, baru aktifkan backend barunya.** Backend baru memanggil fungsi dari migrasi ini untuk menyimpan biaya dan skenario serta mengatur ulang rencana contoh. Backend lama tetap berjalan setelah migrasi ini.
 - Jangan pernah menjalankan `supabase db reset --linked`. Perintah itu menghapus data di proyek hosted.
 - Setelah push, periksa bahwa tabel dan kebijakannya ada lewat Table Editor atau query `select` saja.

@@ -40,8 +40,14 @@ import { gabungkanBacaan } from '../layanan/gabungan-balasan.js';
 import type { LayananSejalan } from '../layanan/inti.js';
 import type { SumberReferensiPasar } from '../layanan/pencarian-pasar.js';
 import type { BarisPenawaran, KonteksAkses } from '../layanan/penyimpanan.js';
-import { saringObjekSensitif, type RencanaLengkapInternal } from '../layanan/privasi.js';
+import {
+  denganBenturanPribadi,
+  pihakDenganBatasTerlihat,
+  saringObjekSensitif,
+  type RencanaLengkapInternal,
+} from '../layanan/privasi.js';
 import { PenyediaLlmGanda, type HasilEkstraksiLlm, type KlienLlmAbstrak } from './penyedia-llm.js';
+import { ATURAN_SYARAT_PIHAK, blokSyaratPihak } from './syarat-pihak.js';
 
 export type NamaSubAgen = 'penjaga_hunian' | 'mediator_pasangan' | 'auditor_vendor';
 
@@ -385,9 +391,10 @@ function ekstrakSyaratPihak(rencana: RencanaLengkapInternal): {
 function pastikanPesanBebasRahasia(
   teks: string,
   rencana: RencanaLengkapInternal,
+  penggunaId: string,
   fallback: string,
 ): string {
-  const angkaRahasia = rencana.pihak
+  const angkaRahasia = pihakDenganBatasTerlihat(rencana, penggunaId)
     .map((p) => p.masukan?.batas_rahasia)
     .filter((v): v is number => typeof v === 'number' && v > 0);
   const normal = teks.replace(/[.\s,]/g, '');
@@ -536,6 +543,17 @@ function bacaJumlahTamuDariPertanyaan(teks: string): number | undefined {
     teks.match(/\b(\d{2,4})\s*(?:orang\s+)?(?:tamu|undangan)\b/i) ??
     teks.match(new RegExp(`(?<!per\\s)\\btamu(?:nya)?(?:\\s+(?:kami|jadi|menjadi|naik|turun|ke))*\\s+(\\d{2,4})${bukanUang}`, 'i'));
   return cocok?.[1] === undefined ? undefined : Number(cocok[1]);
+}
+
+/** "Total biaya pestanya berapa?", bukan pertanyaan tentang selisih, harga satuan, atau penawaran vendor. */
+function menanyakanBesarTotalPesta(teks: string): boolean {
+  const menanyakanJumlah = /\b(?:berapa|brp|berapaan)\b/i.test(teks);
+  const tentangTotalPesta =
+    /\b(?:biaya|total|anggaran)\b[^.?!]{0,30}(?:pesta|nikah|resepsi)/i.test(teks) ||
+    /(?:tamu|pesta|resepsi)[^.?!]{0,40}\b(?:total\s+biaya|biayanya|totalnya|habis|abis)\b/i.test(teks);
+  const tentangHalLain =
+    /hemat|selisih|beda|banding|turun|naik|kurang|lebih|sisa|maksimal|per\s+(?:tamu|orang|pax)|vendor|penawaran|katering|gedung|dekor|cicil|kpr|rumah|bulan|\blama\b/i.test(teks);
+  return menanyakanJumlah && tentangTotalPesta && !tentangHalLain;
 }
 
 /** Pembuka seperti "Berdasarkan data sistem," tidak menambah informasi. Sumber sungguhan seperti "data BI" dibiarkan. */
@@ -1109,7 +1127,8 @@ ATURAN MUTLAK:
 2. Jangan pernah menyebut atau menebak nominal batas_rahasia.
 3. Tulis ringkasan tajam dalam 2-3 kalimat saja, tanpa daftar poin, dalam bahasa Indonesia sederhana yang menyoroti dampak ke rumah dan opsi kompromi terbaik, lalu ingatkan bahwa rencana menunggu persetujuan kedua calon. Jangan pakai Markdown atau emoji.
 4. ${ATURAN_ANGKA_SISTEM}
-5. ${ATURAN_GAYA}`,
+5. ${ATURAN_GAYA}
+6. ${ATURAN_SYARAT_PIHAK}`,
         promptPengguna: `rencana_id: ${rencanaId}
 kota_kab: ${rencana.kota_kab}
 target_tamu: ${targetTamu}
@@ -1121,8 +1140,8 @@ skema_hunian: ${kpr?.jenis ?? 'biasa'} (${kpr?.kondisi_rumah ?? 'baru_developer'
 gaji_gabungan: ${profil?.gaji_gabungan ?? 0}
 harga_rumah: ${kpr?.harga_rumah ?? 0}
 ${barisRumahResmi(rencana, targetTamu)}
-Syarat wajib (tanpa rahasia): ${dijagaWajib.join('; ')}
-Bisa ditawar: ${bisaDitawar.join('; ')}
+${blokSyaratPihak('Syarat wajib', dijagaWajib)}
+${blokSyaratPihak('Bisa ditawar', bisaDitawar)}
 Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenario pesta, cek benturan, dan cari titik kompromi optimal.'}`,
         alatDiizinkan: [
           'hitung_skenario',
@@ -1254,7 +1273,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
           status: 'selesai',
           ringkasan:
             hasilBenturan.benturan.length === 0
-              ? 'Tidak ada benturan antara keinginan wajib, batas pribadi, dan rencana hunian.'
+              ? 'Tidak ada benturan antara biaya pesta dan rencana hunian. Peringatan batas dana pribadi hanya tampil untuk pemiliknya.'
               : `Ditemukan ${hasilBenturan.benturan.length} benturan; kompromi disiapkan tanpa membocorkan batas pribadi siapa pun.`,
         },
       });
@@ -1301,7 +1320,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
           ringkasan:
             hasilBenturan.benturan.length > 0
               ? `Terdeteksi ${hasilBenturan.benturan.length} benturan anggaran/syarat. Solusi kompromi menjaga hal wajib setiap pihak tanpa pernah membuka nominal batas pribadi.`
-              : 'Seluruh syarat wajib dan batas pribadi selaras dengan rencana hunian.',
+              : 'Biaya pesta selaras dengan rencana hunian. Peringatan batas dana pribadi hanya tampil untuk pemiliknya.',
           dijaga_wajib: dijagaWajib.slice(0, 6),
           kompromi_ditawarkan: [
             ...bisaDitawar.slice(0, 4),
@@ -1347,7 +1366,10 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
         dewan_agen: dewanAgen,
         aksi_disarankan: aksiDisarankan,
         data: {
-          skenario: hasilSkenarioData?.skenario ?? rencanaTerkini?.skenario ?? [],
+          skenario:
+            hasilSkenarioData?.skenario ??
+            rencanaTerkini?.skenario.map((s) => denganBenturanPribadi(rencanaTerkini, akses.userId, s)) ??
+            [],
           benturan: hasilBenturan.benturan,
           solusi_kompromi: solusiKompromi,
           komparasi_skema_hunian: komparasiSkema,
@@ -1478,7 +1500,12 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
             modeCadangan: true,
           };
 
-      const isiPesanBersih = pastikanPesanBebasRahasia(drafAi.isi, rencana, isiFallback);
+      const isiPesanBersih = pastikanPesanBebasRahasia(
+        drafAi.isi,
+        rencana,
+        akses.userId,
+        isiFallback,
+      );
 
       const draf = await this.layanan.buatDrafPesan(akses, rencanaId, {
         vendor_id: vendorDipilih.id,
@@ -2088,15 +2115,16 @@ ATURAN MUTLAK:
 2. JANGAN PERNAH menyebut, menebak, atau membocorkan nominal \`batas_rahasia\`.
 3. Jawab dengan teks biasa yang pendek (maksimal 4–6 kalimat atau poin strip \`-\`) dalam bahasa Indonesia natural agar rapi dibaca di ponsel. JANGAN pakai judul Markdown (\`#\`), JANGAN pakai tabel (\`|---|\`), JANGAN pakai bold (\`**\`), dan JANGAN pakai emoji.
 4. ${ATURAN_ANGKA_SISTEM}
-5. ${ATURAN_GAYA}`,
+5. ${ATURAN_GAYA}
+6. ${ATURAN_SYARAT_PIHAK}`,
       promptPengguna: `Status rencana: ${rencana.status} (versi ${rencana.versi})
 Kota: ${rencana.kota_kab}, target tamu: ${rencana.target_tamu}, harga/tamu: ${rencana.harga_per_tamu}, kebutuhan lain: ${rencana.kebutuhan_lain}, batas tunggu: ${rencana.batas_tunggu_bulan} bulan.
 ${barisTotalPesta(rencana, rencana.target_tamu)}
 Profil dana: tabungan ${rencana.profil_dana?.tabungan ?? 0}, dana darurat ${rencana.profil_dana?.dana_darurat ?? 0}, setoran/bln ${rencana.profil_dana?.setoran_bulanan ?? 0}, gaji gabungan ${rencana.profil_dana?.gaji_gabungan ?? 0}, cicilan lain ${rencana.profil_dana?.cicilan_lain ?? 0}.
 Rencana hunian saat ini: skema=${rencana.rencana_kpr?.jenis ?? 'biasa'}, kondisi=${rencana.rencana_kpr?.kondisi_rumah ?? 'baru_developer'}, tipe=${rencana.rencana_kpr?.tipe_rumah ?? '45/72'}, harga=${rencana.rencana_kpr?.harga_rumah ?? 0}, biaya_awal=${rencana.rencana_kpr?.biaya_awal ?? 0}, renovasi=${rencana.rencana_kpr?.biaya_renovasi ?? 0}, DP=${rencana.rencana_kpr?.uang_muka_bp ?? 2000}bp, tenor=${rencana.rencana_kpr?.tenor_tahun ?? 20} tahun, bunga promo=${rencana.rencana_kpr?.bunga_promo_bp ?? 0}bp selama ${rencana.rencana_kpr?.lama_promo_tahun ?? 0} tahun, bunga lanjut=${rencana.rencana_kpr?.bunga_lanjut_bp ?? 0}bp.
 ${barisRumahResmi(rencana, rencana.target_tamu)}
-Syarat wajib (tanpa rahasia): ${dijagaWajib.join('; ')}
-Bisa ditawar: ${bisaDitawar.join('; ')}
+${blokSyaratPihak('Syarat wajib', dijagaWajib)}
+${blokSyaratPihak('Bisa ditawar', bisaDitawar)}
 Nada negosiasi preferensi: ${input.nada_negosiasi ?? 'sopan_tegas'}
 PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
       alatDiizinkan: alatKopilot,
@@ -2115,7 +2143,15 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
       menanyakanCicilan &&
       dataSimulasi.hitung_kpr === undefined &&
       ('tenor_tahun' in argumenKpr || 'uang_muka_bp' in argumenKpr);
-    const jawabanAi = aiBelumMenghitung ? '' : loop.ringkasan;
+    const totalPestaDitanya = hitungBiayaPesta({
+      jumlahTamu: jumlahTamuDitanya,
+      hargaPerTamu: rencana.harga_per_tamu,
+      kebutuhanLain: rencana.kebutuhan_lain,
+    });
+    // Angka lain di data, misalnya kebutuhan lain, bisa disebut AI sebagai totalnya
+    const aiSalahSebutTotal =
+      menanyakanBesarTotalPesta(teksTanya) && !nominalDalamTeks(loop.ringkasan).has(totalPestaDitanya);
+    const jawabanAi = aiBelumMenghitung || aiSalahSebutTotal ? '' : loop.ringkasan;
     const perluHitungKpr =
       jawabanAi === '' &&
       rencana.profil_dana !== null &&
@@ -2403,17 +2439,13 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
 
     // Susun jawaban fallback deterministik apabila LLM offline
     const bagianFallback: string[] = [];
-    const menanyakanTotalPesta = /(biaya|total|harga|anggaran)[^.?!]{0,30}(pesta|nikah|tamu|resepsi)/i.test(teksTanya);
+    const menanyakanTotalPesta =
+      menanyakanBesarTotalPesta(teksTanya) ||
+      /(biaya|total|harga|anggaran)[^.?!]{0,30}(pesta|nikah|tamu|resepsi)/i.test(teksTanya);
     const sudahTerjawab = menanyakanCicilan || menanyakanTotalPesta;
     const mencariRumah = /(cari|second|bekas|indent|siap huni|tipe|ukuran|katalog|pilihan|opsi|\d{2}\/\d{2,3})/i.test(teksTanya);
     const membandingkanCaraBeli = /(cash|tunai|banding|skema|subsidi|lebih baik|riba|tanpa kpr|non kpr)/i.test(teksTanya);
-    const kalimatTotalPesta = `Total biaya pesta ${jumlahTamuDitanya} tamu: ${formatRupiah(
-      hitungBiayaPesta({
-        jumlahTamu: jumlahTamuDitanya,
-        hargaPerTamu: rencana.harga_per_tamu,
-        kebutuhanLain: rencana.kebutuhan_lain,
-      }),
-    )}.`;
+    const kalimatTotalPesta = `Total biaya pesta ${jumlahTamuDitanya} tamu: ${formatRupiah(totalPestaDitanya)}.`;
     if (menanyakanTotalPesta) bagianFallback.push(kalimatTotalPesta);
     const kprData = dataSimulasi.hitung_kpr as
       | (HasilHitungKpr & { dasar_hitung: { pinjaman: number; tenor_tahun: number } })

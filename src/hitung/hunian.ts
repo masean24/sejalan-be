@@ -768,6 +768,7 @@ export function hitungSkorTransparansiVendor(params: {
   vendorPenuh: boolean;
 }): HasilSkorTransparansiVendor {
   const JENIS_UTAMA = new Set([
+    'paket',
     'katering',
     'sewa_gedung',
     'paket_wo',

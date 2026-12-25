@@ -81,7 +81,10 @@ import {
 } from './aturan-akses.js';
 import { pilihanSamaDisetujui } from './persetujuan.js';
 import {
-  cariBenturanTanpaBocorkanRahasia,
+  cariBenturanBersama,
+  cariBenturanPribadi,
+  denganBenturanPribadi,
+  pihakDenganBatasTerlihat,
   saringObjekSensitif,
   tampilanUntuk,
   type RencanaLengkapInternal,
@@ -470,9 +473,7 @@ export class LayananSejalan {
       });
 
       const dampakKausal = hitungDampakTambahanBiaya(hasilBrosur, hasilAkhir);
-      const benturan = cariBenturanTanpaBocorkanRahasia({
-        pihak: rencana.pihak,
-        biayaPesta: biayaSebenarnya,
+      const benturan = cariBenturanBersama({
         sanggupDibayar: hasilAkhir.sanggupDibayar,
         bulanMenunggu: hasilAkhir.bulanMenunggu,
         batasTungguBulan: rencana.batas_tunggu_bulan,
@@ -539,7 +540,7 @@ export class LayananSejalan {
       versi: rencana.versi,
       target_tamu: rencana.target_tamu,
       kpr: hasilKpr,
-      skenario: tersimpan,
+      skenario: tersimpan.map((s) => denganBenturanPribadi(rencana, akses.userId, s)),
     };
   }
 
@@ -1106,16 +1107,24 @@ export class LayananSejalan {
       batasTungguBulan: rencana.batas_tunggu_bulan,
     });
 
-    const benturan = cariBenturanTanpaBocorkanRahasia({
-      pihak: rencana.pihak,
-      biayaPesta,
+    const benturanBersama = cariBenturanBersama({
       sanggupDibayar: hasilHunian.hasilPesta.sanggupDibayar,
       bulanMenunggu: hasilHunian.hasilPesta.bulanMenunggu,
       batasTungguBulan: rencana.batas_tunggu_bulan,
       lewatBatasRasioKpr: hasilHunian.lewatBatasRasio,
     });
 
-    return { rencana_id: rencanaId, biaya_acuan: biayaPesta, benturan };
+    // Hasil alat ini tercatat di riwayat agen yang dibaca kedua calon. Jadi pada rencana dua perangkat,
+    // batas pribadi tidak ikut diperiksa di sini.
+    const benturanPribadi = adalahRencanaNyata(rencana)
+      ? []
+      : cariBenturanPribadi(rencana, akses.userId, biayaPesta);
+
+    return {
+      rencana_id: rencanaId,
+      biaya_acuan: biayaPesta,
+      benturan: [...benturanBersama, ...benturanPribadi],
+    };
   }
 
   async cekSubsidi(params: {
@@ -1228,8 +1237,9 @@ export class LayananSejalan {
     const rencana = await this.pastikanBelumTerkunci(akses, rencanaId);
 
     // Pastikan pesan vendor tidak membocorkan batas rahasia, tabungan, atau gaji (02-SKEMA-DATA.md)
+    // Hanya batas milik pengirim yang dicocokkan. Penolakan karena batas pasangan justru membocorkan angkanya.
     const angkaSensitif = [
-      ...rencana.pihak
+      ...pihakDenganBatasTerlihat(rencana, akses.userId)
         .map((p) => p.masukan?.batas_rahasia)
         .filter((v): v is number => typeof v === 'number' && v > 0),
       rencana.profil_dana?.tabungan,

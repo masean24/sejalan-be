@@ -15,6 +15,7 @@ import {
   vendorMenyatakanPenuh,
   type ButirBiayaTerbongkar,
 } from '../layanan/ekstraktor-biaya.js';
+import { ATURAN_SYARAT_PIHAK, blokSyaratPihak } from './syarat-pihak.js';
 
 export interface HasilEkstraksiLlm {
   biaya: ButirBiayaTerbongkar[];
@@ -104,7 +105,9 @@ ATURAN MUTLAK:
 4. Jika suatu biaya disebut tanpa angka nominal (misal "menyesuaikan"), isi "nilai": null dan "perlu_ditanyakan": true.
 5. Semua angka "nilai" berupa bilangan bulat rupiah (integer), tanpa desimal.
 6. "vendor_penuh" hanya true jika vendor menulis bahwa tanggal atau jadwalnya sudah terisi. Jika vendor memberi harga atau tidak membahas jadwal, isi false.
-7. Kembalikan HANYA JSON valid: { "vendor_penuh": boolean, "daftar_biaya": [{ "jenis": string, "nilai": number | null, "kutipan": string, "perlu_ditanyakan": boolean }] }.`;
+7. DP, uang muka, tanda jadi, pelunasan, dan termin adalah cara membayar, bukan biaya. JANGAN jadikan butir biaya.
+8. Biaya yang baru berlaku bila tamu melebihi pesanan (misal "porsi darurat") diisi "nilai": null dan "perlu_ditanyakan": true.
+9. Kembalikan HANYA JSON valid: { "vendor_penuh": boolean, "daftar_biaya": [{ "jenis": string, "nilai": number | null, "kutipan": string, "perlu_ditanyakan": boolean }] }.`;
 
 function ambilJsonDariTeks(mentah: string): unknown {
   const cocok = mentah.match(/\{[\s\S]*\}/);
@@ -339,11 +342,12 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
 ATURAN MUTLAK:
 1. WAJIB tanyakan rincian biaya tambahan tertulis (pajak, jasa layanan, listrik/genset, lembur, charge vendor luar).
 2. JANGAN PERNAH menyebut nominal anggaran/tabungan/batas dana pasangan!
-3. Kembalikan HANYA teks pesannya saja tanpa pembuka seperti "Berikut pesannya".`;
+3. Kembalikan HANYA teks pesannya saja tanpa pembuka seperti "Berikut pesannya".
+4. ${ATURAN_SYARAT_PIHAK}`;
 
     const promptPengguna = `Vendor: ${konteks.vendorNama} (${konteks.kategori}, ${konteks.kotaKab})
 Perkiraan tamu: ${konteks.jumlahTamu} tamu
-Hal wajib yang ingin dijaga pasangan/keluarga: ${konteks.syaratWajib.join('; ') || 'tidak ada catatan khusus'}`;
+${blokSyaratPihak('Hal wajib yang ingin dijaga pasangan/keluarga', konteks.syaratWajib)}`;
 
     try {
       const teks = (await this.pengujiAgnes(promptSistem, promptPengguna, 10_000)).trim();

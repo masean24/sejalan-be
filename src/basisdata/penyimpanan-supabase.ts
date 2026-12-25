@@ -62,6 +62,30 @@ function petakanGalatPostgres(pesan: string): GalatAplikasi {
   );
 }
 
+/** Galat baca tidak boleh dianggap "datanya kosong", karena peringatan dan angka ikut hilang tanpa tanda. */
+function pastikanTerbaca(...daftarHasil: Array<{ error: { message: string } | null }>): void {
+  const galatBaca = daftarHasil.find((hasil) => hasil.error)?.error;
+  if (galatBaca) throw petakanGalatPostgres(galatBaca.message);
+}
+
+function kolomRencanaKpr(kpr: NonNullable<RencanaLengkapInternal['rencana_kpr']>) {
+  return {
+    jenis: kpr.jenis,
+    kondisi_rumah: kpr.kondisi_rumah ?? 'baru_developer',
+    tipe_rumah: kpr.tipe_rumah ?? '45/72',
+    harga_rumah: kpr.harga_rumah,
+    biaya_awal: kpr.biaya_awal,
+    biaya_renovasi: kpr.biaya_renovasi ?? 0,
+    uang_muka_bp: kpr.uang_muka_bp,
+    tenor_tahun: kpr.tenor_tahun,
+    tenor_bulan: kpr.tenor_bulan ?? null,
+    bunga_promo_bp: kpr.bunga_promo_bp,
+    lama_promo_tahun: kpr.lama_promo_tahun,
+    bunga_lanjut_bp: kpr.bunga_lanjut_bp,
+    batas_rasio_bp: kpr.batas_rasio_bp,
+  };
+}
+
 const MAKS_PERCOBAAN_KUOTA = 12;
 
 /**
@@ -315,6 +339,8 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       klien.from('pesan_vendor').select('*').eq('rencana_id', rencanaId).order('dibuat'),
     ]);
 
+    pastikanTerbaca(pihakRes, profilRes, kprRes, skenarioRes, persetujuanRes, pesanRes);
+
     const pihakRows = (pihakRes.data ?? []) as Array<Record<string, unknown>>;
     const pihakIds = pihakRows.map((p) => p.id as string);
 
@@ -325,12 +351,13 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       { wajib: string[]; bisa_ditawar: string[]; batas_rahasia: number | null }
     >();
     if (pihakIds.length > 0) {
-      const { data: masukanRows } = await admin
+      const masukanRes = await admin
         .from('masukan')
         .select('pihak_id, wajib, bisa_ditawar, batas_rahasia')
         .in('pihak_id', pihakIds);
+      pastikanTerbaca(masukanRes);
 
-      for (const m of (masukanRows ?? []) as Array<Record<string, unknown>>) {
+      for (const m of (masukanRes.data ?? []) as Array<Record<string, unknown>>) {
         masukanMap.set(m.pihak_id as string, {
           wajib: (m.wajib as string[]) ?? [],
           bisa_ditawar: (m.bisa_ditawar as string[]) ?? [],
@@ -508,19 +535,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
   ): Promise<void> {
     const muatanLengkap = {
       rencana_id: rencanaId,
-      jenis: kpr.jenis,
-      kondisi_rumah: kpr.kondisi_rumah ?? 'baru_developer',
-      tipe_rumah: kpr.tipe_rumah ?? '45/72',
-      harga_rumah: kpr.harga_rumah,
-      biaya_awal: kpr.biaya_awal,
-      biaya_renovasi: kpr.biaya_renovasi ?? 0,
-      uang_muka_bp: kpr.uang_muka_bp,
-      tenor_tahun: kpr.tenor_tahun,
-      tenor_bulan: kpr.tenor_bulan ?? null,
-      bunga_promo_bp: kpr.bunga_promo_bp,
-      lama_promo_tahun: kpr.lama_promo_tahun,
-      bunga_lanjut_bp: kpr.bunga_lanjut_bp,
-      batas_rasio_bp: kpr.batas_rasio_bp,
+      ...kolomRencanaKpr(kpr),
       ...(mode === 'upsert' ? { diubah: new Date().toISOString() } : {}),
     };
 
@@ -586,12 +601,13 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     const klien = this.klienUntuk(akses);
     const admin = buatKlienAdmin();
 
-    const { data: pihak } = await klien
+    const { data: pihak, error: errPihak } = await klien
       .from('pihak')
       .select('id')
       .eq('id', masukan.pihak_id)
       .eq('rencana_id', rencanaId)
       .maybeSingle();
+    if (errPihak) throw petakanGalatPostgres(errPihak.message);
 
     if (!pihak) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pihak tidak ditemukan pada rencana ini.', 404);
@@ -622,26 +638,14 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     versi: number,
     daftar: Array<Omit<BarisSkenario, 'id' | 'rencana_id' | 'versi'>>,
   ): Promise<BarisSkenario[]> {
-    const klien = await this.klienTulis(akses, rencanaId);
-    await klien
-      .from('skenario')
-      .delete()
-      .eq('rencana_id', rencanaId)
-      .eq('versi', versi);
-
-    const { data, error } = await klien
-      .from('skenario')
-      .insert(
-        daftar.map((item) => ({
-          rencana_id: rencanaId,
-          versi,
-          ...item,
-        })),
-      )
-      .select('*');
-
+    const { data, error } = await buatKlienAdmin().rpc('ganti_skenario', {
+      p_rencana_id: rencanaId,
+      p_versi: versi,
+      p_pemilik: akses.userId,
+      p_daftar: daftar,
+    });
     if (error) throw petakanGalatPostgres(error.message);
-    return (data ?? []).map((row) => ({
+    return ((data ?? []) as Array<Record<string, unknown>>).map((row) => ({
       id: row.id as string,
       rencana_id: row.rencana_id as string,
       versi: Number(row.versi),
@@ -974,22 +978,13 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     if (!penawaran) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Penawaran tidak ditemukan.', 404);
     }
-    const klien = await this.klienTulis(akses, penawaran.rencana_id);
-    await klien.from('biaya').delete().eq('penawaran_id', penawaranId);
-    const { data, error } = await klien
-      .from('biaya')
-      .insert(
-        daftar.map((b) => ({
-          penawaran_id: penawaranId,
-          jenis: b.jenis,
-          nilai: b.nilai,
-          kutipan: b.kutipan,
-          perlu_ditanyakan: b.perlu_ditanyakan,
-        })),
-      )
-      .select('*');
+    const { data, error } = await buatKlienAdmin().rpc('ganti_biaya', {
+      p_penawaran_id: penawaranId,
+      p_pemilik: akses.userId,
+      p_daftar: daftar,
+    });
     if (error) throw petakanGalatPostgres(error.message);
-    return (data ?? []).map((b) => ({
+    return ((data ?? []) as Array<Record<string, unknown>>).map((b) => ({
       id: b.id as string,
       jenis: b.jenis as string,
       nilai: b.nilai === null ? null : Number(b.nilai),
@@ -1087,48 +1082,22 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     rencanaId: string,
     dataDemo: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
   ): Promise<RencanaLengkapInternal> {
-    await this.pastikanPemilik(akses, rencanaId);
-    const admin = buatKlienAdmin();
-
-    // Hapus rencana lama (cascade bersih) lalu buat ulang dengan ID yang sama agar URL FE tidak putus
-    await admin.from('rencana').delete().eq('id', rencanaId).eq('pemilik', akses.userId);
-
-    const { error: errInsert } = await admin.from('rencana').insert({
-      id: rencanaId,
-      pemilik: akses.userId,
-      status: 'DRAF',
-      versi: 1,
-      kota_kab: dataDemo.kota_kab,
-      batas_tunggu_bulan: dataDemo.batas_tunggu_bulan,
-      target_tamu: dataDemo.target_tamu ?? 300,
-      harga_per_tamu: dataDemo.harga_per_tamu ?? 200_000,
-      kebutuhan_lain: dataDemo.kebutuhan_lain ?? 60_000_000,
-      jumlah_susun_ulang: 0,
+    // Hapus dan isi ulang berjalan dalam satu transaksi, jadi rencana lama tetap utuh bila gagal di tengah
+    const { error } = await buatKlienAdmin().rpc('atur_ulang_rencana_contoh', {
+      p_rencana_id: rencanaId,
+      p_pemilik: akses.userId,
+      p_data: {
+        kota_kab: dataDemo.kota_kab,
+        batas_tunggu_bulan: dataDemo.batas_tunggu_bulan,
+        target_tamu: dataDemo.target_tamu ?? 300,
+        harga_per_tamu: dataDemo.harga_per_tamu ?? 200_000,
+        kebutuhan_lain: dataDemo.kebutuhan_lain ?? 60_000_000,
+        pihak: dataDemo.pihak,
+        profil_dana: dataDemo.profil_dana ?? null,
+        rencana_kpr: dataDemo.rencana_kpr ? kolomRencanaKpr(dataDemo.rencana_kpr) : null,
+      },
     });
-    if (errInsert) throw petakanGalatPostgres(errInsert.message);
-
-    for (const p of dataDemo.pihak) {
-      const { data: ph, error: errPh } = await admin
-        .from('pihak')
-        .insert({ rencana_id: rencanaId, peran: p.peran, nama: p.nama })
-        .select('id')
-        .single();
-      if (errPh || !ph) throw petakanGalatPostgres(errPh?.message ?? 'Gagal reset pihak.');
-      if (p.masukan) {
-        await admin.from('masukan').insert({
-          pihak_id: ph.id,
-          wajib: p.masukan.wajib,
-          bisa_ditawar: p.masukan.bisa_ditawar,
-          batas_rahasia: p.masukan.batas_rahasia,
-        });
-      }
-    }
-    if (dataDemo.profil_dana) {
-      await admin.from('profil_dana').insert({ rencana_id: rencanaId, ...dataDemo.profil_dana });
-    }
-    if (dataDemo.rencana_kpr) {
-      await this.sisipkanAtauPerbaruiRencanaKpr(admin, rencanaId, dataDemo.rencana_kpr, 'insert');
-    }
+    if (error) throw petakanGalatPostgres(error.message);
 
     const hasil = await this.ambilRencanaLengkap(akses, rencanaId);
     if (!hasil) throw new GalatAplikasi('KESALAHAN_SERVER', 'Gagal memuat ulang demo.', 500);
@@ -1189,12 +1158,13 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
   ): Promise<{ terpakai: number; batas: number }> {
     const admin = buatKlienAdmin();
     const hariIni = new Date().toISOString().slice(0, 10);
-    const { data: ada } = await admin
+    const { data: ada, error } = await admin
       .from('pemakaian')
       .select('*')
       .eq('pemilik', pemilik)
       .eq('tanggal', hariIni)
       .maybeSingle();
+    if (error) throw petakanGalatPostgres(error.message);
 
     const saatIni = ada ? Number(ada[jenis] ?? 0) : 0;
     if (saatIni >= batasMaksimal) {
@@ -1531,11 +1501,12 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       if (error.message.includes('vendor_portal')) return true;
       throw petakanGalatPostgres(error.message);
     }
-    const { data } = await admin
+    const { data, error: errBaca } = await admin
       .from('rencana')
       .select('vendor_portal')
       .eq('id', rencanaId)
       .maybeSingle();
+    if (errBaca) throw petakanGalatPostgres(errBaca.message);
     const vendorTerikat = (data?.vendor_portal as string | null | undefined) ?? null;
     return vendorTerikat === null || namaVendorSama(vendorTerikat, vendorNama);
   }
@@ -1574,6 +1545,8 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
         .or('status.eq.terkirim,arah.eq.masuk')
         .order('dibuat', { ascending: true }),
     ]);
+
+    pastikanTerbaca(pihakRes, pesanRes);
 
     const daftarPihak = (pihakRes.data ?? []) as Array<{ peran: string; nama: string }>;
     const a = daftarPihak.find((p) => p.peran === 'calon_a')?.nama ?? 'Pasangan A';
@@ -1698,11 +1671,12 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
 
   async cariRencanaIdDariPrefix(prefix: string): Promise<string | null> {
     const admin = buatKlienAdmin();
-    const { data } = await admin
+    const { data, error } = await admin
       .from('rencana')
       .select('id')
       .order('dibuat', { ascending: false })
       .limit(100);
+    if (error) throw petakanGalatPostgres(error.message);
     const norm = prefix.toLowerCase();
     const cocok = (data ?? []).find((r) => String(r.id).toLowerCase().startsWith(norm));
     return cocok ? (cocok.id as string) : null;
