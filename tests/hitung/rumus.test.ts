@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bagiBulatKeAtas,
+  hitungBatasAnggaranPesta,
   hitungBiayaPesta,
   hitungDampakTambahanBiaya,
   hitungPersenBasisPoin,
@@ -447,5 +448,62 @@ describe('4 variasi KPR subsidi (Kasus 28-31)', () => {
       { ...ATURAN_FLPP_JABODETABEK_MENIKAH, status: 'perlu_dicek' },
     );
     expect(hasil.hasil).toBe('perlu_dicek');
+  });
+});
+
+describe('biayaGedung dan hitungBatasAnggaranPesta', () => {
+  it('hitungBiayaPesta menyertakan biayaGedung dan default 0 bila tidak diisi', () => {
+    expect(
+      hitungBiayaPesta({
+        jumlahTamu: 300,
+        hargaPerTamu: 200_000,
+        biayaGedung: 25_000_000,
+        kebutuhanLain: 35_000_000,
+      }),
+    ).toBe(120_000_000);
+    expect(
+      hitungBiayaPesta({
+        jumlahTamu: 300,
+        hargaPerTamu: 200_000,
+        kebutuhanLain: 60_000_000,
+      }),
+    ).toBe(120_000_000);
+  });
+
+  it('hitungBatasAnggaranPesta: kasus H1 menghasilkan tepat Rp120.000.000', () => {
+    const hasil = hitungBatasAnggaranPesta({
+      tabungan: DASAR_DEMO.tabungan,
+      danaDarurat: DASAR_DEMO.danaDarurat,
+      setoranBulanan: DASAR_DEMO.setoranBulanan,
+      hargaRumah: DASAR_DEMO.hargaRumah,
+      uangMukaBp: DASAR_DEMO.uangMukaBp,
+      biayaAwal: DASAR_DEMO.biayaAwal,
+      batasTungguBulan: DASAR_DEMO.batasTungguBulan,
+    });
+    expect(hasil).toEqual({
+      danaBolehDipakai: 150_000_000,
+      batasSesuaiTunggu: 120_000_000,
+      batasAnggaranPesta: 120_000_000,
+    });
+  });
+
+  it('hitungBatasAnggaranPesta: tabungan di bawah dana darurat menghasilkan 0', () => {
+    const hasil = hitungBatasAnggaranPesta({
+      ...DASAR_DEMO,
+      tabungan: 20_000_000,
+    });
+    expect(hasil.danaBolehDipakai).toBe(0);
+    expect(hasil.batasAnggaranPesta).toBe(0);
+  });
+
+  it('hitungBatasAnggaranPesta: bila dana awal sudah tercukupi, dibatasi danaBolehDipakai', () => {
+    const hasil = hitungBatasAnggaranPesta({
+      ...DASAR_DEMO,
+      setoranBulanan: 15_000_000,
+      batasTungguBulan: 24,
+    });
+    expect(hasil.danaBolehDipakai).toBe(150_000_000);
+    expect(hasil.batasSesuaiTunggu).toBeGreaterThan(hasil.danaBolehDipakai);
+    expect(hasil.batasAnggaranPesta).toBe(150_000_000);
   });
 });

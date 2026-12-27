@@ -141,6 +141,7 @@ export interface AntarmukaPenyimpanan {
       batas_tunggu_bulan: number;
       target_tamu?: number;
       harga_per_tamu?: number;
+      biaya_gedung?: number;
       kebutuhan_lain?: number;
       pihak: Array<{
         peran: PeranPihak;
@@ -182,6 +183,7 @@ export interface AntarmukaPenyimpanan {
     pengaturan: {
       target_tamu: number;
       harga_per_tamu: number;
+      biaya_gedung?: number;
       kebutuhan_lain: number;
       kota_kab?: string;
       batas_tunggu_bulan?: number;

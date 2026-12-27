@@ -470,6 +470,7 @@ export type Database = {
       rencana: {
         Row: {
           batas_tunggu_bulan: number
+          biaya_gedung: number
           dibuat: string
           diubah: string
           harga_per_tamu: number
@@ -487,6 +488,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           batas_tunggu_bulan?: number
+          biaya_gedung?: number
           dibuat?: string
           diubah?: string
           harga_per_tamu?: number
@@ -503,6 +505,7 @@ export type Database = {
         }
         Update: {
           batas_tunggu_bulan?: number
+          biaya_gedung?: number
           dibuat?: string
           diubah?: string
           harga_per_tamu?: number

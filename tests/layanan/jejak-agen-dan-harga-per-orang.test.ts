@@ -60,6 +60,7 @@ async function jalankanSampaiBiayaDiperiksa(
     batas_tunggu_bulan: batasTungguBulan,
     target_tamu: 300,
     harga_per_tamu: 200_000,
+    biaya_gedung: 0,
     kebutuhan_lain: 60_000_000,
   });
   await layanan.simpanProfilDana(akses, r.id, {

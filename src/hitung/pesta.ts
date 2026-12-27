@@ -3,8 +3,25 @@ import { formatRupiah } from '../kontrak/umum.js';
 export interface MasukanBiayaPesta {
   jumlahTamu: number;
   hargaPerTamu: number;
+  biayaGedung?: number;
   kebutuhanLain: number;
   biayaTambahan?: number;
+}
+
+export interface MasukanBatasAnggaranPesta {
+  tabungan: number;
+  danaDarurat: number;
+  setoranBulanan: number;
+  hargaRumah: number;
+  uangMukaBp: number;
+  biayaAwal: number;
+  batasTungguBulan: number;
+}
+
+export interface HasilBatasAnggaranPesta {
+  danaBolehDipakai: number;
+  batasSesuaiTunggu: number;
+  batasAnggaranPesta: number;
 }
 
 export interface MasukanHitungPesta {
@@ -71,13 +88,45 @@ export function bagiBulatKeAtas(pembilang: number, penyebut: number): number {
 }
 
 export function hitungBiayaPesta(masukan: MasukanBiayaPesta): number {
+  const biayaGedung = masukan.biayaGedung ?? 0;
   const biayaTambahan = masukan.biayaTambahan ?? 0;
   pastikanBilanganBulatTakNegatif(masukan.jumlahTamu, 'jumlahTamu');
   pastikanBilanganBulatTakNegatif(masukan.hargaPerTamu, 'hargaPerTamu');
+  pastikanBilanganBulatTakNegatif(biayaGedung, 'biayaGedung');
   pastikanBilanganBulatTakNegatif(masukan.kebutuhanLain, 'kebutuhanLain');
   pastikanBilanganBulatTakNegatif(biayaTambahan, 'biayaTambahan');
 
-  return masukan.jumlahTamu * masukan.hargaPerTamu + masukan.kebutuhanLain + biayaTambahan;
+  return (
+    masukan.jumlahTamu * masukan.hargaPerTamu +
+    biayaGedung +
+    masukan.kebutuhanLain +
+    biayaTambahan
+  );
+}
+
+/**
+ * Menghitung batas maksimal anggaran pesta yang tidak mengganggu dana darurat
+ * sekaligus tidak melewati batas bulan menunggu dana awal rumah.
+ */
+export function hitungBatasAnggaranPesta(
+  masukan: MasukanBatasAnggaranPesta,
+): HasilBatasAnggaranPesta {
+  pastikanBilanganBulatTakNegatif(masukan.tabungan, 'tabungan');
+  pastikanBilanganBulatTakNegatif(masukan.danaDarurat, 'danaDarurat');
+  pastikanBilanganBulatTakNegatif(masukan.setoranBulanan, 'setoranBulanan');
+  pastikanBilanganBulatTakNegatif(masukan.hargaRumah, 'hargaRumah');
+  pastikanBilanganBulatTakNegatif(masukan.uangMukaBp, 'uangMukaBp');
+  pastikanBilanganBulatTakNegatif(masukan.biayaAwal, 'biayaAwal');
+  pastikanBilanganBulatTakNegatif(masukan.batasTungguBulan, 'batasTungguBulan');
+
+  const danaBolehDipakai = Math.max(0, masukan.tabungan - masukan.danaDarurat);
+  const uangMuka = hitungPersenBasisPoin(masukan.hargaRumah, masukan.uangMukaBp);
+  const danaAwalKpr = uangMuka + masukan.biayaAwal;
+  const kapasitasTabung = masukan.setoranBulanan * masukan.batasTungguBulan;
+  const batasSesuaiTunggu = Math.max(0, danaBolehDipakai + kapasitasTabung - danaAwalKpr);
+  const batasAnggaranPesta = Math.min(danaBolehDipakai, batasSesuaiTunggu);
+
+  return { danaBolehDipakai, batasSesuaiTunggu, batasAnggaranPesta };
 }
 
 /**

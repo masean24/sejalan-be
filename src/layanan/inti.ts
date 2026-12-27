@@ -13,6 +13,7 @@ import {
 } from '../hitung/hunian.js';
 import { hitungKpr } from '../hitung/kpr.js';
 import {
+  hitungBatasAnggaranPesta,
   hitungBiayaPesta,
   hitungDampakTambahanBiaya,
   hitungPersenBasisPoin,
@@ -167,7 +168,8 @@ export function dataContohDemoPrd(): Parameters<AntarmukaPenyimpanan['buatRencan
     batas_tunggu_bulan: 20,
     target_tamu: 300,
     harga_per_tamu: 200_000,
-    kebutuhan_lain: 60_000_000,
+    biaya_gedung: 25_000_000,
+    kebutuhan_lain: 35_000_000,
     pihak: [
       {
         peran: 'calon_a',
@@ -282,6 +284,7 @@ export class LayananSejalan {
           batas_tunggu_bulan: input.batas_tunggu_bulan,
           target_tamu: input.target_tamu,
           harga_per_tamu: input.harga_per_tamu,
+          biaya_gedung: input.biaya_gedung ?? 0,
           kebutuhan_lain: input.kebutuhan_lain,
           pihak: [
             { peran: 'calon_a' as const, nama: input.nama_calon_a },
@@ -398,6 +401,7 @@ export class LayananSejalan {
     }
 
     const hargaPerTamu = input.harga_per_tamu ?? rencana.harga_per_tamu;
+    const biayaGedung = input.biaya_gedung ?? rencana.biaya_gedung ?? 0;
     const kebutuhanLain = input.kebutuhan_lain ?? rencana.kebutuhan_lain;
     const pilihanTamu = buatPilihanTamuDinamis(
       rencana.target_tamu,
@@ -464,6 +468,7 @@ export class LayananSejalan {
       const biayaBrosur = hitungBiayaPesta({
         jumlahTamu,
         hargaPerTamu,
+        biayaGedung,
         kebutuhanLain,
         biayaTambahan: 0,
       });
@@ -483,6 +488,7 @@ export class LayananSejalan {
       const biayaSebenarnya = hitungBiayaPesta({
         jumlahTamu,
         hargaPerTamu,
+        biayaGedung,
         kebutuhanLain,
         biayaTambahan: tambahanAktual,
       });
@@ -541,6 +547,7 @@ export class LayananSejalan {
         alasan,
         detail_hitung: {
           biaya_brosur: biayaBrosur,
+          biaya_gedung: biayaGedung,
           biaya_tambahan: tambahanAktual,
           pajak_katering: pajakKatering,
           biaya_tetap_tambahan: pakaiRincianTerstruktur ? input.biaya_tetap_tambahan : 0,
@@ -608,6 +615,7 @@ export class LayananSejalan {
       hitungBiayaPesta({
         jumlahTamu: rencana.target_tamu,
         hargaPerTamu: rencana.harga_per_tamu,
+        biayaGedung: rencana.biaya_gedung ?? 0,
         kebutuhanLain: rencana.kebutuhan_lain,
       });
 
@@ -703,6 +711,7 @@ export class LayananSejalan {
             biaya_pesta: hitungBiayaPesta({
               jumlahTamu: rencana.target_tamu,
               hargaPerTamu: rencana.harga_per_tamu,
+              biayaGedung: rencana.biaya_gedung ?? 0,
               kebutuhanLain: rencana.kebutuhan_lain,
             }),
           },
@@ -848,6 +857,7 @@ export class LayananSejalan {
       hitungBiayaPesta({
         jumlahTamu: rencana.target_tamu,
         hargaPerTamu: rencana.harga_per_tamu,
+        biayaGedung: rencana.biaya_gedung ?? 0,
         kebutuhanLain: rencana.kebutuhan_lain,
       });
 
@@ -943,7 +953,7 @@ export class LayananSejalan {
       batasRasioBp: kpr.batas_rasio_bp,
       targetTamuSaatIni: opsi.target_tamu ?? rencana.target_tamu,
       hargaPerTamu: opsi.harga_per_tamu ?? rencana.harga_per_tamu,
-      kebutuhanLain: rencana.kebutuhan_lain,
+      kebutuhanLain: (rencana.biaya_gedung ?? 0) + rencana.kebutuhan_lain,
       persenPajakBp: opsi.persen_pajak_bp ?? 0,
       biayaTetapTambahan: opsi.biaya_tetap_tambahan ?? 0,
       biayaLembur: opsi.biaya_lembur ?? 0,
@@ -1057,6 +1067,7 @@ export class LayananSejalan {
       versi: bersih.versi,
       kota_kab: bersih.kota_kab,
       target_tamu: bersih.target_tamu,
+      biaya_gedung: bersih.biaya_gedung,
       batas_tunggu_bulan: bersih.batas_tunggu_bulan,
       pihak: bersih.pihak,
       skenario: bersih.skenario,
@@ -1107,6 +1118,7 @@ export class LayananSejalan {
     const biayaDefault = hitungBiayaPesta({
       jumlahTamu: rencana.target_tamu,
       hargaPerTamu: rencana.harga_per_tamu,
+      biayaGedung: rencana.biaya_gedung ?? 0,
       kebutuhanLain: rencana.kebutuhan_lain,
     });
     const biayaPesta = Number(skenarioUtama?.biaya_pesta ?? biayaDefault);
@@ -1286,6 +1298,179 @@ export class LayananSejalan {
       batas_biaya: batasBiaya,
       kombinasi: kombinasi.slice(0, 3),
       vendor_simulasi: vendorSimulasi,
+    };
+  }
+
+  /**
+   * Menyediakan opsi kandidat vendor simulasi, acuan harga vendor nyata, dan kombinasi paket
+   * yang dinilai terhadap batas anggaran pesta (tanpa membaca atau membocorkan batas rahasia).
+   */
+  async ambilOpsiVendor(
+    akses: KonteksAkses,
+    rencanaId: string,
+    query: { kategori?: KategoriVendor; jumlah_tamu?: number } = {},
+  ) {
+    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
+    if (!rencana) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
+    }
+
+    const jumlahTamu = query.jumlah_tamu ?? rencana.target_tamu;
+    const biayaGedungRencana = rencana.biaya_gedung ?? 0;
+    const kebutuhanLainRencana = rencana.kebutuhan_lain;
+    const hargaPerTamuRencana = rencana.harga_per_tamu;
+
+    let batasAnggaranPesta: number | null = null;
+    if (rencana.profil_dana && rencana.rencana_kpr) {
+      const profil = rencana.profil_dana;
+      const kpr = rencana.rencana_kpr;
+      const uangMukaBpEfektif = kpr.jenis === 'cash_keras' ? 10_000 : kpr.uang_muka_bp;
+      const biayaAwalEfektif = kpr.biaya_awal + (kpr.biaya_renovasi ?? 0);
+      batasAnggaranPesta = hitungBatasAnggaranPesta({
+        tabungan: profil.tabungan,
+        danaDarurat: profil.dana_darurat,
+        setoranBulanan: profil.setoran_bulanan,
+        hargaRumah: kpr.harga_rumah,
+        uangMukaBp: uangMukaBpEfektif,
+        biayaAwal: biayaAwalEfektif,
+        batasTungguBulan: rencana.batas_tunggu_bulan,
+      }).batasAnggaranPesta;
+    } else if (rencana.profil_dana) {
+      batasAnggaranPesta = Math.max(
+        0,
+        rencana.profil_dana.tabungan - rencana.profil_dana.dana_darurat,
+      );
+    }
+
+    const [semuaHarga, semuaVendor] = await Promise.all([
+      this.penyimpanan.ambilDaftarHarga({ kota_kab: rencana.kota_kab }),
+      this.penyimpanan.ambilDaftarVendor(rencana.kota_kab),
+    ]);
+
+    const nilaiKriteria = (
+      kategori: KategoriVendor,
+      perkiraanTotalMin: number,
+    ): { masuk_kriteria: boolean | null; alasan_kriteria: string } => {
+      if (batasAnggaranPesta === null) {
+        return {
+          masuk_kriteria: null,
+          alasan_kriteria: 'Isi profil dana terlebih dahulu untuk menilai kesesuaian anggaran.',
+        };
+      }
+      if (kategori === 'katering') {
+        const estimasiPesta = perkiraanTotalMin + biayaGedungRencana + kebutuhanLainRencana;
+        const masuk = estimasiPesta <= batasAnggaranPesta;
+        return {
+          masuk_kriteria: masuk,
+          alasan_kriteria: masuk
+            ? `Estimasi total pesta (${formatRupiah(estimasiPesta)}) masih di dalam batas anggaran ${formatRupiah(batasAnggaranPesta)}.`
+            : `Estimasi total pesta (${formatRupiah(estimasiPesta)}) melewati batas anggaran ${formatRupiah(batasAnggaranPesta)}.`,
+        };
+      }
+      if (kategori === 'gedung') {
+        const estimasiPesta =
+          jumlahTamu * hargaPerTamuRencana + perkiraanTotalMin + kebutuhanLainRencana;
+        const masuk = estimasiPesta <= batasAnggaranPesta;
+        return {
+          masuk_kriteria: masuk,
+          alasan_kriteria: masuk
+            ? `Estimasi total pesta dengan venue ini (${formatRupiah(estimasiPesta)}) masih di dalam batas anggaran ${formatRupiah(batasAnggaranPesta)}.`
+            : `Estimasi total pesta dengan venue ini (${formatRupiah(estimasiPesta)}) melewati batas anggaran ${formatRupiah(batasAnggaranPesta)}.`,
+        };
+      }
+      const masuk = perkiraanTotalMin <= batasAnggaranPesta;
+      return {
+        masuk_kriteria: masuk,
+        alasan_kriteria: masuk
+          ? `Harga mulai (${formatRupiah(perkiraanTotalMin)}) masih di dalam batas anggaran pesta.`
+          : `Harga mulai (${formatRupiah(perkiraanTotalMin)}) melewati batas anggaran pesta ${formatRupiah(batasAnggaranPesta)}.`,
+      };
+    };
+
+    const hargaVendor = semuaHarga.filter(
+      (h) => h.kategori !== 'lain' && (!query.kategori || h.kategori === query.kategori),
+    );
+    const acuanVendorNyata = hargaVendor.map((h) => {
+      const perkiraanTotalMin = h.satuan === 'per_tamu' ? h.harga_min * jumlahTamu : h.harga_min;
+      const perkiraanTotalMaks = h.satuan === 'per_tamu' ? h.harga_maks * jumlahTamu : h.harga_maks;
+      const kriteria = nilaiKriteria(h.kategori, perkiraanTotalMin);
+      return {
+        nama_item: h.nama_item,
+        kategori: h.kategori,
+        satuan: h.satuan,
+        harga_min: h.harga_min,
+        harga_maks: h.harga_maks,
+        perkiraan_total_min: perkiraanTotalMin,
+        perkiraan_total_maks: perkiraanTotalMaks,
+        masuk_kriteria: kriteria.masuk_kriteria,
+        alasan_kriteria: kriteria.alasan_kriteria,
+        status: h.status,
+        sumber_url: h.sumber_url,
+        diambil_pada: h.diambil_pada,
+        catatan: h.catatan,
+      };
+    });
+
+    const jumlahKateringSimulasiKota = semuaVendor.filter((v) => v.kategori === 'katering').length;
+    const vendorTerfilter = semuaVendor.filter(
+      (v) => !query.kategori || v.kategori === query.kategori,
+    );
+    const bobotKriteria = (masuk: boolean | null) => (masuk === true ? 0 : masuk === null ? 1 : 2);
+
+    const kandidatSimulasi = vendorTerfilter
+      .map((v) => {
+        const acuanKategori = semuaHarga.filter((h) => h.kategori === v.kategori);
+        const totalMinDaftar = acuanKategori.map((h) =>
+          h.satuan === 'per_tamu' ? h.harga_min * jumlahTamu : h.harga_min,
+        );
+        const totalMaksDaftar = acuanKategori.map((h) =>
+          h.satuan === 'per_tamu' ? h.harga_maks * jumlahTamu : h.harga_maks,
+        );
+        const perkiraanTotalMin =
+          totalMinDaftar.length > 0 ? Math.min(...totalMinDaftar) : null;
+        const perkiraanTotalMaks =
+          totalMaksDaftar.length > 0 ? Math.max(...totalMaksDaftar) : null;
+        const kriteria =
+          perkiraanTotalMin !== null
+            ? nilaiKriteria(v.kategori, perkiraanTotalMin)
+            : {
+                masuk_kriteria: null,
+                alasan_kriteria: `Belum ada acuan harga ${v.kategori} di ${rencana.kota_kab}.`,
+              };
+        return {
+          id: v.id,
+          nama: v.nama,
+          kategori: v.kategori,
+          kota_kab: v.kota_kab,
+          simulasi: v.simulasi,
+          perkiraan_total_min: perkiraanTotalMin,
+          perkiraan_total_maks: perkiraanTotalMaks,
+          masuk_kriteria: kriteria.masuk_kriteria,
+          alasan_kriteria: kriteria.alasan_kriteria,
+          bisa_ditanyai_bersama:
+            rencana.mode_demo && v.kategori === 'katering' && jumlahKateringSimulasiKota > 1,
+        };
+      })
+      .sort((a, b) => bobotKriteria(a.masuk_kriteria) - bobotKriteria(b.masuk_kriteria));
+
+    const paket = await this.susunVendor(
+      rencana.kota_kab,
+      jumlahTamu,
+      batasAnggaranPesta ?? 120_000_000,
+    );
+
+    return {
+      rencana_id: rencana.id,
+      kota_kab: rencana.kota_kab,
+      jumlah_tamu: jumlahTamu,
+      mode_demo: rencana.mode_demo,
+      batas_anggaran_pesta: batasAnggaranPesta,
+      harga_per_tamu_rencana: hargaPerTamuRencana,
+      biaya_gedung_rencana: biayaGedungRencana,
+      kebutuhan_lain_rencana: kebutuhanLainRencana,
+      kandidat_simulasi: kandidatSimulasi,
+      acuan_vendor_nyata: acuanVendorNyata,
+      kombinasi_paket: paket.kombinasi,
     };
   }
 
@@ -1926,6 +2111,7 @@ export class LayananSejalan {
   ) {
     return this.hitungSkenario(akses, rencana.id, {
       harga_per_tamu: vendor.harga_per_tamu ?? rencana.harga_per_tamu,
+      biaya_gedung: rencana.biaya_gedung ?? 0,
       kebutuhan_lain: rencana.kebutuhan_lain,
       biaya_tambahan: vendor.rincian.totalTambahanPenuh,
       persen_pajak_bp: vendor.rincian.persenPajakBp,
@@ -2062,6 +2248,7 @@ export class LayananSejalan {
       const biayaDasar = hitungBiayaPesta({
         jumlahTamu,
         hargaPerTamu: rencana.harga_per_tamu,
+        biayaGedung: rencana.biaya_gedung ?? 0,
         kebutuhanLain: rencana.kebutuhan_lain,
       });
       const biayaTambahan = biayaTersimpan

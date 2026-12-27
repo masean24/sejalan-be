@@ -220,6 +220,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       batas_tunggu_bulan: data.batas_tunggu_bulan,
       target_tamu: data.target_tamu ?? 300,
       harga_per_tamu: data.harga_per_tamu ?? 200_000,
+      biaya_gedung: data.biaya_gedung ?? 0,
       kebutuhan_lain: data.kebutuhan_lain ?? 60_000_000,
     };
 
@@ -228,6 +229,20 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       .insert(muatanRencana)
       .select('*')
       .single();
+
+    if (errRencana && errRencana.message.includes('biaya_gedung')) {
+      const { biaya_gedung: biayaGedung, ...muatanTanpaGedung } = muatanRencana;
+      const resTanpaGedung = await admin
+        .from('rencana')
+        .insert({
+          ...muatanTanpaGedung,
+          kebutuhan_lain: muatanTanpaGedung.kebutuhan_lain + biayaGedung,
+        })
+        .select('*')
+        .single();
+      rencanaBaru = resTanpaGedung.data;
+      errRencana = resTanpaGedung.error;
+    }
 
     if (errRencana && errRencana.message.includes('mode_demo')) {
       const { mode_demo: _abaikan, ...muatanDasar } = muatanRencana;
@@ -408,6 +423,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       batas_tunggu_bulan: Number(rencana.batas_tunggu_bulan),
       target_tamu: Number(rencana.target_tamu ?? 300),
       harga_per_tamu: Number(rencana.harga_per_tamu ?? 200_000),
+      biaya_gedung: Number(rencana.biaya_gedung ?? 0),
       kebutuhan_lain: Number(rencana.kebutuhan_lain ?? 60_000_000),
       jumlah_susun_ulang: Number(rencana.jumlah_susun_ulang),
       vendor_terpilih: (rencana.vendor_terpilih as string | null | undefined) ?? null,
@@ -503,6 +519,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
     pengaturan: {
       target_tamu: number;
       harga_per_tamu: number;
+      biaya_gedung?: number;
       kebutuhan_lain: number;
       kota_kab?: string;
       batas_tunggu_bulan?: number;
@@ -523,14 +540,28 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
       kebutuhan_lain: pengaturan.kebutuhan_lain,
       diubah: new Date().toISOString(),
     };
+    if (pengaturan.biaya_gedung !== undefined) {
+      muatan.biaya_gedung = pengaturan.biaya_gedung;
+    }
     if (pengaturan.kota_kab !== undefined) muatan.kota_kab = pengaturan.kota_kab;
     if (pengaturan.batas_tunggu_bulan !== undefined) {
       muatan.batas_tunggu_bulan = pengaturan.batas_tunggu_bulan;
     }
-    const { error } = await klien
+    let { error } = await klien
       .from('rencana')
       .update(muatan)
       .eq('id', rencanaId);
+    if (error && error.message.includes('biaya_gedung')) {
+      const { biaya_gedung: biayaGedung, ...muatanTanpaGedung } = muatan;
+      const resTanpaGedung = await klien
+        .from('rencana')
+        .update({
+          ...muatanTanpaGedung,
+          kebutuhan_lain: Number(muatanTanpaGedung.kebutuhan_lain) + Number(biayaGedung ?? 0),
+        })
+        .eq('id', rencanaId);
+      error = resTanpaGedung.error;
+    }
     if (error) throw petakanGalatPostgres(error.message);
     const terbaru = await this.pastikanPemilik(akses, rencanaId);
     return { versi: terbaru.versi };
@@ -1176,6 +1207,7 @@ export class PenyimpananSupabase implements AntarmukaPenyimpanan {
         batas_tunggu_bulan: dataDemo.batas_tunggu_bulan,
         target_tamu: dataDemo.target_tamu ?? 300,
         harga_per_tamu: dataDemo.harga_per_tamu ?? 200_000,
+        biaya_gedung: dataDemo.biaya_gedung ?? 0,
         kebutuhan_lain: dataDemo.kebutuhan_lain ?? 60_000_000,
         pihak: dataDemo.pihak,
         profil_dana: dataDemo.profil_dana ?? null,

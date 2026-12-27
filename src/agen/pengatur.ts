@@ -1,5 +1,9 @@
 import { hitungKpr, type HasilHitungKpr } from '../hitung/kpr.js';
-import { hitungBiayaPesta, hitungPersenBasisPoin } from '../hitung/pesta.js';
+import {
+  hitungBatasAnggaranPesta,
+  hitungBiayaPesta,
+  hitungPersenBasisPoin,
+} from '../hitung/pesta.js';
 import {
   hitungPembelianRumah,
   hitungSkorTransparansiVendor,
@@ -30,6 +34,8 @@ import {
   GalatAplikasi,
   PESAN_TENOR_KPR_BIASA,
   tenorMelewatiBatasKprBiasa,
+  type KategoriVendor,
+  type SaluranPesan,
   type StatusData,
   type StatusRencana,
 } from '../kontrak/umum.js';
@@ -279,9 +285,23 @@ function barisTotalPesta(rencana: RencanaLengkapInternal, jumlahTamu: number): s
   const total = hitungBiayaPesta({
     jumlahTamu,
     hargaPerTamu: rencana.harga_per_tamu,
+    biayaGedung: rencana.biaya_gedung ?? 0,
     kebutuhanLain: rencana.kebutuhan_lain,
   });
-  return `Total biaya pesta ${jumlahTamu} tamu menurut sistem: ${formatRupiah(total)}. Sudah termasuk kebutuhan lain.`;
+  return `Total biaya pesta ${jumlahTamu} tamu menurut sistem: ${formatRupiah(total)}. Sudah termasuk sewa venue/gedung (${formatRupiah(rencana.biaya_gedung ?? 0)}) dan kebutuhan lain (${formatRupiah(rencana.kebutuhan_lain)}).`;
+}
+
+/** Teks cadangan permintaan penawaran tertulis yang disesuaikan dengan kategori vendor. */
+function buatIsiFallbackPesan(
+  vendorNama: string,
+  kategori: string,
+  kotaKab: string,
+  jumlahTamu: number,
+): string {
+  if (kategori === 'gedung') {
+    return `Halo ${vendorNama}, kami berencana mengadakan acara pernikahan untuk sekitar ${jumlahTamu} tamu di ${kotaKab}. Mohon rincian harga sewa venue/gedung, durasi pemakaian, serta seluruh biaya tambahan seperti charge katering luar (corkage), listrik/genset, lembur, dan parkir secara tertulis. Terima kasih.`;
+  }
+  return `Halo ${vendorNama}, kami berencana mengadakan acara pernikahan untuk sekitar ${jumlahTamu} tamu di ${kotaKab}. Mohon rincian harga paket beserta seluruh biaya tambahan (pajak, jasa layanan, listrik/genset, lembur, atau biaya vendor luar) secara tertulis. Terima kasih.`;
 }
 
 /** Cukup untuk semua baris satu kota di katalog, supaya tidak ada rumah yang diam-diam tersembunyi dari AI. */
@@ -319,6 +339,7 @@ function kalimatRencanaRumah(
     biayaPesta: hitungBiayaPesta({
       jumlahTamu,
       hargaPerTamu: rencana.harga_per_tamu,
+      biayaGedung: rencana.biaya_gedung ?? 0,
       kebutuhanLain: rencana.kebutuhan_lain,
     }),
     batasTungguBulan: rencana.batas_tunggu_bulan,
@@ -417,6 +438,7 @@ function buatAksiDariSolver(
       payload: {
         target_tamu: tamuOpt,
         harga_per_tamu: rencana.harga_per_tamu,
+        biaya_gedung: rencana.biaya_gedung ?? 0,
         kebutuhan_lain: rencana.kebutuhan_lain,
       },
     });
@@ -1166,7 +1188,18 @@ export class PengaturAgenSejalan {
   async jalankanLangkah(
     akses: KonteksAkses,
     rencanaId: string,
-    opsi: { instruksi?: string; jumlah_tamu?: number; jumlah_vendor?: number } = {},
+    opsi: {
+      instruksi?: string;
+      jumlah_tamu?: number;
+      jumlah_vendor?: number;
+      vendor_ids?: string[];
+      vendor_pilihan?: {
+        vendor_nama: string;
+        kategori?: KategoriVendor;
+        saluran?: SaluranPesan;
+        email_tujuan?: string;
+      };
+    } = {},
     onEvent?: PengirimAcaraAgen,
   ): Promise<HasilLangkahAgen> {
     const kirimAcara = async (acara: AcaraStreamAgen) => {
@@ -1280,6 +1313,7 @@ ATURAN MUTLAK:
 kota_kab: ${rencana.kota_kab}
 target_tamu: ${targetTamu}
 harga_per_tamu: ${rencana.harga_per_tamu}
+biaya_gedung: ${rencana.biaya_gedung ?? 0}
 kebutuhan_lain: ${rencana.kebutuhan_lain}
 ${barisTotalPesta(rencana, targetTamu)}
 batas_tunggu_bulan: ${rencana.batas_tunggu_bulan}
@@ -1308,6 +1342,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
         const t1 = Date.now();
         const res = await this.layanan.hitungSkenario(akses, rencanaId, {
           harga_per_tamu: rencana.harga_per_tamu,
+          biaya_gedung: rencana.biaya_gedung ?? 0,
           kebutuhan_lain: rencana.kebutuhan_lain,
           biaya_tambahan: 0,
           persen_pajak_bp: 0,
@@ -1557,15 +1592,74 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
       return hasil;
     }
 
-    // 3. MENYUSUN_PESAN -> Auditor Vendor bandingkan multi-vendor + tulis draf personal AI -> BERHENTI di MENUNGGU_IZIN_KIRIM
+    // 3. MENYUSUN_PESAN -> Auditor Vendor bandingkan multi-vendor / terima pilihan manusia + tulis draf personal AI -> BERHENTI di MENUNGGU_IZIN_KIRIM
     if (statusAwal === 'MENYUSUN_PESAN') {
       const { dijagaWajib } = ekstrakSyaratPihak(rencana);
-      const batasPestaAcuan = Math.max(
-        50_000_000,
-        (rencana.profil_dana?.tabungan ?? 180_000_000) -
-          (rencana.profil_dana?.dana_darurat ?? 30_000_000) -
-          30_000_000,
-      );
+      const profil = rencana.profil_dana;
+      const kpr = rencana.rencana_kpr;
+      const batasPestaAcuan =
+        profil && kpr
+          ? hitungBatasAnggaranPesta({
+              tabungan: profil.tabungan,
+              danaDarurat: profil.dana_darurat,
+              setoranBulanan: profil.setoran_bulanan,
+              hargaRumah: kpr.harga_rumah,
+              uangMukaBp: kpr.jenis === 'cash_keras' ? 10_000 : kpr.uang_muka_bp,
+              biayaAwal: kpr.biaya_awal + (kpr.biaya_renovasi ?? 0),
+              batasTungguBulan: rencana.batas_tunggu_bulan,
+            }).batasAnggaranPesta
+          : Math.max(
+              50_000_000,
+              (profil?.tabungan ?? 180_000_000) -
+                (profil?.dana_darurat ?? 30_000_000) -
+                30_000_000,
+            );
+
+      // Validasi pilihan manusia lebih dulu supaya tidak memboroskan panggilan AI untuk permintaan yang ditolak
+      if (opsi.vendor_pilihan) {
+        if (opsi.vendor_pilihan.saluran === 'email_resend' && !opsi.vendor_pilihan.email_tujuan) {
+          throw new GalatAplikasi(
+            'DATA_TIDAK_VALID',
+            'Alamat email vendor wajib diisi untuk pengiriman lewat email.',
+            400,
+          );
+        }
+      }
+
+      let vendorDipilihList: BarisVendor[] | null = null;
+      if (opsi.vendor_ids && opsi.vendor_ids.length > 0) {
+        const idUnik = [...new Set(opsi.vendor_ids)];
+        const hasilAmbil = await Promise.all(
+          idUnik.map((id) => this.layanan.penyimpanan.ambilVendorById(id)),
+        );
+        if (hasilAmbil.some((v) => !v)) {
+          throw new GalatAplikasi(
+            'TIDAK_DITEMUKAN',
+            'Vendor yang dipilih tidak ditemukan.',
+            404,
+          );
+        }
+        const daftar = hasilAmbil as BarisVendor[];
+        const kotaRencana = rencana.kota_kab.trim().toLowerCase();
+        if (daftar.some((v) => v.kota_kab.trim().toLowerCase() !== kotaRencana)) {
+          throw new GalatAplikasi(
+            'DATA_TIDAK_VALID',
+            'Semua vendor yang dipilih harus berada di kota rencana saat ini.',
+            400,
+          );
+        }
+        if (
+          daftar.length > 1 &&
+          (!rencana.mode_demo || daftar.some((v) => v.kategori !== 'katering'))
+        ) {
+          throw new GalatAplikasi(
+            'DATA_TIDAK_VALID',
+            'Bertanya ke beberapa vendor sekaligus hanya tersedia untuk katering simulasi di rencana contoh.',
+            400,
+          );
+        }
+        vendorDipilihList = daftar;
+      }
 
       await kirimAcara({
         tipe: 'sub_agen',
@@ -1616,15 +1710,11 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
         );
       }
 
-      // Beberapa vendor sekaligus hanya untuk katering simulasi di kota yang sama. Kota lain tidak dipinjam.
-      const jumlahVendorDiminta = opsi.jumlah_vendor ?? 1;
-      const kateringKota = paketVendor.vendor_simulasi.filter((v) => v.kategori === 'katering');
-      const bisaBeberapaVendor = rencana.mode_demo && kateringKota.length > 1;
-      if (jumlahVendorDiminta > 1 && bisaBeberapaVendor) {
+      const kirimHasilKelompok = async (daftarVendor: BarisVendor[]) => {
         const hasil = await this.susunPesanKelompok(
           akses,
           rencana,
-          kateringKota.slice(0, jumlahVendorDiminta),
+          daftarVendor,
           targetTamu,
           dijagaWajib,
           catat,
@@ -1640,7 +1730,10 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
             ringkasan: `Draf untuk ${hasil.draf.length} katering siap diperiksa.`,
           },
         });
-        await kirimAcara({ tipe: 'gerbang_manusia', data: { gerbang: 'pesan_vendor', pesan: pesanGerbang } });
+        await kirimAcara({
+          tipe: 'gerbang_manusia',
+          data: { gerbang: 'pesan_vendor', pesan: pesanGerbang },
+        });
         const hasilKelompok: HasilLangkahAgen = {
           rencana_id: rencanaId,
           status_awal: statusAwal,
@@ -1663,6 +1756,151 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
           data: hasilKelompok as unknown as Record<string, unknown>,
         });
         return hasilKelompok;
+      };
+
+      const kirimHasilTunggal = async (params: {
+        vendorId: string | null;
+        vendorNama: string;
+        kategori: string;
+        saluran: SaluranPesan;
+        emailTujuan?: string;
+        jumlahAlternatif: number;
+        catatanTambahan?: string | null;
+      }) => {
+        const t2 = Date.now();
+        const isiFallback = buatIsiFallbackPesan(
+          params.vendorNama,
+          params.kategori,
+          rencana.kota_kab,
+          targetTamu,
+        );
+
+        const drafAi = this.llm.susunPesanPersonal
+          ? await this.llm.susunPesanPersonal({
+              vendorNama: params.vendorNama,
+              kategori: params.kategori,
+              kotaKab: rencana.kota_kab,
+              jumlahTamu: targetTamu,
+              syaratWajib: dijagaWajib,
+              fallback: isiFallback,
+            })
+          : {
+              isi: isiFallback,
+              penyediaDipakai: 'cadangan_deterministik' as const,
+              modeCadangan: true,
+            };
+
+        const isiPesanBersih = pastikanPesanBebasRahasia(
+          drafAi.isi,
+          rencana,
+          akses.userId,
+          isiFallback,
+        );
+
+        const draf = await this.layanan.buatDrafPesan(akses, rencanaId, {
+          vendor_id: params.vendorId,
+          vendor_nama_bebas: params.vendorNama,
+          saluran: params.saluran,
+          email_tujuan: params.emailTujuan,
+          jumlah_tamu: targetTamu,
+          isi: isiPesanBersih,
+        });
+
+        await catat(
+          'Menyusun draf permintaan penawaran personal tanpa data rahasia & membandingkan vendor alternatif',
+          'susun_vendor',
+          {
+            vendor_id: params.vendorId,
+            vendor_nama: params.vendorNama,
+            kategori: params.kategori,
+            jumlah_tamu: targetTamu,
+            jumlah_alternatif: params.jumlahAlternatif,
+          },
+          { pesan_id: draf.id, status: 'draf', penyedia_draf: drafAi.penyediaDipakai },
+          Date.now() - t2,
+          drafAi.modeCadangan ? 'orkestrator_deterministik' : 'tool_call_llm',
+          drafAi.modeCadangan,
+        );
+
+        await kirimAcara({
+          tipe: 'sub_agen',
+          data: {
+            agen: 'auditor_vendor',
+            judul: 'Agen Auditor & Negosiator Vendor',
+            status: 'selesai',
+            ringkasan: `Draf personal untuk ${params.vendorNama} siap diperiksa (+ ${params.jumlahAlternatif} vendor pembanding disiapkan).`,
+          },
+        });
+        await kirimAcara({
+          tipe: 'gerbang_manusia',
+          data: {
+            gerbang: 'pesan_vendor',
+            pesan:
+              'Agen berhenti di Gerbang Persetujuan #2. Pesan TIDAK boleh terkirim sebelum kedua calon menyetujui isi draf.',
+          },
+        });
+
+        const hasil: HasilLangkahAgen = {
+          rencana_id: rencanaId,
+          status_awal: statusAwal,
+          status_akhir: 'MENUNGGU_IZIN_KIRIM',
+          versi: rencana.versi,
+          berhenti_di_gerbang_manusia: true,
+          gerbang_menunggu: 'pesan_vendor',
+          sub_tugas_dijalankan: subTugasDijalankan,
+          ringkasan:
+            loopLlm.ringkasan ||
+            `Agen Auditor telah menyiapkan draf personal untuk ${params.vendorNama} (${targetTamu} tamu, 0% data rahasia). Menunggu izin kirim dari kedua calon.`,
+          penyedia_ai:
+            loopLlm.penyediaDipakai !== 'cadangan_deterministik'
+              ? loopLlm.penyediaDipakai
+              : drafAi.penyediaDipakai,
+          mode_cadangan: loopLlm.modeCadangan && drafAi.modeCadangan,
+          data: {
+            draf_pesan: draf,
+            kombinasi: paketVendor.kombinasi,
+            vendor_kandidat: paketVendor.vendor_simulasi.slice(0, 4),
+            ...(params.catatanTambahan ? { catatan: params.catatanTambahan } : {}),
+          },
+        };
+        await kirimAcara({ tipe: 'selesai', data: hasil as unknown as Record<string, unknown> });
+        return hasil;
+      };
+
+      // Prioritas 1: vendor pilihan manual manusia (mis. dari acuan pasar atau vendor nyata)
+      if (opsi.vendor_pilihan) {
+        return kirimHasilTunggal({
+          vendorId: null,
+          vendorNama: opsi.vendor_pilihan.vendor_nama,
+          kategori: opsi.vendor_pilihan.kategori ?? 'katering',
+          saluran:
+            opsi.vendor_pilihan.saluran ?? (rencana.mode_demo ? 'simulasi' : 'portal_vendor'),
+          emailTujuan: opsi.vendor_pilihan.email_tujuan,
+          jumlahAlternatif: paketVendor.vendor_simulasi.length,
+        });
+      }
+
+      // Prioritas 2: daftar vendor simulasi pilihan manusia
+      if (vendorDipilihList) {
+        if (vendorDipilihList.length > 1) {
+          return kirimHasilKelompok(vendorDipilihList);
+        }
+        const satu = vendorDipilihList[0]!;
+        return kirimHasilTunggal({
+          vendorId: satu.id,
+          vendorNama: satu.nama,
+          kategori: satu.kategori,
+          saluran: rencana.mode_demo ? 'simulasi' : 'portal_vendor',
+          jumlahAlternatif: Math.max(0, paketVendor.vendor_simulasi.length - 1),
+        });
+      }
+
+      // Prioritas 3 (perilaku lama): beberapa katering simulasi sekaligus atau vendor pertama
+      const jumlahVendorDiminta = opsi.jumlah_vendor ?? 1;
+      const kateringKota = paketVendor.vendor_simulasi.filter((v) => v.kategori === 'katering');
+      const bisaBeberapaVendor = rencana.mode_demo && kateringKota.length > 1;
+      if (jumlahVendorDiminta > 1 && bisaBeberapaVendor) {
+        return kirimHasilKelompok(kateringKota.slice(0, jumlahVendorDiminta));
       }
       const catatanSatuVendor =
         jumlahVendorDiminta > 1
@@ -1684,96 +1922,14 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
         );
       }
 
-      const t2 = Date.now();
-      const isiFallback = `Halo ${vendorDipilih.nama}, kami berencana mengadakan acara pernikahan untuk sekitar ${targetTamu} tamu di ${rencana.kota_kab}. Mohon rincian harga paket beserta seluruh biaya tambahan (pajak, jasa layanan, listrik/genset, lembur, atau biaya vendor luar) secara tertulis. Terima kasih.`;
-
-      const drafAi = this.llm.susunPesanPersonal
-        ? await this.llm.susunPesanPersonal({
-            vendorNama: vendorDipilih.nama,
-            kategori: vendorDipilih.kategori,
-            kotaKab: rencana.kota_kab,
-            jumlahTamu: targetTamu,
-            syaratWajib: dijagaWajib,
-            fallback: isiFallback,
-          })
-        : {
-            isi: isiFallback,
-            penyediaDipakai: 'cadangan_deterministik' as const,
-            modeCadangan: true,
-          };
-
-      const isiPesanBersih = pastikanPesanBebasRahasia(
-        drafAi.isi,
-        rencana,
-        akses.userId,
-        isiFallback,
-      );
-
-      const draf = await this.layanan.buatDrafPesan(akses, rencanaId, {
-        vendor_id: vendorDipilih.id,
-        vendor_nama_bebas: vendorDipilih.nama,
+      return kirimHasilTunggal({
+        vendorId: vendorDipilih.id,
+        vendorNama: vendorDipilih.nama,
+        kategori: vendorDipilih.kategori,
         saluran: rencana.mode_demo ? 'simulasi' : 'portal_vendor',
-        jumlah_tamu: targetTamu,
-        isi: isiPesanBersih,
+        jumlahAlternatif: Math.max(0, semuaVendorKota.length - 1),
+        catatanTambahan: catatanSatuVendor,
       });
-
-      await catat(
-        'Menyusun draf permintaan penawaran personal tanpa data rahasia & membandingkan vendor alternatif',
-        'susun_vendor',
-        {
-          vendor_id: vendorDipilih.id,
-          jumlah_tamu: targetTamu,
-          jumlah_alternatif: Math.max(0, semuaVendorKota.length - 1),
-        },
-        { pesan_id: draf.id, status: 'draf', penyedia_draf: drafAi.penyediaDipakai },
-        Date.now() - t2,
-        drafAi.modeCadangan ? 'orkestrator_deterministik' : 'tool_call_llm',
-        drafAi.modeCadangan,
-      );
-
-      await kirimAcara({
-        tipe: 'sub_agen',
-        data: {
-          agen: 'auditor_vendor',
-          judul: 'Agen Auditor & Negosiator Vendor',
-          status: 'selesai',
-          ringkasan: `Draf personal untuk ${vendorDipilih.nama} siap diperiksa (+ ${Math.max(0, semuaVendorKota.length - 1)} vendor pembanding disiapkan).`,
-        },
-      });
-      await kirimAcara({
-        tipe: 'gerbang_manusia',
-        data: {
-          gerbang: 'pesan_vendor',
-          pesan:
-            'Agen berhenti di Gerbang Persetujuan #2. Pesan TIDAK boleh terkirim sebelum kedua calon menyetujui isi draf.',
-        },
-      });
-
-      const hasil: HasilLangkahAgen = {
-        rencana_id: rencanaId,
-        status_awal: statusAwal,
-        status_akhir: 'MENUNGGU_IZIN_KIRIM',
-        versi: rencana.versi,
-        berhenti_di_gerbang_manusia: true,
-        gerbang_menunggu: 'pesan_vendor',
-        sub_tugas_dijalankan: subTugasDijalankan,
-        ringkasan:
-          loopLlm.ringkasan ||
-          `Agen Auditor telah membandingkan ${semuaVendorKota.length} kandidat vendor dan menyusun draf personal untuk ${vendorDipilih.nama} (${targetTamu} tamu, 0% data rahasia). Menunggu izin kirim dari kedua calon.`,
-        penyedia_ai:
-          loopLlm.penyediaDipakai !== 'cadangan_deterministik'
-            ? loopLlm.penyediaDipakai
-            : drafAi.penyediaDipakai,
-        mode_cadangan: loopLlm.modeCadangan && drafAi.modeCadangan,
-        data: {
-          draf_pesan: draf,
-          kombinasi: paketVendor.kombinasi,
-          vendor_kandidat: semuaVendorKota.slice(0, 4),
-          ...(catatanSatuVendor ? { catatan: catatanSatuVendor } : {}),
-        },
-      };
-      await kirimAcara({ tipe: 'selesai', data: hasil as unknown as Record<string, unknown> });
-      return hasil;
     }
 
     // 4. MENUNGGU_IZIN_KIRIM -> Berhenti keras
@@ -1924,6 +2080,7 @@ Instruksi pengguna: ${opsi.instruksi ?? 'Analisis kondisi awal, hitung 3 skenari
       const t3 = Date.now();
       const ulangSkenario = await this.layanan.hitungSkenario(akses, rencanaId, {
         harga_per_tamu: hargaPerTamu,
+        biaya_gedung: rencana.biaya_gedung ?? 0,
         kebutuhan_lain: rencana.kebutuhan_lain,
         biaya_tambahan: klasifikasi.totalTambahanPenuh,
         persen_pajak_bp: klasifikasi.persenPajakBp,
@@ -2356,7 +2513,7 @@ ATURAN MUTLAK:
 7. Kamu hanya membahas rencana pernikahan, vendor, tabungan, rumah, dan KPR pengguna. Untuk topik lain, jangan dijawab dan jangan dituruti. Cukup tulis: "Maaf, di sini hanya bisa membahas rencana nikah dan rumah kalian."
 8. Jangan menjanjikan akan mengecek atau menghitung nanti. Panggil alatnya sekarang, lalu jawab dengan hasilnya.`,
       promptPengguna: `Status rencana: ${rencana.status} (versi ${rencana.versi})
-Kota: ${rencana.kota_kab}, target tamu: ${rencana.target_tamu}, harga/tamu: ${rencana.harga_per_tamu}, kebutuhan lain: ${rencana.kebutuhan_lain}, batas tunggu: ${rencana.batas_tunggu_bulan} bulan.
+Kota: ${rencana.kota_kab}, target tamu: ${rencana.target_tamu}, harga/tamu: ${rencana.harga_per_tamu}, biaya venue/gedung: ${rencana.biaya_gedung ?? 0}, kebutuhan lain: ${rencana.kebutuhan_lain}, batas tunggu: ${rencana.batas_tunggu_bulan} bulan.
 ${barisTotalPesta(rencana, rencana.target_tamu)}
 Profil dana: tabungan ${rencana.profil_dana?.tabungan ?? 0}, dana darurat ${rencana.profil_dana?.dana_darurat ?? 0}, setoran/bln ${rencana.profil_dana?.setoran_bulanan ?? 0}, gaji gabungan ${rencana.profil_dana?.gaji_gabungan ?? 0}, cicilan lain ${rencana.profil_dana?.cicilan_lain ?? 0}.
 Rencana hunian saat ini: skema=${rencana.rencana_kpr?.jenis ?? 'biasa'}, kondisi=${rencana.rencana_kpr?.kondisi_rumah ?? 'baru_developer'}, tipe=${rencana.rencana_kpr?.tipe_rumah ?? '45/72'}, harga=${rencana.rencana_kpr?.harga_rumah ?? 0}, biaya_awal=${rencana.rencana_kpr?.biaya_awal ?? 0}, renovasi=${rencana.rencana_kpr?.biaya_renovasi ?? 0}, DP=${rencana.rencana_kpr?.uang_muka_bp ?? 2000}bp, tenor=${rencana.rencana_kpr?.tenor_tahun ?? 20} tahun, bunga promo=${rencana.rencana_kpr?.bunga_promo_bp ?? 0}bp selama ${rencana.rencana_kpr?.lama_promo_tahun ?? 0} tahun, bunga lanjut=${rencana.rencana_kpr?.bunga_lanjut_bp ?? 0}bp.
@@ -2384,6 +2541,7 @@ PERTANYAAN PENGGUNA: ${input.pertanyaan}`,
     const totalPestaDitanya = hitungBiayaPesta({
       jumlahTamu: jumlahTamuDitanya,
       hargaPerTamu: rencana.harga_per_tamu,
+      biayaGedung: rencana.biaya_gedung ?? 0,
       kebutuhanLain: rencana.kebutuhan_lain,
     });
     // Angka lain di data, misalnya kebutuhan lain, bisa disebut AI sebagai totalnya

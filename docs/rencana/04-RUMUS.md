@@ -5,12 +5,15 @@ Semua rumus ditulis sebagai fungsi murni di `src/hitung/`: tanpa basis data, tan
 ## Rumus pesta
 
 ```text
-biaya pesta     = jumlah tamu x harga per tamu + kebutuhan lain + biaya tambahan
+biaya pesta     = jumlah tamu x harga per tamu + biaya gedung + kebutuhan lain + biaya tambahan
 sisa dana       = tabungan - dana darurat - biaya pesta
 dana awal KPR   = uang muka + biaya awal
 uang muka       = harga rumah x uang_muka_bp / 10000
 bulan menunggu  = ceil((dana awal KPR - sisa dana) / setoran), minimal 0
+batas anggaran  = min(tabungan - dana darurat, tabungan - dana darurat + setoran x batas tunggu - dana awal KPR)
 ```
+
+`biaya gedung` bernilai default `0` agar rencana lama tetap kompatibel. Pada data contoh demo, Rp60 juta non-katering dipecah menjadi `biaya gedung` Rp25 juta + `kebutuhan lain` Rp35 juta sehingga total brosur 300 tamu tetap Rp120 juta (`hitungBatasAnggaranPesta` untuk demo H1 juga tepat Rp120 juta).
 
 - Jika `sisa dana < 0`, skenario **tidak sanggup dibayar**. Kembalikan selisihnya.
 - Jika dana awal belum cukup dan setoran 0, kembalikan "belum bisa dihitung" (`null`), bukan angka tak terhingga.
