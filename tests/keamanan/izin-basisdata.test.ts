@@ -302,3 +302,58 @@ describe('data acuan KPR subsidi setelah semua migrasi', () => {
     await supabase.db.close();
   }, 60_000);
 });
+
+describe('biaya_gedung di basis data setelah migrasi 018', () => {
+  it('mengubah biaya_gedung menaikkan versi lewat trigger dan atur ulang mengembalikan nilai contoh', async () => {
+    const supabase = await buatSupabaseUji();
+    await supabase.tambahPengguna(RARA);
+    vi.stubEnv('SUPABASE_URL', URL_UJI);
+    vi.stubEnv('SUPABASE_PUBLISHABLE_KEY', KUNCI_PUBLIK_UJI);
+    vi.stubEnv('SUPABASE_SECRET_KEY', KUNCI_SERVER_UJI);
+    vi.stubGlobal('fetch', supabase.fetch);
+    try {
+      const { minta } = siapkanApp();
+      const buat = await minta<Rencana & { biaya_gedung: number; kebutuhan_lain: number }>(
+        'POST',
+        '/api/rencana',
+        RARA,
+        { contoh: true },
+      );
+      expect(buat.status, buat.pesan).toBe(201);
+      expect(buat.data.biaya_gedung).toBe(25_000_000);
+      expect(buat.data.kebutuhan_lain).toBe(35_000_000);
+
+      const ubah = await minta<{ versi: number }>('PUT', `/api/rencana/${buat.data.id}/pesta`, RARA, {
+        target_tamu: 300,
+        harga_per_tamu: 200_000,
+        biaya_gedung: 30_000_000,
+        kebutuhan_lain: 35_000_000,
+      });
+      expect(ubah.status, ubah.pesan).toBe(200);
+      expect(ubah.data.versi).toBe(buat.data.versi + 1);
+
+      const sesudahUbah = await minta<{ biaya_gedung: number; kebutuhan_lain: number }>(
+        'GET',
+        `/api/rencana/${buat.data.id}`,
+        RARA,
+      );
+      expect(sesudahUbah.data).toMatchObject({ biaya_gedung: 30_000_000, kebutuhan_lain: 35_000_000 });
+
+      const reset = await minta<{ biaya_gedung: number; kebutuhan_lain: number; versi: number }>(
+        'POST',
+        `/api/rencana/${buat.data.id}/atur-ulang`,
+        RARA,
+      );
+      expect(reset.status, reset.pesan).toBe(200);
+      expect(reset.data).toMatchObject({
+        biaya_gedung: 25_000_000,
+        kebutuhan_lain: 35_000_000,
+        versi: 1,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      await supabase.db.close();
+    }
+  }, 60_000);
+});

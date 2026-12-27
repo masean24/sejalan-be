@@ -20,6 +20,7 @@ export const buatRencanaSchema = z.object({
   batas_tunggu_bulan: z.number().int().min(0).max(240).optional().default(20),
   target_tamu: z.number().int().min(0).max(5000).optional().default(300),
   harga_per_tamu: rupiahSchema.optional().default(200_000),
+  biaya_gedung: rupiahSchema.optional(),
   kebutuhan_lain: rupiahSchema.optional().default(60_000_000),
   nama_calon_a: z.string().trim().min(1).max(60).optional().default('Perempuan'),
   nama_calon_b: z.string().trim().min(1).max(60).optional().default('Laki-Laki'),
@@ -28,6 +29,7 @@ export const buatRencanaSchema = z.object({
 export const pengaturanPestaSchema = z.object({
   target_tamu: z.number().int().min(0).max(5000),
   harga_per_tamu: rupiahSchema,
+  biaya_gedung: rupiahSchema.optional(),
   kebutuhan_lain: rupiahSchema,
   kota_kab: z.string().trim().min(2).max(80).optional(),
   batas_tunggu_bulan: z.number().int().min(0).max(240).optional(),
@@ -102,6 +104,7 @@ export const masukanPihakSchema = z.object({
 
 export const hitungSkenarioRequestSchema = z.object({
   harga_per_tamu: rupiahSchema.optional(),
+  biaya_gedung: rupiahSchema.optional(),
   kebutuhan_lain: rupiahSchema.optional(),
   biaya_tambahan: rupiahSchema.optional().default(0),
   /** Persentase pajak/layanan dari katering dalam basis poin (mis. 1500 = 15%). */
@@ -112,6 +115,11 @@ export const hitungSkenarioRequestSchema = z.object({
   biaya_lembur: rupiahSchema.optional().default(0),
   /** Daftar pilihan jumlah tamu kustom; jika kosong, otomatis diturunkan dari target_tamu rencana. */
   pilihan_tamu: z.array(z.number().int().min(0).max(5000)).min(1).max(5).optional(),
+});
+
+export const queryOpsiVendorSchema = z.object({
+  kategori: kategoriVendorSchema.optional(),
+  jumlah_tamu: z.coerce.number().int().min(0).max(5000).optional(),
 });
 
 export const komparasiDpQuerySchema = z.object({
@@ -243,17 +251,33 @@ export const kunciRencanaSchema = z.object({
   versi: z.number().int().min(1),
 });
 
-export const jalankanAgenSchema = z.object({
-  instruksi: z
-    .string()
-    .trim()
-    .max(1000)
-    .optional()
-    .default('Lanjutkan langkah terbaik berikutnya.'),
-  jumlah_tamu: z.number().int().min(0).max(5000).optional(),
-  /** Banyaknya katering simulasi yang ditanyai sekaligus saat menyusun pesan. Hanya untuk rencana contoh. */
-  jumlah_vendor: z.number().int().min(1).max(3).optional(),
-});
+export const jalankanAgenSchema = z
+  .object({
+    instruksi: z
+      .string()
+      .trim()
+      .max(1000)
+      .optional()
+      .default('Lanjutkan langkah terbaik berikutnya.'),
+    jumlah_tamu: z.number().int().min(0).max(5000).optional(),
+    /** Banyaknya katering simulasi yang ditanyai sekaligus saat menyusun pesan. Hanya untuk rencana contoh. */
+    jumlah_vendor: z.number().int().min(1).max(3).optional(),
+    /** Daftar ID vendor simulasi yang dipilih manusia sebelum agen menyusun draf pesan. */
+    vendor_ids: z.array(uuidSchema).min(1).max(3).optional(),
+    /** Vendor pilihan manual (mis. dari acuan pasar atau vendor sungguhan di Mode Nyata). */
+    vendor_pilihan: z
+      .object({
+        vendor_nama: z.string().trim().min(2).max(100),
+        kategori: kategoriVendorSchema.optional().default('katering'),
+        saluran: saluranPesanSchema.optional(),
+        email_tujuan: z.string().trim().email('Format email vendor tidak valid.').optional(),
+      })
+      .optional(),
+  })
+  .refine((v) => !(v.vendor_ids && v.vendor_pilihan), {
+    message: 'Pilih salah satu: vendor_ids atau vendor_pilihan.',
+    path: ['vendor_ids'],
+  });
 
 export const buatTautanKeluargaSchema = z.object({
   nama: z.string().trim().min(2).max(60).default('Keluarga'),
@@ -279,11 +303,12 @@ export type PersetujuanInput = z.infer<typeof persetujuanSchema>;
 export type JalankanAgenInput = z.infer<typeof jalankanAgenSchema>;
 export type TanyaAgenInput = z.infer<typeof tanyaAgenSchema>;
 export type QueryKatalogRumahInput = z.infer<typeof queryKatalogRumahSchema>;
+export type QueryOpsiVendorInput = z.infer<typeof queryOpsiVendorSchema>;
 
 /** Mengembalikan skema JSON untuk endpoint GET /api/kontrak bagi tim Frontend. */
 export function eksporKontrakJsonSchema(): Record<string, unknown> {
   return {
-    versi_kontrak: '2.3.0',
+    versi_kontrak: '2.4.0',
     endpoint: {
       'GET /api/kesehatan': { deskripsi: 'Publik: keadaan server, basis data, dan email' },
       'GET /api/kontrak': { deskripsi: 'Publik: daftar endpoint ini' },
@@ -308,6 +333,11 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
       'PUT /api/rencana/:id/kpr': z.toJSONSchema(rencanaKprSchema),
       'PUT /api/rencana/:id/masukan': z.toJSONSchema(masukanPihakSchema),
       'POST /api/rencana/:id/skenario': z.toJSONSchema(hitungSkenarioRequestSchema),
+      'GET /api/rencana/:id/opsi-vendor': {
+        deskripsi:
+          'Opsi kandidat vendor simulasi, acuan vendor nyata, dan kombinasi paket (gedung + katering + WO) yang dinilai terhadap batas anggaran pesta tanpa membocorkan batas rahasia',
+        query: z.toJSONSchema(queryOpsiVendorSchema, { io: 'input' }),
+      },
       'GET /api/rencana/:id/komparasi-dp': {
         deskripsi: 'Komparasi uang muka KPR (default 10%, 15%, 20%) beserta cicilan pasca-promo',
       },

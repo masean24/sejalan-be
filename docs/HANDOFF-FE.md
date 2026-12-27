@@ -1,19 +1,32 @@
 # Panduan Integrasi & Handoff Backend → Frontend (`sejalan-be` → `sejalan-fe`)
 
-- **Tanggal Pembaruan:** 23 Desember 2026
-- **Status Backend:** **LIVE & SIAP PAKAI 100%** (Kontrak API **v2.2.0**, **42 endpoint** aktif — termasuk **4 perbaikan audit FE**, **dataset bersumber nyata & `cari_referensi_pasar_live`**, **Mode Nyata 2 Perangkat**, **Portal Cosplay Vendor Live**, **Email Asli Resend**, **Dewan 3 Sub-Agen**, **Live SSE Streaming**, **Ko-Pilot What-If & Negosiasi**, **Self-Correction Loop**, serta **Opsi Hunian Fleksibel + Katalog Rumah Jabodetabek**)
+- **Tanggal Pembaruan:** 27 Desember 2026
+- **Status Backend:** **SIAP INTEGRASI** (Kontrak API **v2.4.0** — lihat catatan terbaru di bawah; endpoint dasar v2.2.0–v2.3.0 tetap kompatibel mundur)
 - **Base URL Produksi (Publik, Region Singapore `sin1`):** `https://sejalan-be.vercel.app`
   - Cek Kesehatan: `GET https://sejalan-be.vercel.app/api/kesehatan`
   - JSON Schema Otomatis (Zod): `GET https://sejalan-be.vercel.app/api/kontrak`
 - **Base URL Lokal (opsional):** `http://localhost:8787`
 - **Proyek Supabase Aktif (`sejalan`, Singapore):** `https://chsbukpwomjynfmhomge.supabase.co` *(minta `SUPABASE_PUBLISHABLE_KEY` secara privat ke Raihan — jangan pernah memakai `SUPABASE_SECRET_KEY` di Frontend)*
 
-> **Dokumen Handoff Terbaru (23 Desember 2026):**
+> **Pembaruan Kontrak v2.4.0 (27 Desember 2026 — Opsi Vendor Sebelum Chat & `biaya_gedung`):**
+> - **Kolom aditif `biaya_gedung` (integer rupiah, default `0`):**
+>   - Rumus biaya pesta: `jumlah_tamu * harga_per_tamu + biaya_gedung + kebutuhan_lain + biaya_tambahan`.
+>   - Rencana contoh (`POST /api/rencana` `{ contoh: true }`) memecah Rp60 juta non-katering menjadi `biaya_gedung: 25_000_000` dan `kebutuhan_lain: 35_000_000` (total brosur 300 tamu tetap Rp120 juta, 20 bulan).
+>   - `POST /api/rencana`, `PUT /api/rencana/:id/pesta`, dan `POST /api/rencana/:id/skenario` menerima `biaya_gedung` (opsional; bila tidak dikirim saat `PUT /pesta`, nilai lama dipertahankan). Perubahan `biaya_gedung` ikut menaikkan `versi` rencana (Uji B3).
+>   - `GET /api/rencana/:id`, `detail_hitung` pada tiap skenario, dan `GET /api/rencana/:id/ringkasan-keluarga` ikut menyertakan `biaya_gedung`.
+> - **Endpoint baru `GET /api/rencana/:id/opsi-vendor?kategori=&jumlah_tamu=` (wajib Bearer auth):**
+>   - Mengembalikan `batas_anggaran_pesta`, `harga_per_tamu_rencana`, `biaya_gedung_rencana`, `kebutuhan_lain_rencana`, `kandidat_simulasi[]` (tiap item berisi `masuk_kriteria`, `alasan_kriteria`, rentang perkiraan, `bisa_ditanyai_bersama`), `acuan_vendor_nyata[]` (termasuk `gedung`, `katering`, dll. bersumber URL nyata), dan `kombinasi_paket[]`. Tidak pernah membocorkan `batas_rahasia`.
+> - **Human memilih vendor sebelum agen menulis draf (`POST /api/rencana/:id/agen/jalankan`):**
+>   - Kini menerima **`vendor_ids`** (`string[]`, 1–3 UUID vendor simulasi di kota rencana; >1 khusus katering simulasi di rencana contoh) **atau** **`vendor_pilihan`** (`{ vendor_nama, kategori?, saluran?, email_tujuan? }`, wajib `email_tujuan` bila `saluran === "email_resend"`). Keduanya saling eksklusif (`400` bila dikirim bersamaan). Tanpa keduanya, perilaku lama (`jumlah_vendor`) tetap berjalan.
+>   - Untuk kategori `gedung`, teks draf otomatis menanyakan sewa venue/gedung, durasi, charge katering luar (corkage), listrik/genset, lembur, dan parkir.
+> - **Migrasi database:** `supabase/migrations/202612270001_biaya_gedung.sql` (aditif, kompatibel mundur; backend punya fallback bila kolom belum aktif).
+
+> **Dokumen Handoff Sebelumnya (23 Desember 2026):**
 > - **[`docs/HANDOFF-FE-BALASAN-2026-12-23.md`](./HANDOFF-FE-BALASAN-2026-12-23.md)** — **Balasan resmi audit tim FE** (4 perbaikan selesai + bukti tes, sinkronisasi 60 baris `public.harga` Supabase, dan penegasan pembagian peran kembali ke BE Engineer).
 > - **[`docs/HANDOFF-PERUBAHAN-TIM-2026-12-23.md`](./HANDOFF-PERUBAHAN-TIM-2026-12-23.md)** — Ringkasan penuh seluruh perubahan BE v0.5.0 (Kontrak v2.2.0) & FE branch `fitur/agen-v2-mode-nyata`, panduan demo 2 perangkat, Portal Cosplay Vendor, dan setup Email Resend.
 > - **[`docs/HANDOFF-FE-2026-12-23.md`](./HANDOFF-FE-2026-12-23.md)** — Referensi kontrak endpoint v2.0.0, SSE streaming, dan payload katalog/komparasi hunian.
 
-> Dokumen ini **sudah lengkap dari A–Z** untuk tim Frontend (`Next.js`) mulai integrasi dari nol: setup `.env.local`, autentikasi tanpa login, pembungkus `fetch`, aturan format angka, diagram status (*state machine*), daftar seluruh **33 endpoint (v2.0.0)** beserta payload & responsnya, kode galat, hingga pemetaan ke 5 layar UI + rubrik Guidebook.
+> Dokumen ini **sudah lengkap dari A–Z** untuk tim Frontend (`Next.js`) mulai integrasi dari nol: setup `.env.local`, autentikasi tanpa login, pembungkus `fetch`, aturan format angka, diagram status (*state machine*), daftar seluruh endpoint beserta payload & responsnya, kode galat, hingga pemetaan ke 5 layar UI + rubrik Guidebook.
 
 ---
 

@@ -38,6 +38,7 @@ import {
   profilDanaSchema,
   queryHargaSchema,
   queryKatalogRumahSchema,
+  queryOpsiVendorSchema,
   queryReferensiPasarSchema,
   rencanaKprSchema,
   tanyaAgenSchema,
@@ -413,6 +414,12 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
   app.get('/api/rencana/:id/rumah-terdekat', async (c) => {
     const id = parseDenganSkema(c.req.param('id'), uuidSchema);
     return sukses(c, await layanan.rumahTerdekat(c.get('akses'), id));
+  });
+
+  app.get('/api/rencana/:id/opsi-vendor', async (c) => {
+    const id = parseDenganSkema(c.req.param('id'), uuidSchema);
+    const query = parseDenganSkema(c.req.query(), queryOpsiVendorSchema);
+    return sukses(c, await layanan.ambilOpsiVendor(c.get('akses'), id, query));
   });
 
   app.get('/api/rencana/:id/ringkasan-keluarga', async (c) => {

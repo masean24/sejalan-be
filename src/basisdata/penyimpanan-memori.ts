@@ -272,6 +272,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       batas_tunggu_bulan: data.batas_tunggu_bulan,
       target_tamu: data.target_tamu ?? 300,
       harga_per_tamu: data.harga_per_tamu ?? 200_000,
+      biaya_gedung: data.biaya_gedung ?? 0,
       kebutuhan_lain: data.kebutuhan_lain ?? 60_000_000,
       jumlah_susun_ulang: 0,
       kedaluwarsa,
@@ -359,6 +360,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     pengaturan: {
       target_tamu: number;
       harga_per_tamu: number;
+      biaya_gedung?: number;
       kebutuhan_lain: number;
       kota_kab?: string;
       batas_tunggu_bulan?: number;
@@ -375,6 +377,8 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     const berubah =
       rencana.target_tamu !== pengaturan.target_tamu ||
       rencana.harga_per_tamu !== pengaturan.harga_per_tamu ||
+      (pengaturan.biaya_gedung !== undefined &&
+        rencana.biaya_gedung !== pengaturan.biaya_gedung) ||
       rencana.kebutuhan_lain !== pengaturan.kebutuhan_lain ||
       (pengaturan.kota_kab !== undefined && rencana.kota_kab !== pengaturan.kota_kab) ||
       (pengaturan.batas_tunggu_bulan !== undefined &&
@@ -382,6 +386,9 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
 
     rencana.target_tamu = pengaturan.target_tamu;
     rencana.harga_per_tamu = pengaturan.harga_per_tamu;
+    if (pengaturan.biaya_gedung !== undefined) {
+      rencana.biaya_gedung = pengaturan.biaya_gedung;
+    }
     rencana.kebutuhan_lain = pengaturan.kebutuhan_lain;
     if (pengaturan.kota_kab !== undefined) rencana.kota_kab = pengaturan.kota_kab;
     if (pengaturan.batas_tunggu_bulan !== undefined) {

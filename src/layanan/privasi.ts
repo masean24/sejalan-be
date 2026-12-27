@@ -38,6 +38,7 @@ export interface RencanaLengkapInternal {
   batas_tunggu_bulan: number;
   target_tamu: number;
   harga_per_tamu: number;
+  biaya_gedung: number;
   kebutuhan_lain: number;
   jumlah_susun_ulang: number;
   /** Vendor yang dipakai di hitungan setelah beberapa vendor dibandingkan. */
@@ -171,6 +172,7 @@ export function tampilanUntuk(
     batas_tunggu_bulan: rencana.batas_tunggu_bulan,
     target_tamu: rencana.target_tamu,
     harga_per_tamu: rencana.harga_per_tamu,
+    biaya_gedung: rencana.biaya_gedung ?? 0,
     kebutuhan_lain: rencana.kebutuhan_lain,
     jumlah_susun_ulang: rencana.jumlah_susun_ulang,
     vendor_terpilih: rencana.vendor_terpilih ?? null,

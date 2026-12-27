@@ -141,6 +141,7 @@ describe('Angka pengguna tidak bisa ditimpa argumen alat dari LLM', () => {
       batas_tunggu_bulan: demo.batas_tunggu_bulan,
       target_tamu: demo.target_tamu,
       harga_per_tamu: 150_000,
+      biaya_gedung: 0,
       kebutuhan_lain: 40_000_000,
     });
     await agen.jalankanLangkah(akses, r.id);

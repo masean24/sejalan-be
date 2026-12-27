@@ -22,10 +22,12 @@
 | `POST /api/rencana` | Buat rencana baru, kosong atau dari contoh demo. Rencana kosong tidak berisi profil dana dan rencana rumah | F12 |
 | `DELETE /api/rencana/[id]` | Hapus rencana beserta isinya. Hanya pembuatnya | Privasi |
 | `GET /api/rencana/[id]?sebagai=` | Ambil rencana untuk satu pihak | Semua |
+| `PUT /api/rencana/[id]/pesta` | Simpan pengaturan pesta (`target_tamu`, `harga_per_tamu`, `biaya_gedung` opsional, `kebutuhan_lain`, `kota_kab`, `batas_tunggu_bulan`) | F4 |
 | `PUT /api/rencana/[id]/profil` | Simpan profil dana | F1 |
 | `PUT /api/rencana/[id]/kpr` | Simpan rencana KPR | F2 |
 | `PUT /api/rencana/[id]/masukan` | Simpan masukan pihak aktif | F5 |
-| `POST /api/rencana/[id]/skenario` | Hitung tiga skenario | F4 |
+| `POST /api/rencana/[id]/skenario` | Hitung tiga skenario (menyertakan `biaya_gedung`) | F4 |
+| `GET /api/rencana/[id]/opsi-vendor` | Opsi vendor simulasi, acuan vendor nyata, dan kombinasi paket yang dinilai terhadap batas anggaran pesta (tanpa `batas_rahasia`) | F7, F8 |
 | `GET /api/kpr/subsidi?...` | Cek syarat KPR subsidi | F3 |
 | `GET /api/harga?kategori=&kota_kab=` | Ambil data harga beserta sumbernya | F7 |
 | `POST /api/rencana/[id]/pesan` | Simpan draf pesan vendor | F8 |
@@ -36,7 +38,7 @@
 | `POST /api/rencana/[id]/atur-ulang` | Kembalikan data demo ke awal. Ditolak untuk rencana sungguhan | F12 |
 | `GET /api/kesehatan` | Cek aplikasi dan basis data | Jaga |
 
-Endpoint agen (`/api/agen/...`) dibuat peran AI dan memanggil alat di bawah.
+Endpoint agen (`/api/agen/...`, termasuk `POST /api/rencana/[id]/agen/jalankan` yang kini menerima `vendor_ids` atau `vendor_pilihan` hasil pilihan manusia) dibuat peran AI dan memanggil alat di bawah.
 
 ## Kontrak alat agen
 
