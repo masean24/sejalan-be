@@ -161,6 +161,11 @@ function pastikanJawabanObrolan(
   return teks;
 }
 
+/** AI kadang hanya mengembalikan "." atau "...". Teks tanpa huruf dan angka bukan jawaban untuk pengguna. */
+export function berisiJawaban(teks: string): boolean {
+  return /[\p{L}\p{N}]/u.test(teks);
+}
+
 /** Mengembalikan null bila argumen dari AI bukan objek JSON yang sah. */
 function bacaArgumenAlat(mentah: string | undefined): Record<string, unknown> | null {
   try {
@@ -372,6 +377,7 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
 
     try {
       const teks = await this.tanyaAgnes(promptSistem, promptPengguna, 10_000);
+      if (!berisiJawaban(teks)) throw new Error('Jawaban Agnes AI kosong.');
       return {
         ringkasan: teks.trim(),
         penyediaDipakai: 'agnes',
@@ -380,6 +386,7 @@ export class PenyediaLlmGanda implements KlienLlmAbstrak {
     } catch {
       try {
         const teks = await this.tanyaGemini(promptSistem, promptPengguna, 10_000);
+        if (!berisiJawaban(teks)) throw new Error('Jawaban Gemini kosong.');
         return {
           ringkasan: teks.trim(),
           penyediaDipakai: 'gemini',
