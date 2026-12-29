@@ -66,7 +66,7 @@ import {
   saringObjekSensitif,
   type RencanaLengkapInternal,
 } from '../layanan/privasi.js';
-import { PenyediaLlmGanda, type HasilEkstraksiLlm, type KlienLlmAbstrak } from './penyedia-llm.js';
+import { berisiJawaban, PenyediaLlmGanda, type HasilEkstraksiLlm, type KlienLlmAbstrak } from './penyedia-llm.js';
 import { ATURAN_SYARAT_PIHAK, blokSyaratPihak } from './syarat-pihak.js';
 
 export type NamaSubAgen = 'penjaga_hunian' | 'mediator_pasangan' | 'auditor_vendor';
@@ -801,7 +801,10 @@ export class PengaturAgenSejalan {
     };
   }
 
-  /** Menjalankan AI, lalu membuang kalimat berisi rupiah yang tidak berasal dari data rencana, pertanyaan, atau hasil alat. */
+  /**
+   * Menjalankan AI, lalu membuang kalimat berisi rupiah yang tidak berasal dari data rencana, pertanyaan, atau hasil alat.
+   * Ringkasan kosong berarti pemanggil memakai jawaban cadangan dari hitungan sistem.
+   */
   private async jalankanLoopTepercaya(
     opsi: Parameters<KlienLlmAbstrak['jalankanLoopAlat']>[0],
   ): Promise<Awaited<ReturnType<KlienLlmAbstrak['jalankanLoopAlat']>>> {
@@ -819,9 +822,14 @@ export class PengaturAgenSejalan {
       bersihkanFormatTeksPonsel(loop.ringkasan),
       nominalTepercaya,
     );
-    if (!pembukaTerbuang) return { ...loop, ringkasan: teks };
     // Tanpa kalimat pembuka, sisa jawabannya tidak nyambung, jadi dipakai jawaban cadangan yang utuh
-    return { ...loop, ringkasan: '', modeCadangan: true, alasanFallback: 'Jawaban AI berisi angka uang yang tidak dikenal.' };
+    if (pembukaTerbuang) {
+      return { ...loop, ringkasan: '', modeCadangan: true, alasanFallback: 'Jawaban AI berisi angka uang yang tidak dikenal.' };
+    }
+    if (!berisiJawaban(teks)) {
+      return { ...loop, ringkasan: '', modeCadangan: true, alasanFallback: loop.alasanFallback ?? 'Jawaban AI kosong.' };
+    }
+    return { ...loop, ringkasan: teks };
   }
 
   private async jalankanAlatTervalidasi(
