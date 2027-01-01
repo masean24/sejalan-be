@@ -110,7 +110,7 @@ export interface VendorDibandingkan {
   biaya_tambahan: number;
   /** Harga paket dan semua biaya yang sudah ada angkanya. Null bila harga paket belum ditulis. */
   total: number | null;
-  /** Kutipan biaya yang disebut vendor tanpa angka. */
+  /** Kutipan biaya yang angkanya belum pasti: tidak ditulis, atau hanya perkiraan. */
   belum_jelas: string[];
   catatan: string[];
   rincian: KlasifikasiBiayaTambahan;
@@ -222,7 +222,7 @@ function nilaiVendor(
     vendorPenuh && 'Jadwal vendor ini sudah penuh.',
     !vendorPenuh && !adaHarga && 'Vendor belum menulis harga paketnya.',
     mencurigakan && 'Balasannya berisi perintah untuk sistem, jadi vendor ini tidak diusulkan.',
-    belumJelas.length > 0 && 'Ada biaya yang disebut tanpa angka, jadi totalnya masih bisa naik.',
+    belumJelas.length > 0 && 'Ada biaya yang angkanya belum pasti, jadi totalnya masih bisa naik.',
     adaHarga && !menyebutPajak && 'Vendor belum menulis soal pajak dan layanan. Tanyakan dulu.',
     biaya.some((b) => b.jenis === JENIS_TAMU_TAMBAHAN) &&
       'Ada biaya tambahan bila tamu yang datang melebihi pesanan.',
@@ -266,7 +266,7 @@ function alasanUsulan(usulan: VendorDibandingkan | null, daftar: VendorDibanding
       );
     } else if (v.status === 'belum_pasti') {
       kalimat.push(
-        `${v.vendor_nama} baru menulis ${formatRupiah(v.total)} dan masih punya biaya tanpa angka, jadi belum bisa disebut lebih murah.`,
+        `${v.vendor_nama} baru menulis ${formatRupiah(v.total)} dan masih punya biaya yang belum pasti, jadi belum bisa disebut lebih murah.`,
       );
     }
   }

@@ -324,6 +324,107 @@ export function validasiBiayaTerhadapKutipan(
   });
 }
 
+/** Satu nominal rupiah yang ditulis vendor, dengan angka ("Rp2.500.000", "2,5 jt") atau kata ("tiga juta"). */
+const NOMINAL_TERTULIS =
+  /(?:rp\.?\s*)?(?<!\d)\d{1,12}(?:[.,]\d{1,6})?\s*(?:jt|juta|rb|ribu|k)(?:-?an)?\b|(?:rp\.?\s*)?(?<!\d)\d{1,3}(?:\.\d{3})+(?!\.?\d|\s*(?:watt|va|kva|tamu|pax|porsi|orang|undangan|kursi|buah|unit|pcs|meter|m2|m²|jam|hari|km|kg|gram|ml|liter)\b)|rp\.?\s*\d{4,15}|\b(?:satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|seratus|setengah)\b[a-z\s]{0,40}?\b(?:ribu|juta|miliar|milyar)\b|\bse(?:juta|ribu)\b/gi;
+/** "sekitar Rp2 juta", "mulai dari Rp3 juta", "estimasi biaya listrik Rp2 juta" */
+const POLA_PERKIRAAN_SEBELUM_ANGKA =
+  /(?:\b(?:sekitar|kira-?\s?kira|kurang\s+lebih|kurleb|berkisar|mulai|start(?:ing)?|rata-rata)|±|\+\/-)(?:\s+(?:dari|from|harga|di|antara|angka))*\s*:?\s*$|\b(?:estimasi|perkiraan|kisaran|range)(?:\s+[a-z]+){0,3}\s*:?\s*$/i;
+/** "Rp750.000, bisa berubah", "Rp2,5 juta tergantung pemakaian", "Rp1.500.000 belum fix" */
+const POLA_PERKIRAAN_SESUDAH_ANGKA =
+  /^(?:,-)?\s*(?:rupiah\b)?\s*(?:(?:per|\/)\s*[a-z]+)?[\s,;(]*(?:(?:tapi|tetapi|namun|masih|ini|itu|harga(?:nya)?|biaya(?:nya)?|angka(?:nya)?|ya|kak|kakak)\s+)*(?:(?:bisa|dapat|mungkin|akan)\s+(?:berubah|naik|lebih|bertambah|menyesuaikan)|tergantung|menyesuaikan|(?:belum|blm)\s+(?:fix|pasti|final|tetap))\b/i;
+/** "3-4 juta", "Rp3.000.000 - Rp4.000.000", "200 sampai 300 ribu" */
+const RENTANG_NOMINAL =
+  /\d\s*(?:jt|juta|rb|ribu|k)?\s*(?:-|–|—|~|s\.?\/?d\.?|sampai(?:\s+dengan)?|hingga)\s*(?:rp\.?\s*\d|\d{1,3}(?:\.\d{3})+|\d+(?:[.,]\d+)?\s*(?:jt|juta|rb|ribu|k)\b)/gi;
+
+/**
+ * Vendor menulis angkanya sebagai perkiraan. Diputuskan dari tulisan vendor, bukan dari tanda AI, karena AI
+ * menilai balasan yang sama dengan cara berbeda. Biaya bersyarat ("lewat pukul 21.00 dikenakan Rp3.500.000")
+ * angkanya tetap pasti.
+ */
+function angkaMasihPerkiraan(kutipan: string, kalimat = kutipan): boolean {
+  const teks = normalisasiSpasi(kalimat);
+  const awalKutipan = Math.max(0, teks.indexOf(normalisasiSpasi(kutipan)));
+  const [nominal] = teks.slice(awalKutipan).matchAll(NOMINAL_TERTULIS);
+  if (!nominal) return false;
+  const awal = awalKutipan + nominal.index;
+  const akhir = awal + nominal[0].length;
+  return (
+    /(?:jt|juta|rb|ribu)-?an$/.test(nominal[0]) ||
+    POLA_PERKIRAAN_SEBELUM_ANGKA.test(teks.slice(0, awal)) ||
+    POLA_PERKIRAAN_SESUDAH_ANGKA.test(teks.slice(akhir)) ||
+    [...teks.matchAll(RENTANG_NOMINAL)].some((r) => r.index < akhir && r.index + r[0].length > awal)
+  );
+}
+
+function daftarNominal(teks: string): number[] {
+  return [...teks.matchAll(NOMINAL_TERTULIS)]
+    .map(([potongan]) => parseNominalDalamFrasa(potongan.replace(/-?an$/i, '')))
+    .filter((n): n is number => n !== null);
+}
+
+/** Nominal yang jelas tertulis di kutipan, walau AI mengosongkannya. Null bila angkanya milik biaya lain. */
+function nominalYangDikosongkan(item: ButirBiayaTerbongkar, lainnya: ButirBiayaTerbongkar[]): number | null {
+  if (POLA_TANPA_ANGKA.test(item.kutipan) || POLA_GRATIS.test(item.kutipan)) return null;
+  const [nominal, kedua] = daftarNominal(item.kutipan);
+  if (nominal === undefined || kedua !== undefined) return null;
+  const milikBiayaLain = lainnya.some((b) => b.nilai === nominal || daftarNominal(b.kutipan).includes(nominal));
+  return milikBiayaLain ? null : nominal;
+}
+
+/** "dikenakan biaya lembur Rp3.500.000", atau kalimat yang langsung menyebut harganya: "Sewa alat saji Rp6.000.000." */
+const POLA_DITAGIH =
+  /\b(?:dikenakan|kena|charge|biaya(?:nya)?|ditambah|tambahan|(?:belum|blm|tidak|tdk)\s+termasuk|di\s?luar\s+(?:paket|harga))\b|^[a-z\s/&]{4,40}\s(?:rp\.?\s*)?\d/i;
+/** Angka yang disebut vendor tetapi tidak menambah tagihan, misalnya isi paket, harga lama, atau jaminan. */
+const POLA_BUKAN_TAGIHAN =
+  /(?<!\b(?:belum|blm|tidak|tdk|bukan|nggak|ngga|gak|ga)\s+)\btermasuk\b|\b(?:senilai|bonus|diskon|potongan|cashback|hemat|sebelumnya|semula|tadinya|awalnya|normalnya|biasanya|jaminan|deposit|dikembalikan|refund|sendiri)\b|\b(?:tidak|tdk|nggak|ngga|gak|ga)\s+(?:perlu|usah|ada|jadi|dikenakan|kena)\b/i;
+
+/**
+ * Biaya tambahan yang tertulis jelas tetapi dilewatkan AI. Hanya dilengkapi bila vendor memang menagihnya,
+ * supaya tidak ada biaya karangan.
+ */
+function biayaYangTerlewat(
+  isiAsli: string,
+  jumlahTamu: number,
+  terbaca: ButirBiayaTerbongkar[],
+): ButirBiayaTerbongkar[] {
+  const jenisTerbaca = new Set(terbaca.map((b) => b.jenis));
+  const nominalTerbaca = new Set(terbaca.flatMap((b) => [b.nilai, ...daftarNominal(b.kutipan)]));
+  return ekstrakBiayaDeterministik(isiAsli, jumlahTamu).biaya.filter((b) => {
+    if (!b.nilai || adalahBiayaPokok(b.jenis) || b.jenis === 'biaya_lain' || jenisTerbaca.has(b.jenis)) return false;
+    const nominal = daftarNominal(b.kutipan);
+    if (nominal.length === 0 || nominal.some((n) => nominalTerbaca.has(n))) return false;
+    const kalimat = kalimatAsal(isiAsli, b.kutipan);
+    return POLA_DITAGIH.test(kalimat) && !POLA_BUKAN_TAGIHAN.test(kalimat) && !POLA_GRATIS.test(kalimat);
+  });
+}
+
+/**
+ * AI kadang memecah "layanan dan pajak 15%" menjadi layanan tanpa angka dan pajak 15%. Persennya sudah
+ * mencakup keduanya, jadi butir yang kosong bukan biaya lain yang perlu ditanyakan.
+ */
+function sudahTercakupPersen(
+  item: ButirBiayaTerbongkar,
+  semua: ButirBiayaTerbongkar[],
+  isiAsli: string,
+): boolean {
+  const pajakAtauLayananKosong =
+    item.nilai === null &&
+    /^(?:(?:biaya|jasa)[\s_]+)?(?:layanan|service(?:[\s_]charge)?|pajak|layanan_pajak)$/i.test(item.jenis) &&
+    !POLA_PERSEN_SATUAN.test(item.kutipan) &&
+    !POLA_TANPA_ANGKA.test(item.kutipan) &&
+    !/kebersihan/i.test(item.kutipan);
+  if (!pajakAtauLayananKosong) return false;
+  const kalimat = kalimatAsal(isiAsli, item.kutipan);
+  return semua.some(
+    (b) =>
+      b.nilai !== null &&
+      b.jenis === 'layanan_pajak' &&
+      POLA_PERSEN_SATUAN.test(b.kutipan) &&
+      kalimatAsal(isiAsli, b.kutipan) === kalimat,
+  );
+}
+
 /**
  * Menormalkan nominal hasil ekstraksi LLM memakai aritmetika bulat murni di backend
  * (Aturan 2: AI hanya mengekstrak kutipan & satuan; kode murni yang mengalikan per-tamu dan persen pajak).
@@ -346,7 +447,8 @@ export function hitungUlangNominalSatuanDanPersen(
     // Kutipan dari AI bisa sependek "350rb per orang", jadi nama jenisnya ikut dibaca
     const adalahPerTamu = adalahHargaPerTamu(`${item.jenis.replaceAll('_', ' ')} ${item.kutipan}`);
     const jenisSeragam = seragamkanJenisBiaya(item);
-    let nilaiBaru = item.nilai;
+    let nilaiBaru =
+      item.nilai ?? nominalYangDikosongkan(item, daftarBiaya.filter((lain) => lain !== item));
 
     const kalimat = isiAsli ? kalimatAsal(isiAsli, item.kutipan) : item.kutipan;
     if (!adalahBiayaPokok(jenisSeragam) && biayaDigratiskan(item.kutipan, kalimat)) {
@@ -389,7 +491,14 @@ export function hitungUlangNominalSatuanDanPersen(
       }
     }
 
-    return { ...item, nilai: nilaiBaru };
+    const angkaTertulis = nilaiBaru !== null && daftarNominal(item.kutipan).length > 0;
+    return {
+      ...item,
+      nilai: nilaiBaru,
+      perlu_ditanyakan: angkaTertulis
+        ? angkaMasihPerkiraan(item.kutipan, kalimat)
+        : nilaiBaru === null || item.perlu_ditanyakan,
+    };
   });
 
   const basisPokok = basisKatering > 0 ? basisKatering : basisPokokLain;
@@ -437,17 +546,24 @@ export function hitungUlangNominalSatuanDanPersen(
 
   // Tahap 3: Lengkapi biaya pajak/layanan berpersen dari isiAsli jika AI melewatkannya
   if (isiAsli && isiAsli.trim().length > 0) {
-    const sudahAdaPajak = tahap2.some(
+    const pajakTerbaca = tahap2.filter(
       (item) =>
         item.jenis === 'layanan_pajak' ||
         (POLA_PAJAK_LAYANAN.test(item.jenis) && POLA_PERSEN_SATUAN.test(item.kutipan)),
     );
-    if (!sudahAdaPajak) {
+    const persenTerbaca = new Set(pajakTerbaca.map((item) => bacaPersenBasisPoin(item.kutipan)));
+    // Pajak yang dibaca AI sebagai nominal sudah mewakili persennya
+    const pajakTanpaPersen = pajakTerbaca.some(
+      (item) => item.nilai !== null && bacaPersenBasisPoin(item.kutipan) === null,
+    );
+    if (!pajakTanpaPersen) {
       const det = ekstrakBiayaDeterministik(isiAsli, jumlahTamu);
       for (const d of det.biaya) {
         const persenBp = bacaPersenBasisPoin(d.kutipan);
         const adalahPajakPersen =
           persenBp !== null &&
+          !persenTerbaca.has(persenBp) &&
+          d.nilai !== 0 &&
           !adalahBiayaPokok(d.jenis) &&
           POLA_PAJAK_LAYANAN.test(`${d.jenis} ${d.kutipan}`);
         if (!adalahPajakPersen) continue;
@@ -463,6 +579,9 @@ export function hitungUlangNominalSatuanDanPersen(
         });
       }
     }
+    // Tahap 4: Samakan hasil walau AI melewatkan atau memecah biaya yang tertulis jelas
+    tahap2.push(...biayaYangTerlewat(isiAsli, jumlahTamu, tahap2));
+    return buangBiayaGanda(tahap2.filter((item) => !sudahTercakupPersen(item, tahap2, isiAsli)));
   }
 
   return buangBiayaGanda(tahap2);
@@ -956,7 +1075,7 @@ export function ekstrakBiayaDeterministik(
         jenis,
         nilai: nilaiAkhir,
         kutipan: klausa,
-        perlu_ditanyakan: false,
+        perlu_ditanyakan: angkaMasihPerkiraan(klausa, kalimat),
       });
     }
   }

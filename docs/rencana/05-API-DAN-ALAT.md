@@ -57,7 +57,7 @@ Skema Zod disimpan di `src/kontrak/alat.ts`. Peran AI memakai skema yang sama un
 | `kunci_rencana` | `rencana_id`, `versi` | `terkunci` atau daftar persetujuan yang kurang | `rencana.kunci` |
 
 Catatan:
-- `baca_penawaran` mengembalikan teks mentah. Peran AI yang mengekstrak biaya, lalu `simpan_biaya` memeriksa setiap biaya: `kutipan` wajib ada di `isi_asli`, dan biaya tanpa angka wajib `perlu_ditanyakan`.
+- `baca_penawaran` mengembalikan teks mentah. Peran AI yang mengekstrak biaya, lalu `simpan_biaya` memeriksa setiap biaya: `kutipan` wajib ada di `isi_asli`, dan biaya tanpa angka wajib `perlu_ditanyakan`. Bila angkanya tertulis, kode yang menentukan `perlu_ditanyakan` dari tulisan vendor ("sekitar", "mulai dari", "belum fix", atau rentang), bukan AI. Biaya bersyarat dengan angka jelas, seperti lembur lewat pukul 21.00, dianggap pasti.
 - `kirim_permintaan` tidak menerima tanda "sudah disetujui" dari agen. Layanan membaca persetujuan dari basis data.
 - Setiap pemanggilan alat dicatat di `riwayat_agen`, dengan masukan yang sudah disaring dari batas rahasia.
 

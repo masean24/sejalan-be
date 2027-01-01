@@ -74,7 +74,8 @@ describe('N21: cara membayar dan biaya bersyarat tidak menambah total', () => {
       'porsi darurat dengan kutipan pendek',
       PORSI_DARURAT,
       [['katering', 180_000, 'Rp180.000 per tamu'], ['katering', 210_000, 'Rp210.000 per tamu']],
-      [['katering', 54_000_000], ['tamu_tambahan', null]],
+      // Listrik untuk grup band dilewatkan AI, lalu dilengkapi dari teks balasannya
+      [['katering', 54_000_000], ['tamu_tambahan', null], ['listrik', 2_000_000]],
     ],
     [
       'harga dan syarat dalam satu kalimat',

@@ -833,7 +833,8 @@ export class PengaturAgenSejalan {
         if (balasan.biaya.length > 0) {
           // Sudah dibaca AI. Bila jumlah tamu berubah, angkanya cukup dihitung ulang tanpa AI.
           const biayaSekarang = biayaUntukTamu(balasan, jumlahTamu);
-          const angka = (daftar: ButirBiayaTerbongkar[]) => daftar.map((b) => b.nilai).join();
+          const angka = (daftar: ButirBiayaTerbongkar[]) =>
+            daftar.map((b) => `${b.nilai}:${b.perlu_ditanyakan}`).join();
           if (angka(biayaSekarang) !== angka(balasan.biaya)) {
             balasan.biaya = await this.layanan.simpanBiaya(akses, balasan.id, biayaSekarang);
           }
@@ -875,7 +876,7 @@ export class PengaturAgenSejalan {
         tipe: 'pikiran_agen',
         data: {
           agen: 'auditor_vendor',
-          pesan: `${v.vendor_nama}: ${v.total === null ? 'harga belum terbaca' : `${formatRupiah(v.total)}${v.status === 'belum_pasti' ? ', masih ada biaya tanpa angka' : ''}`}.`,
+          pesan: `${v.vendor_nama}: ${v.total === null ? 'harga belum terbaca' : `${formatRupiah(v.total)}${v.status === 'belum_pasti' ? ', masih ada biaya yang belum pasti' : ''}`}.`,
         },
       });
     }

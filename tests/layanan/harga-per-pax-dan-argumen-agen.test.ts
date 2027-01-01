@@ -45,6 +45,9 @@ describe('Harga satuan dengan garis miring, misalnya Rp185.000/pax', () => {
       ['katering', 55_500_000],
       ['layanan_pajak', 6_105_000],
       ['layanan_pajak', 5_550_000],
+      // Dua biaya ini dilewatkan AI, lalu dilengkapi dari teks balasannya
+      ['genset', 4_500_000],
+      ['lembur', 1_750_000],
     ]);
   });
 
