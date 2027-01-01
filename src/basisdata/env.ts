@@ -18,31 +18,42 @@ export interface KonfigurasiEnv {
   alertWebhookUrl: string;
 }
 
+function envIsi(kunci: string, bawaan = ''): string {
+  const nilai = process.env[kunci]?.trim();
+  return nilai && nilai.length > 0 ? nilai : bawaan;
+}
+
+function parsePort(mentah: string, bawaan = 8787): number {
+  const angka = Number(mentah);
+  return Number.isInteger(angka) && angka >= 1 && angka <= 65_535 ? angka : bawaan;
+}
+
 export function bacaEnv(): KonfigurasiEnv {
-  const asalMentah = process.env.ASAL_WEBSITE ?? 'http://localhost:3000';
+  const asalMentah = envIsi('ASAL_WEBSITE', 'http://localhost:3000');
   const asalWebsite = asalMentah
     .split(',')
-    .map((item) => item.trim())
+    .map((item) => item.trim().replace(/\/+$/, ''))
     .filter((item) => item.length > 0 && item !== '*');
 
+  const modelCadangan = envIsi('MODEL_CADANGAN', 'gemini-3.8-flash');
+
   return {
-    port: Number(process.env.PORT ?? 8787),
-    supabaseUrl: process.env.SUPABASE_URL ?? '',
-    supabasePublishableKey: process.env.SUPABASE_PUBLISHABLE_KEY ?? '',
-    supabaseSecretKey: process.env.SUPABASE_SECRET_KEY ?? '',
+    port: parsePort(envIsi('PORT', '8787')),
+    supabaseUrl: envIsi('SUPABASE_URL'),
+    supabasePublishableKey: envIsi('SUPABASE_PUBLISHABLE_KEY'),
+    supabaseSecretKey: envIsi('SUPABASE_SECRET_KEY'),
     asalWebsite: asalWebsite.length > 0 ? asalWebsite : ['http://localhost:3000'],
-    agnesApiKey: process.env.AGNES_API_KEY ?? '',
-    agnesBaseUrl: process.env.AGNES_BASE_URL ?? 'https://apihub.agnes-ai.com/v1',
-    googleApiKey: process.env.GOOGLE_API_KEY ?? '',
-    modelUtama: process.env.MODEL_UTAMA ?? 'agnes-3.0-flash',
-    modelCadangan: process.env.MODEL_CADANGAN ?? 'gemini-3.8-flash',
-    modelPencarian:
-      process.env.MODEL_PENCARIAN ?? process.env.MODEL_CADANGAN ?? 'gemini-3.8-flash',
-    tavilyApiKey: process.env.TAVILY_API_KEY ?? '',
-    resendApiKey: process.env.RESEND_API_KEY ?? '',
-    resendFromEmail: process.env.RESEND_FROM_EMAIL ?? '',
-    resendReplyDomain: process.env.RESEND_REPLY_DOMAIN ?? '',
-    resendWebhookSecret: process.env.RESEND_WEBHOOK_SECRET ?? '',
-    alertWebhookUrl: process.env.ALERT_WEBHOOK_URL ?? '',
+    agnesApiKey: envIsi('AGNES_API_KEY'),
+    agnesBaseUrl: envIsi('AGNES_BASE_URL', 'https://apihub.agnes-ai.com/v1'),
+    googleApiKey: envIsi('GOOGLE_API_KEY'),
+    modelUtama: envIsi('MODEL_UTAMA', 'agnes-3.0-flash'),
+    modelCadangan,
+    modelPencarian: envIsi('MODEL_PENCARIAN', modelCadangan),
+    tavilyApiKey: envIsi('TAVILY_API_KEY'),
+    resendApiKey: envIsi('RESEND_API_KEY'),
+    resendFromEmail: envIsi('RESEND_FROM_EMAIL'),
+    resendReplyDomain: envIsi('RESEND_REPLY_DOMAIN'),
+    resendWebhookSecret: envIsi('RESEND_WEBHOOK_SECRET'),
+    alertWebhookUrl: envIsi('ALERT_WEBHOOK_URL'),
   };
 }

@@ -25,16 +25,25 @@ export function judulSumberHarga(
     : `${harga.kota_kab} — Acuan ${harga.kategori} (rujukan umum, harga adalah perkiraan)`;
 }
 
+let cacheHarga: BarisHarga[] | null = null;
+
+export function resetCacheHarga(): void {
+  cacheHarga = null;
+}
+
 function cariJalurCsvHarga(): string {
   const kandidatCwd = resolve(process.cwd(), 'data/harga/harga.csv');
   if (existsSync(kandidatCwd)) return kandidatCwd;
   return fileURLToPath(new URL('../../data/harga/harga.csv', import.meta.url));
 }
 
-export function bacaCsvHarga(
-  jalurBerkas = cariJalurCsvHarga(),
-): BarisHarga[] {
-  const isi = readFileSync(jalurBerkas, 'utf8');
+export function bacaCsvHarga(jalurBerkas?: string): BarisHarga[] {
+  if (jalurBerkas === undefined && cacheHarga) {
+    return cacheHarga;
+  }
+  const jalurBawaan = jalurBerkas === undefined ? cariJalurCsvHarga() : undefined;
+  const target = jalurBerkas ?? jalurBawaan!;
+  const isi = readFileSync(target, 'utf8');
   const baris = isi
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -85,6 +94,9 @@ export function bacaCsvHarga(
       status: status as StatusData,
       catatan: sisaCatatan.join(','),
     });
+  }
+  if (jalurBerkas === undefined) {
+    cacheHarga = hasil;
   }
   return hasil;
 }

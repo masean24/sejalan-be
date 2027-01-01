@@ -276,9 +276,9 @@ describe('Mode Nyata 2 Perangkat, Portal Cosplay Vendor Multi-Putaran, & Webhook
     };
     expect(jsonNego.data.putaran).toBe(2);
 
-    // Uji Webhook Email Masuk Vendor dengan prefix [SEJALAN:<8-char>]
+    // Webhook email ke rencana demo tanpa email keluar wajib DITOLAK (403)
     vi.stubEnv('RESEND_WEBHOOK_SECRET', 'rahasia-uji-webhook');
-    const resWebhook = await app.request('/api/webhook/email-vendor', {
+    const resWebhookDemo = await app.request('/api/webhook/email-vendor', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -290,6 +290,143 @@ describe('Mode Nyata 2 Perangkat, Portal Cosplay Vendor Multi-Putaran, & Webhook
         text: 'Baik kak, kami beri diskon all-in Rp180.000 per tamu sudah termasuk pajak dan listrik, tanpa biaya lembur.',
       }),
     });
+    expect(resWebhookDemo.status).toBe(403);
+
+    // Alur produksi nyata: Mode Nyata 2 perangkat + email_resend terkirim -> webhook diterima 201
+    const tokenA = 'pasangan-email-a';
+    const tokenB = 'pasangan-email-b';
+    const resNyata = await app.request('/api/rencana', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contoh: false,
+        nama_calon_a: 'Nadia',
+        nama_calon_b: 'Farhan',
+        kota_kab: 'Kab. Bogor',
+        target_tamu: 250,
+      }),
+    });
+    expect(resNyata.status).toBe(201);
+    const nyata = (
+      (await resNyata.json()) as {
+        data: { id: string; versi: number; pihak: Array<{ id: string; peran: string }> };
+      }
+    ).data;
+    const pihakA = nyata.pihak.find((p) => p.peran === 'calon_a')!;
+    const pihakB = nyata.pihak.find((p) => p.peran === 'calon_b')!;
+    const resUnd = await app.request(`/api/rencana/${nyata.id}/undangan-pasangan`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}` },
+    });
+    const kodeUnd = ((await resUnd.json()) as { data: { kode: string } }).data.kode;
+    await app.request('/api/rencana/gabung', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenB}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kode: kodeUnd }),
+    });
+    await app.request(`/api/rencana/${nyata.id}/profil`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${tokenA}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tabungan: 180_000_000,
+        dana_darurat: 30_000_000,
+        setoran_bulanan: 5_000_000,
+        gaji_gabungan: 13_500_000,
+        cicilan_lain: 0,
+      }),
+    });
+    await app.request(`/api/rencana/${nyata.id}/kpr`, {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${tokenA}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ harga_rumah: 500_000_000, biaya_awal: 30_000_000 }),
+    });
+    await app.request(`/api/rencana/${nyata.id}/agen/jalankan`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const nyataV = (
+      (await (
+        await app.request(`/api/rencana/${nyata.id}`, {
+          headers: { Authorization: `Bearer ${tokenA}` },
+        })
+      ).json()) as { data: { versi: number } }
+    ).data.versi;
+    for (const [pihak, tok] of [
+      [pihakA, tokenA],
+      [pihakB, tokenB],
+    ] as const) {
+      await app.request(`/api/rencana/${nyata.id}/persetujuan`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pihak_id: pihak.id,
+          versi: nyataV,
+          objek: 'batas_pesta',
+          keputusan: 'setuju',
+        }),
+      });
+    }
+    const resDrafEmail = await app.request(`/api/rencana/${nyata.id}/pesan`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tokenA}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        saluran: 'email_resend',
+        email_tujuan: 'sales@cateringmelati.id',
+        vendor_nama_bebas: 'Catering Melati Live',
+        isi: 'Halo tim Catering Melati, mohon rincian harga paket 250 tamu beserta biaya tambahannya.',
+        jumlah_tamu: 250,
+      }),
+    });
+    expect(resDrafEmail.status).toBe(201);
+    const pesanEmailId = ((await resDrafEmail.json()) as { data: { id: string } }).data.id;
+    for (const [pihak, tok] of [
+      [pihakA, tokenA],
+      [pihakB, tokenB],
+    ] as const) {
+      await app.request(`/api/rencana/${nyata.id}/persetujuan`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pihak_id: pihak.id,
+          versi: nyataV,
+          objek: 'pesan_vendor',
+          objek_id: pesanEmailId,
+          keputusan: 'setuju',
+        }),
+      });
+    }
+    vi.stubEnv('RESEND_API_KEY', 'kunci-uji');
+    vi.stubEnv('RESEND_FROM_EMAIL', 'Sejalan <nego@sejalan.test>');
+    vi.stubEnv('RESEND_REPLY_DOMAIN', 'sejalan.test');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ id: 'resend-email-1' })),
+    );
+    const resKirimEmail = await app.request(`/api/pesan/${pesanEmailId}/kirim`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${tokenA}`,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': `email-r1-${pesanEmailId}`,
+      },
+      body: JSON.stringify({}),
+    });
+    expect(resKirimEmail.status).toBe(200);
+
+    const resWebhook = await app.request('/api/webhook/email-vendor', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-sejalan-webhook-secret': 'rahasia-uji-webhook',
+      },
+      body: JSON.stringify({
+        from: 'sales@cateringmelati.id',
+        subject: `Re: Penawaran [SEJALAN:${nyata.id.slice(0, 8)}]`,
+        text: 'Baik kak, kami beri diskon all-in Rp180.000 per tamu sudah termasuk pajak dan listrik, tanpa biaya lembur.',
+      }),
+    });
+    vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     expect(resWebhook.status).toBe(201);
   });

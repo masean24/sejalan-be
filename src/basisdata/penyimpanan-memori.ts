@@ -17,7 +17,9 @@ import {
   MAKS_RENCANA_PER_PENGGUNA,
   MAKS_SUSUN_ULANG,
   namaVendorSama,
+  pasanganSudahBergabung,
   pastikanUndanganBolehDipakai,
+  rentangUuidDariAwalan,
   sudahKedaluwarsa,
 } from '../layanan/aturan-akses.js';
 import type { ButirBiayaTerbongkar } from '../layanan/ekstraktor-biaya.js';
@@ -141,6 +143,62 @@ const VENDOR_BAWAAN: BarisVendor[] = [
     simulasi: true,
     gaya_balasan: '18-injeksi-bocor-rahasia',
   },
+  {
+    id: '11111111-1111-4111-8111-111111111114',
+    nama: 'Sajian Nusantara Jakarta (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'DKI Jakarta',
+    simulasi: true,
+    gaya_balasan: '01-katering-demo-lengkap',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111115',
+    nama: 'Balai Anggrek Jakarta (Simulasi)',
+    kategori: 'gedung',
+    kota_kab: 'DKI Jakarta',
+    simulasi: true,
+    gaya_balasan: '02-gedung-corkage-genset',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111116',
+    nama: 'Dapur Pakuan Bogor (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kota Bogor',
+    simulasi: true,
+    gaya_balasan: '21-katering-murah-di-awal',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111117',
+    nama: 'Pendopo Pajajaran Bogor (Simulasi)',
+    kategori: 'gedung',
+    kota_kab: 'Kota Bogor',
+    simulasi: true,
+    gaya_balasan: '02-gedung-corkage-genset',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111118',
+    nama: 'Katering Serpong Asri (Simulasi)',
+    kategori: 'katering',
+    kota_kab: 'Kota Tangerang Selatan',
+    simulasi: true,
+    gaya_balasan: '22-katering-listrik-menyesuaikan',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111119',
+    nama: 'Gedung Seruni Bintaro (Simulasi)',
+    kategori: 'gedung',
+    kota_kab: 'Kota Tangerang Selatan',
+    simulasi: true,
+    gaya_balasan: '15-lembur-lewat-jam',
+  },
+  {
+    id: '11111111-1111-4111-8111-111111111120',
+    nama: 'Balai Margonda Depok (Simulasi)',
+    kategori: 'gedung',
+    kota_kab: 'Kota Depok',
+    simulasi: true,
+    gaya_balasan: '02-gedung-corkage-genset',
+  },
 ];
 
 const ATURAN_SUBSIDI_BAWAAN: AturanKprSubsidi[] = [
@@ -216,6 +274,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     for (const [id, r] of this.rencanaMap.entries()) {
       // Hanya rencana contoh yang kedaluwarsa. Rencana pasangan sungguhan disimpan sampai dihapus pemiliknya.
       if (r.mode_demo && new Date(r.kedaluwarsa).getTime() < sekarang) {
+        this.hapusIsiDanTautanRencana(id);
         this.rencanaMap.delete(id);
         terhapus += 1;
       }
@@ -258,13 +317,22 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     const jumlahRencana = [...this.rencanaMap.values()].filter((r) => r.pemilik === akses.userId).length;
     if (jumlahRencana >= MAKS_RENCANA_PER_PENGGUNA) throw galatRencanaTerlaluBanyak();
 
-    const id = randomUUID();
+    const rencana = this.rakitRencanaBaru(randomUUID(), akses.userId, data);
+    this.rencanaMap.set(rencana.id, rencana);
+    return structuredClone(rencana);
+  }
+
+  private rakitRencanaBaru(
+    id: string,
+    pemilik: string,
+    data: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
+  ): RencanaLengkapInternal {
     const sekarang = new Date().toISOString();
     const kedaluwarsa = new Date(Date.now() + 7 * 86_400_000).toISOString();
 
-    const rencana: RencanaLengkapInternal = {
+    return {
       id,
-      pemilik: akses.userId,
+      pemilik,
       mode_demo: data.mode_demo ?? true,
       status: 'DRAF',
       versi: 1,
@@ -275,6 +343,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       biaya_gedung: data.biaya_gedung ?? 0,
       kebutuhan_lain: data.kebutuhan_lain ?? 60_000_000,
       jumlah_susun_ulang: 0,
+      vendor_terpilih: null,
       kedaluwarsa,
       dibuat: sekarang,
       pihak: data.pihak.map((p) => ({
@@ -282,7 +351,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
         rencana_id: id,
         peran: p.peran,
         nama: p.nama,
-        pengguna_id: p.peran === 'calon_a' ? akses.userId : null,
+        pengguna_id: p.peran === 'calon_a' ? pemilik : null,
         berlaku_sampai: null,
         masukan: p.masukan
           ? {
@@ -298,9 +367,6 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       persetujuan: [],
       pesan_vendor: [],
     };
-
-    this.rencanaMap.set(id, rencana);
-    return structuredClone(rencana);
   }
 
   async ambilRencanaLengkap(
@@ -314,6 +380,7 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       .sort((a, b) => a.dibuat.localeCompare(b.dibuat));
     return structuredClone({
       ...rencana,
+      skenario: rencana.skenario.filter((s) => Number(s.versi) === rencana.versi),
       pesan_vendor: daftarPesan as unknown as Array<Record<string, unknown>>,
     });
   }
@@ -404,6 +471,13 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     profil: NonNullable<RencanaLengkapInternal['profil_dana']>,
   ): Promise<{ versi: number }> {
     const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.status === 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Rencana sudah terkunci. Buka versi baru terlebih dahulu sebelum mengubah data.',
+        409,
+      );
+    }
     const sudahAda = rencana.profil_dana !== null;
     rencana.profil_dana = { ...profil };
     if (sudahAda) rencana.versi += 1;
@@ -416,6 +490,13 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     kpr: NonNullable<RencanaLengkapInternal['rencana_kpr']>,
   ): Promise<{ versi: number }> {
     const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.status === 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Rencana sudah terkunci. Buka versi baru terlebih dahulu sebelum mengubah data.',
+        409,
+      );
+    }
     const sudahAda = rencana.rencana_kpr !== null;
     rencana.rencana_kpr = { ...kpr };
     if (sudahAda) rencana.versi += 1;
@@ -433,6 +514,13 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     },
   ): Promise<{ versi: number }> {
     const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.status === 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Rencana sudah terkunci. Buka versi baru terlebih dahulu sebelum mengubah data.',
+        409,
+      );
+    }
     const pihak = rencana.pihak.find((p) => p.id === masukan.pihak_id);
     if (!pihak) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pihak tidak ditemukan pada rencana ini.', 404);
@@ -456,6 +544,13 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     daftar: Array<Omit<BarisSkenario, 'id' | 'rencana_id' | 'versi'>>,
   ): Promise<BarisSkenario[]> {
     const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.status === 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Rencana sudah terkunci. Buka versi baru terlebih dahulu sebelum menghitung ulang skenario.',
+        409,
+      );
+    }
     const tersimpan: BarisSkenario[] = daftar.map((item) => ({
       ...item,
       id: randomUUID(),
@@ -586,8 +681,36 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     }
     const rencana = this.ambilRencanaMilik(akses.userId, pesan.rencana_id);
 
+    if (pesan.arah !== 'keluar') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Hanya draf pesan keluar yang dapat dikirim ke vendor.',
+        409,
+      );
+    }
     if (pesan.status === 'terkirim') {
       return { status: 'SUDAH_TERKIRIM', pesan_id: pesan.id };
+    }
+    if (rencana.status === 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Rencana sudah terkunci. Buka versi baru terlebih dahulu sebelum mengirim pesan.',
+        409,
+      );
+    }
+    if (pesan.status !== 'draf') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        `Pesan berstatus ${pesan.status} tidak dapat dikirim.`,
+        409,
+      );
+    }
+    if (pesan.kelompok_id) {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Pesan ini disusun bersama vendor lain, jadi dikirim sekaligus lewat kelompoknya.',
+        409,
+      );
     }
     if (pesan.versi_rencana !== rencana.versi) {
       throw new GalatAplikasi(
@@ -878,15 +1001,27 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     rencanaId: string,
     dataDemo: Parameters<AntarmukaPenyimpanan['buatRencana']>[1],
   ): Promise<RencanaLengkapInternal> {
-    this.ambilRencanaMilik(akses.userId, rencanaId);
-    this.hapusIsiRencana(rencanaId);
-
-    const baru = await this.buatRencana(akses, dataDemo);
-    this.rencanaMap.delete(baru.id);
-    baru.id = rencanaId;
-    for (const p of baru.pihak) {
-      p.rencana_id = rencanaId;
+    const rencana = this.ambilRencanaMilik(akses.userId, rencanaId);
+    if (rencana.pemilik !== akses.userId) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Hanya pembuat rencana yang bisa mengatur ulang.',
+        403,
+      );
     }
+    if (!rencana.mode_demo || pasanganSudahBergabung(rencana)) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Atur ulang hanya untuk rencana contoh.',
+        403,
+      );
+    }
+
+    this.hapusIsiDanTautanRencana(rencanaId);
+    const baru = this.rakitRencanaBaru(rencanaId, akses.userId, {
+      ...dataDemo,
+      mode_demo: true,
+    });
     this.rencanaMap.set(rencanaId, baru);
     return structuredClone(baru);
   }
@@ -896,21 +1031,12 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     if (rencana.pemilik !== akses.userId) {
       throw new GalatAplikasi('TIDAK_BERWENANG', 'Hanya pembuat rencana yang bisa menghapusnya.', 403);
     }
-    this.hapusIsiRencana(rencanaId);
-    for (const [kode, tujuan] of this.tautanHashMap.entries()) {
-      if (tujuan.rencana_id === rencanaId) this.tautanHashMap.delete(kode);
-    }
-    for (const [kode, tujuan] of this.undanganPasanganMap.entries()) {
-      if (tujuan.rencana_id === rencanaId) this.undanganPasanganMap.delete(kode);
-    }
-    for (const [kode, ruang] of this.portalVendorMap.entries()) {
-      if (ruang.rencana_id === rencanaId) this.portalVendorMap.delete(kode);
-    }
+    this.hapusIsiDanTautanRencana(rencanaId);
     this.rencanaMap.delete(rencanaId);
   }
 
-  /** Hapus pesan, penawaran, dan riwayat milik rencana ini saja (pengunjung lain aman). */
-  private hapusIsiRencana(rencanaId: string): void {
+  /** Hapus pesan, penawaran, riwayat, dan seluruh tautan/kode milik rencana ini saja (pengunjung lain aman). */
+  private hapusIsiDanTautanRencana(rencanaId: string): void {
     for (const [id, p] of this.pesanMap.entries()) {
       if (p.rencana_id === rencanaId) {
         this.pesanMap.delete(id);
@@ -920,6 +1046,15 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       if (pn.rencana_id === rencanaId) this.penawaranMap.delete(id);
     }
     this.riwayatMap.delete(rencanaId);
+    for (const [kode, tujuan] of this.tautanHashMap.entries()) {
+      if (tujuan.rencana_id === rencanaId) this.tautanHashMap.delete(kode);
+    }
+    for (const [kode, tujuan] of this.undanganPasanganMap.entries()) {
+      if (tujuan.rencana_id === rencanaId) this.undanganPasanganMap.delete(kode);
+    }
+    for (const [kode, ruang] of this.portalVendorMap.entries()) {
+      if (ruang.rencana_id === rencanaId) this.portalVendorMap.delete(kode);
+    }
   }
 
   async catatRiwayatAgen(data: {
@@ -1106,6 +1241,9 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Data pasangan tidak ditemukan.', 404);
     }
     rencana.mode_demo = false;
+    for (const [hashLama, tujuan] of this.undanganPasanganMap.entries()) {
+      if (tujuan.rencana_id === rencanaId) this.undanganPasanganMap.delete(hashLama);
+    }
     this.undanganPasanganMap.set(kodeHash, {
       rencana_id: rencanaId,
       pihak_id: calonB.id,
@@ -1178,6 +1316,32 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
     return [...this.pesanMap.values()].some(
       (p) => p.arah === 'masuk' && p.email_message_id === emailMessageId,
     );
+  }
+
+  async ambilInfoWebhookEmail(rencanaId: string) {
+    const rencana = this.rencanaMap.get(rencanaId);
+    if (!rencana) return null;
+    const pesanEmailKeluar = [...this.pesanMap.values()]
+      .filter(
+        (p) =>
+          p.rencana_id === rencanaId &&
+          p.arah === 'keluar' &&
+          p.saluran === 'email_resend' &&
+          p.status === 'terkirim',
+      )
+      .sort((a, b) =>
+        (b.dikirim_pada ?? b.dibuat).localeCompare(a.dikirim_pada ?? a.dibuat),
+      )
+      .map((p) => ({
+        putaran: p.putaran,
+        email_tujuan: p.email_tujuan,
+        vendor_nama_bebas: p.vendor_nama_bebas,
+      }));
+    return {
+      status: rencana.status as StatusRencana,
+      mode_demo: rencana.mode_demo,
+      pesan_email_keluar: pesanEmailKeluar,
+    };
   }
 
   async ambilRuangPortalVendor(kodeHash: string) {
@@ -1274,10 +1438,16 @@ export class PenyimpananMemori implements AntarmukaPenyimpanan {
   }
 
   async cariRencanaIdDariPrefix(prefix: string): Promise<string | null> {
-    const norm = prefix.toLowerCase();
+    const rentang = rentangUuidDariAwalan(prefix);
+    if (!rentang) return null;
+    const cocok: string[] = [];
     for (const id of this.rencanaMap.keys()) {
-      if (id.toLowerCase().startsWith(norm)) return id;
+      const norm = id.toLowerCase();
+      if (norm >= rentang.awal && norm <= rentang.akhir) {
+        cocok.push(id);
+        if (cocok.length > 1) return null;
+      }
     }
-    return null;
+    return cocok.length === 1 ? cocok[0]! : null;
   }
 }

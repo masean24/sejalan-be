@@ -18,6 +18,7 @@ export function samarkanPesan(teks: string): string {
     .replace(/https?:\/\/\S+/gi, '<tautan>')
     .replace(/[^\s@<>"']+@[^\s@<>"']+/g, '<email>')
     .replace(POLA_UUID, '<id>')
+    .replace(/\bSJ-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}-[A-Za-z0-9]{4}\b/gi, '<token>')
     .replace(/[A-Za-z0-9_-]{24,}/g, '<token>')
     .replace(/\d[\d.,]{3,}/g, '<angka>')
     .slice(0, 300);

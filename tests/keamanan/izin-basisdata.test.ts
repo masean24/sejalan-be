@@ -189,7 +189,7 @@ describe.each([
     await supabase.db.query('update public.rencana set mode_demo = true where id = $1', [id]);
     const dibaca = await minta<Rencana>(
       'GET',
-      `/api/rencana/${id}?sebagai_pihak_id=${b.id}`,
+      `/api/rencana/${id}?sebagai=${b.id}`,
       RARA,
     );
     const bima = dibaca.data.pihak.find((p) => p.peran === 'calon_b')!;

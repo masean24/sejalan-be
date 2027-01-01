@@ -167,10 +167,20 @@ describe('T3 dan T15: webhook email', () => {
   });
 
   it('mengambil isi email dari Resend dan tidak menyimpan email yang sama dua kali', async () => {
-    const { app, contoh, penyimpanan } = siapkan();
-    const { id } = await contoh();
+    const { app, siapKirim, drafDisetujui, kirim, penyimpanan } = siapkan();
+    const id = await siapKirim();
     vi.stubEnv('RESEND_WEBHOOK_SECRET', RAHASIA_SVIX);
-    const resend = pasangResend(() => Response.json({ text: null, html: `<p>${ISI_BALASAN}</p>` }));
+    const resend = pasangResend((url) =>
+      url.includes('/emails/receiving/')
+        ? Response.json({ text: null, html: `<p>${ISI_BALASAN}</p>` })
+        : Response.json({ id: 'email-keluar-1' }),
+    );
+    const pesanKeluarId = await drafDisetujui(id, {
+      saluran: 'email_resend',
+      email_tujuan: 'sales@melati.test',
+      vendor_nama_bebas: 'Melati',
+    });
+    expect((await kirim(pesanKeluarId, 'kunci-kirim-email-1')).status).toBe(200);
     const isi = JSON.stringify({
       type: 'email.received',
       data: {
@@ -182,7 +192,11 @@ describe('T3 dan T15: webhook email', () => {
       },
     });
     expect((await kirimWebhook(app, isi, headerSvix(isi))).status).toBe(201);
-    expect(resend.mock.calls[0]![0]).toBe('https://api.resend.com/emails/receiving/email-uji-0001');
+    expect(
+      resend.mock.calls.some(
+        ([url]) => url === 'https://api.resend.com/emails/receiving/email-uji-0001',
+      ),
+    ).toBe(true);
     const kedua = await kirimWebhook(app, isi, headerSvix(isi, 'msg_ulang'));
     expect(kedua.status).toBe(200);
     expect(await kedua.json()).toMatchObject({ data: { diabaikan: true } });

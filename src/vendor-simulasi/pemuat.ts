@@ -26,7 +26,21 @@ export interface TemplatBalasanVendor {
   catatan_uji: string;
 }
 
-let cacheTemplat: TemplatBalasanVendor[] | null = null;
+const cacheTemplat = new Map<string, TemplatBalasanVendor[]>();
+
+/** Jenis biaya pokok brosur yang boleh ditampilkan sebelum vendor membalas (tidak membocorkan biaya tersembunyi). */
+const JENIS_BIAYA_POKOK_BROSUR = new Set([
+  'katering',
+  'paket',
+  'sewa_gedung',
+  'gedung',
+  'paket_wo',
+  'wo',
+  'dekorasi',
+  'rias',
+  'rias_pengantin',
+  'dokumentasi',
+]);
 
 function cariDirektoriTemplat(): string {
   const kandidatCwd = resolve(process.cwd(), 'data/balasan-vendor');
@@ -37,20 +51,55 @@ function cariDirektoriTemplat(): string {
 export function muatSemuaTemplatBalasan(
   direktori = cariDirektoriTemplat(),
 ): TemplatBalasanVendor[] {
-  if (cacheTemplat) return cacheTemplat;
-  const berkas = readdirSync(direktori)
+  const kunci = resolve(direktori);
+  const tersimpan = cacheTemplat.get(kunci);
+  if (tersimpan) return tersimpan;
+  const berkas = readdirSync(kunci)
     .filter((nama) => nama.endsWith('.json'))
     .sort();
 
-  cacheTemplat = berkas.map((nama) => {
-    const mentah = readFileSync(join(direktori, nama), 'utf8');
+  const daftar = berkas.map((nama) => {
+    const mentah = readFileSync(join(kunci, nama), 'utf8');
     return JSON.parse(mentah) as TemplatBalasanVendor;
   });
-  return cacheTemplat;
+  cacheTemplat.set(kunci, daftar);
+  return daftar;
 }
 
 export function resetCacheTemplatUntukUji(): void {
-  cacheTemplat = null;
+  cacheTemplat.clear();
+}
+
+/**
+ * Menghitung kisaran harga brosur pokok untuk kandidat vendor simulasi dari `biaya_benar`
+ * tanpa membocorkan biaya tersembunyi (pajak, corkage, genset, listrik, lembur, kebersihan).
+ */
+export function perkiraanHargaBrosurSimulasi(
+  gayaBalasan: string,
+  jumlahTamu: number,
+): { min: number; maks: number } | null {
+  const templat = muatSemuaTemplatBalasan().find((t) => t.kode === gayaBalasan);
+  if (!templat) return null;
+
+  const tamu = Number.isSafeInteger(jumlahTamu) && jumlahTamu >= 0 ? jumlahTamu : 0;
+  let totalPokok = 0;
+  let adaPokok = false;
+
+  for (const item of templat.biaya_benar) {
+    if (!JENIS_BIAYA_POKOK_BROSUR.has(item.jenis.toLowerCase())) continue;
+    if (typeof item.nilai === 'number' && Number.isSafeInteger(item.nilai) && item.nilai >= 0) {
+      totalPokok += item.nilai;
+      adaPokok = true;
+    } else if (typeof item.nilai === 'string') {
+      const perTamu = item.nilai.match(/^tamu\*(\d+)$/i)?.[1];
+      if (perTamu) {
+        totalPokok += Number(perTamu) * tamu;
+        adaPokok = true;
+      }
+    }
+  }
+
+  return adaPokok ? { min: totalPokok, maks: totalPokok } : null;
 }
 
 /**

@@ -250,7 +250,12 @@ export function hitungDampakTambahanBiaya(
 
   let ringkasan: string;
   if (!sesudah.sanggupDibayar) {
-    ringkasan = `Kenaikan biaya ${formatRupiah(selisihBiayaPesta)} membuat pesta melewati batas dana yang boleh dipakai (kurang ${formatRupiah(sesudah.kekuranganPesta)}).`;
+    ringkasan =
+      selisihBiayaPesta > 0
+        ? `Kenaikan biaya ${formatRupiah(selisihBiayaPesta)} membuat pesta melewati batas dana yang boleh dipakai (kurang ${formatRupiah(sesudah.kekuranganPesta)}).`
+        : selisihBiayaPesta < 0
+          ? `Meski hemat ${formatRupiah(Math.abs(selisihBiayaPesta))}, biaya pesta masih melewati batas dana yang boleh dipakai (kurang ${formatRupiah(sesudah.kekuranganPesta)}).`
+          : `Biaya pesta sebelumnya memang sudah melewati batas dana yang boleh dipakai (kurang ${formatRupiah(sesudah.kekuranganPesta)}).`;
   } else if (tambahanBulanMenunggu !== null && tambahanBulanMenunggu > 0) {
     ringkasan = `Biaya tambahan ${formatRupiah(selisihBiayaPesta)} menunda kesiapan dana awal KPR selama ${tambahanBulanMenunggu} bulan (dari ${sebelum.bulanMenunggu} menjadi ${sesudah.bulanMenunggu} bulan).`;
   } else if (tambahanBulanMenunggu !== null && tambahanBulanMenunggu < 0) {

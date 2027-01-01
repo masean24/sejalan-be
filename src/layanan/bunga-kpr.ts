@@ -149,9 +149,14 @@ function tulisTanggal(tanggal: string): string {
 function tulisMasaBerlaku(berlakuSampai: string | null, hariIni: string): string {
   if (berlakuSampai === null) return '';
   const sudahLewat = berlakuSampai < hariIni;
-  return sudahLewat
-    ? ` Masa berlakunya sudah lewat (${tulisTanggal(berlakuSampai)}), jadi tanyakan angka terbarunya.`
-    : ` Berlaku sampai ${tulisTanggal(berlakuSampai)}.`;
+  if (!sudahLewat) return ` Berlaku sampai ${tulisTanggal(berlakuSampai)}.`;
+  const tahunIni = hariIni.slice(0, 4);
+  const tahunBerlaku = berlakuSampai.slice(0, 4);
+  const saranCek =
+    tahunIni > tahunBerlaku
+      ? `cek pembaruan ${tahunIni} di situs resmi bank`
+      : 'cek angka terbarunya di situs resmi bank';
+  return ` Masa berlakunya sudah lewat (${tulisTanggal(berlakuSampai)}); gunakan hanya sebagai acuan awal dan ${saranCek}.`;
 }
 
 function tulisBarisBank(acuan: AcuanBungaKpr, hariIni: string): string {
