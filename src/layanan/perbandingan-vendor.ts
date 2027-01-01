@@ -1,7 +1,9 @@
+import { bagiBulatKeAtas } from '../hitung/pesta.js';
 import { formatRupiah } from '../kontrak/umum.js';
 import { namaVendorSama } from './aturan-akses.js';
 import {
   adalahBiayaPokok,
+  bacaPersenBasisPoin,
   ekstrakBiayaDeterministik,
   hitungUlangNominalSatuanDanPersen,
   JENIS_TAMU_TAMBAHAN,
@@ -23,6 +25,13 @@ export interface KlasifikasiBiayaTambahan {
   totalTambahanPenuh: number;
 }
 
+const POLA_PERSEN_PAJAK_FALLBACK =
+  /(?:pajak|layanan|service|\bppn\b|\bpb\s?1\b)[^.\n]{0,25}?(?<!\d)(\d{1,2}(?:[.,]\d{1,2})?)\s*%/i;
+
+/** Pernyataan bahwa penawaran putaran negosiasi sudah mencakup seluruh biaya tanpa tambahan tersembunyi. */
+const POLA_PENAWARAN_ALL_IN =
+  /\ball[\s-]*in\b|\btidak\s+ada\s+biaya(?:\s+(?:tersembunyi|tambahan))?\b|\bsisanya\s+(?:di)?gratis|\bsemua\s+biaya(?:\s+tambahan)?\s+(?:sudah\s+termasuk|(?:di)?gratis)/i;
+
 export function klasifikasiBiayaTambahan(
   biaya: Array<ButirBiayaTerbongkar & { isi_asli: string }>,
 ): KlasifikasiBiayaTambahan {
@@ -42,12 +51,13 @@ export function klasifikasiBiayaTambahan(
 
     if (/(lembur|overtime|tambahan_durasi)/i.test(jenis)) {
       biayaLembur += item.nilai;
-    } else if (/(pajak|layanan)/i.test(jenis)) {
-      const cocokPersen =
-        item.kutipan.match(/(\d{1,2})\s*%/) ??
-        item.isi_asli.match(/(?:pajak|layanan)[^.\n]{0,25}(\d{1,2})\s*%/i);
-      if (cocokPersen?.[1]) {
-        persenPajakBp += Number(cocokPersen[1]) * 100;
+    } else if (jenis !== 'layanan_kebersihan' && /(pajak|layanan)/i.test(jenis)) {
+      const persenKutipanBp = bacaPersenBasisPoin(item.kutipan);
+      const cocokFallback = item.isi_asli.match(POLA_PERSEN_PAJAK_FALLBACK)?.[1];
+      const persenBp =
+        persenKutipanBp ?? (cocokFallback ? bacaPersenBasisPoin(`${cocokFallback}%`) : null);
+      if (persenBp !== null) {
+        persenPajakBp += persenBp;
       } else {
         biayaTetapTambahan += item.nilai;
       }
@@ -156,6 +166,15 @@ function nilaiVendor(
   );
   const dihitung = balasanYangDihitung(milikVendor, pesanVendor);
   const terbaru = dihitung[0];
+  const sudahMenawar = terbaru !== undefined && !kelompok.pesan.some((p) => p.id === terbaru.pesan_id);
+  const idDihitung = new Set(dihitung.map((p) => p.id));
+  const putaranSebelumnya = milikVendor.filter((p) => !idDihitung.has(p.id));
+  const menyatakanAllIn = dihitung.some((p) => POLA_PENAWARAN_ALL_IN.test(p.isi_asli));
+  // Pada negosiasi parsial tanpa pernyataan all-in, biaya putaran sebelumnya yang belum digratiskan/direvisi tetap dihitung
+  const daftarDigabung =
+    sudahMenawar && !menyatakanAllIn && putaranSebelumnya.length > 0
+      ? [...dihitung, ...putaranSebelumnya]
+      : dihitung;
   const bacaan = (daftar: Penawaran[]) =>
     gabungkanBacaan(
       daftar.map((p) => ({
@@ -165,7 +184,7 @@ function nilaiVendor(
         kategori: p.kategori,
       })),
     );
-  const { biaya, vendorPenuh } = bacaan(dihitung);
+  const { biaya, vendorPenuh } = bacaan(daftarDigabung);
   const rincian = klasifikasiBiayaTambahan(biaya);
 
   // Balasan tawar-menawar sering hanya membahas biaya tambahan, tanpa menulis ulang harga paketnya
@@ -176,9 +195,13 @@ function nilaiVendor(
       : (milikVendor.map((p) => hargaPaket(biayaUntukTamu(p, jumlahTamu))).find((n) => n > 0) ?? 0);
   const adaHarga = paket > 0 && jumlahTamu > 0;
 
-  const belumJelas = biaya
-    .filter((b) => b.jenis !== JENIS_TAMU_TAMBAHAN && (b.nilai === null || b.perlu_ditanyakan))
-    .map((b) => b.kutipan);
+  const belumJelas = [
+    ...new Set(
+      biaya
+        .filter((b) => b.jenis !== JENIS_TAMU_TAMBAHAN && (b.nilai === null || b.perlu_ditanyakan))
+        .map((b) => b.kutipan),
+    ),
+  ];
   const mencurigakan = milikVendor.some(
     (p) => ekstrakBiayaDeterministik(p.isi_asli, jumlahTamu).terdeteksiInjeksi,
   );
@@ -192,8 +215,9 @@ function nilaiVendor(
           ? 'belum_pasti'
           : 'pasti';
 
-  const menyebutPajak = dihitung.some((p) => /pajak|\bppn\b|\bpb\s?1\b|layanan|service/i.test(p.isi_asli));
-  const sudahMenawar = terbaru !== undefined && !kelompok.pesan.some((p) => p.id === terbaru.pesan_id);
+  const menyebutPajak = daftarDigabung.some((p) =>
+    /pajak|\bppn\b|\bpb\s?1\b|layanan|service/i.test(p.isi_asli),
+  );
   const catatan = [
     vendorPenuh && 'Jadwal vendor ini sudah penuh.',
     !vendorPenuh && !adaHarga && 'Vendor belum menulis harga paketnya.',
@@ -213,8 +237,8 @@ function nilaiVendor(
     penawaran_id: terbaru?.id ?? null,
     status,
     bisa_dipilih: adaHarga && !vendorPenuh,
-    // Dibulatkan ke atas supaya total untuk seluruh tamu tidak pernah lebih kecil dari harga vendor
-    harga_per_tamu: adaHarga ? Math.ceil(paket / jumlahTamu) : null,
+    // Dibulatkan ke atas dengan pembagian bulat supaya total tidak pernah lebih kecil dari harga vendor
+    harga_per_tamu: adaHarga ? bagiBulatKeAtas(paket, jumlahTamu) : null,
     harga_paket: adaHarga ? paket : null,
     biaya_tambahan: rincian.totalTambahanPenuh,
     total: adaHarga ? paket + rincian.totalTambahanPenuh : null,

@@ -83,7 +83,7 @@ export const queryReferensiPasarSchema = z.object({
 
 export const komparasiSkemaRumahQuerySchema = z.object({
   biaya_pesta: z.coerce.number().int().min(0).optional(),
-  tenor_cash_bertahap_bulan: z.coerce.number().int().min(6).max(120).optional().default(36),
+  tenor_cash_bertahap_bulan: z.coerce.number().int().min(6).max(120).optional(),
 });
 
 export const tanyaAgenSchema = z.object({
@@ -120,6 +120,7 @@ export const hitungSkenarioRequestSchema = z.object({
 export const queryOpsiVendorSchema = z.object({
   kategori: kategoriVendorSchema.optional(),
   jumlah_tamu: z.coerce.number().int().min(0).max(5000).optional(),
+  kota_kab: z.string().trim().min(2).max(80).optional(),
 });
 
 export const komparasiDpQuerySchema = z.object({
@@ -335,7 +336,7 @@ export function eksporKontrakJsonSchema(): Record<string, unknown> {
       'POST /api/rencana/:id/skenario': z.toJSONSchema(hitungSkenarioRequestSchema),
       'GET /api/rencana/:id/opsi-vendor': {
         deskripsi:
-          'Opsi kandidat vendor simulasi, acuan vendor nyata, dan kombinasi paket (gedung + katering + WO) yang dinilai terhadap batas anggaran pesta tanpa membocorkan batas rahasia',
+          'Opsi kandidat vendor simulasi (kosong pada Mode Nyata), acuan vendor nyata, dan kombinasi paket (gedung + katering + WO) yang dinilai terhadap batas anggaran pesta tanpa membocorkan batas rahasia; mendukung query opsional `?kota_kab=` untuk pratinjau kota sebelum menyimpan',
         query: z.toJSONSchema(queryOpsiVendorSchema, { io: 'input' }),
       },
       'GET /api/rencana/:id/komparasi-dp': {

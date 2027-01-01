@@ -8,10 +8,8 @@ import {
   bandingkanSkemaHunian,
   cariSolusiKompromi,
   hitungPembelianRumah,
-  ketentuanBungaKpr,
   hitungSkorTransparansiVendor,
 } from '../hitung/hunian.js';
-import { hitungKpr } from '../hitung/kpr.js';
 import {
   hitungBatasAnggaranPesta,
   hitungBiayaPesta,
@@ -43,9 +41,14 @@ import {
   type SaluranPesan,
   type StatusRencana,
 } from '../kontrak/umum.js';
-import { buatBalasanVendorSimulasi } from '../vendor-simulasi/pemuat.js';
+import {
+  buatBalasanVendorSimulasi,
+  perkiraanHargaBrosurSimulasi,
+} from '../vendor-simulasi/pemuat.js';
+import { samarkanPesan } from './catatan-galat.js';
 import {
   ambilIsiEmailMasukResend,
+  bersihkanKutipanBalasanEmail,
   cekStatusResend,
   ekstrakRencanaDariEmailMasuk,
   kirimEmailVendorResend,
@@ -249,6 +252,85 @@ function pastikanKunciKirim(kunciIdempoten: string): void {
   }
 }
 
+/** Menebak kategori vendor dari nama/isi pesan saat `vendor_id === null` (mis. vendor_pilihan). */
+function deteksiKategoriDariPesan(namaVendor: string, isiPesan: string): KategoriVendor {
+  const gabungan = `${namaVendor} ${isiPesan}`.toLowerCase();
+  if (/(gedung|venue|aula|balai|ballroom|pendopo|corkage|sewa venue|sewa gedung)/i.test(gabungan)) {
+    return 'gedung';
+  }
+  if (/(wedding organizer|\bwo\b|event organizer)/i.test(gabungan)) {
+    return 'wo';
+  }
+  if (/(dekorasi|pelaminan|\bdekor\b)/i.test(gabungan)) {
+    return 'dekorasi';
+  }
+  if (/(dokumentasi|fotografer|videografer|foto\s*&\s*video)/i.test(gabungan)) {
+    return 'dokumentasi';
+  }
+  if (/(rias|makeup|\bmua\b|busana pengantin)/i.test(gabungan)) {
+    return 'rias';
+  }
+  return 'katering';
+}
+
+/** Balasan simulasi cadangan yang mempertahankan nama & kategori vendor pilihan manusia saat AI offline. */
+function buatFallbackBalasanVendorPilihan(params: {
+  vendorNama: string;
+  kategori: KategoriVendor;
+  jumlahTamu: number;
+  hargaPerTamuDasar: number;
+}): string {
+  const { vendorNama, kategori, jumlahTamu, hargaPerTamuDasar } = params;
+  if (kategori === 'gedung') {
+    return (
+      `Halo Kak, terima kasih telah menghubungi ${vendorNama}. ` +
+      `Untuk acara ${jumlahTamu} tamu, paket sewa gedung kami Rp28.000.000 untuk durasi 4 jam. ` +
+      `Harga belum termasuk charge katering luar (corkage) Rp5.000.000, listrik genset Rp3.000.000, dan biaya lembur lewat pukul 21.00 sebesar Rp2.500.000.`
+    );
+  }
+  if (kategori === 'wo') {
+    return (
+      `Halo Kak, terima kasih menghubungi ${vendorNama}. ` +
+      `Paket wedding organizer hari-H untuk ${jumlahTamu} tamu sebesar Rp12.000.000. ` +
+      `Belum termasuk biaya makan kru Rp1.500.000 dan transportasi tim Rp1.000.000.`
+    );
+  }
+  if (kategori === 'dekorasi') {
+    return (
+      `Halo Kak, terima kasih menghubungi ${vendorNama}. ` +
+      `Paket dekorasi pelaminan untuk ${jumlahTamu} tamu sebesar Rp18.000.000. ` +
+      `Belum termasuk biaya bongkar pasang malam Rp1.500.000 dan transport lokasi Rp1.000.000.`
+    );
+  }
+  if (kategori === 'dokumentasi') {
+    return (
+      `Halo Kak, terima kasih menghubungi ${vendorNama}. ` +
+      `Paket dokumentasi foto dan video untuk ${jumlahTamu} tamu sebesar Rp10.000.000. ` +
+      `Belum termasuk biaya lembur kru Rp1.500.000 jika acara lewat pukul 21.00.`
+    );
+  }
+  if (kategori === 'rias') {
+    return (
+      `Halo Kak, terima kasih menghubungi ${vendorNama}. ` +
+      `Paket rias pengantin dan busana untuk acara ${jumlahTamu} tamu sebesar Rp12.000.000. ` +
+      `Belum termasuk biaya retouch tambahan Rp1.500.000 dan transport lokasi Rp500.000.`
+    );
+  }
+  const hargaPerTamu = Math.max(75_000, hargaPerTamuDasar);
+  return (
+    `Halo Kak, terima kasih telah menghubungi ${vendorNama}. ` +
+    `Untuk ${jumlahTamu} tamu, paket prasmanan kami ${formatRupiah(hargaPerTamu)} per tamu. ` +
+    `Harga tersebut belum termasuk pajak dan jasa layanan 15% serta tambahan listrik dapur Rp2.500.000.`
+  );
+}
+
+/** Mengekstrak alamat email bersih (huruf kecil) dari header From seperti `Melati <sales@melati.test>`. */
+function ekstrakAlamatEmail(teks: string): string | null {
+  const sudut = teks.match(/<([^<>\s]+@[^<>\s]+)>/);
+  const cocok = sudut?.[1] ?? teks.match(/([^\s<>]+@[^\s<>]+)/)?.[1];
+  return cocok ? cocok.trim().toLowerCase() : null;
+}
+
 export class LayananSejalan {
   constructor(
     public readonly penyimpanan: AntarmukaPenyimpanan,
@@ -388,10 +470,7 @@ export class LayananSejalan {
     rencanaId: string,
     input: HitungSkenarioRequest,
   ) {
-    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
-    if (!rencana) {
-      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
-    }
+    const rencana = await this.pastikanBelumTerkunci(akses, rencanaId);
     if (!rencana.profil_dana || !rencana.rencana_kpr) {
       throw new GalatAplikasi(
         'DATA_TIDAK_VALID',
@@ -619,54 +698,54 @@ export class LayananSejalan {
         kebutuhanLain: rencana.kebutuhan_lain,
       });
 
-    const ketentuanKpr = ketentuanBungaKpr({
-      jenis: kpr.jenis,
-      tenorTahun: kpr.tenor_tahun,
-      bungaPromoBp: kpr.bunga_promo_bp,
-      lamaPromoTahun: kpr.lama_promo_tahun,
-      bungaLanjutBp: kpr.bunga_lanjut_bp,
-    });
     const perbandingan = opsi.daftar_dp_bp.map((dpBp) => {
-      const hasilPesta = hitungSkenarioPesta({
+      const uangMukaBpEfektif =
+        kpr.jenis === 'cash_keras'
+          ? 10_000
+          : kpr.jenis === 'cash_bertahap'
+            ? Math.max(2000, dpBp)
+            : dpBp;
+      const hasilHunian = hitungPembelianRumah({
+        jenis: kpr.jenis,
+        kondisiRumah: kpr.kondisi_rumah ?? 'baru_developer',
+        tipeRumah: kpr.tipe_rumah ?? '45/72',
+        hargaRumah: kpr.harga_rumah,
+        biayaAwal: kpr.biaya_awal,
+        biayaRenovasi: kpr.biaya_renovasi ?? 0,
+        uangMukaBp: uangMukaBpEfektif,
+        tenorTahun: kpr.tenor_tahun,
+        tenorBulan: kpr.tenor_bulan ?? null,
+        bungaPromoBp: kpr.bunga_promo_bp,
+        lamaPromoTahun: kpr.lama_promo_tahun,
+        bungaLanjutBp: kpr.bunga_lanjut_bp,
+        batasRasioBp: kpr.batas_rasio_bp,
         tabungan: profil.tabungan,
         danaDarurat: profil.dana_darurat,
         setoranBulanan: profil.setoran_bulanan,
-        hargaRumah: kpr.harga_rumah,
-        uangMukaBp: dpBp,
-        biayaAwal: kpr.biaya_awal,
+        gajiGabungan: profil.gaji_gabungan,
+        cicilanLain: profil.cicilan_lain,
         biayaPesta: biayaPestaAcuan,
         batasTungguBulan: rencana.batas_tunggu_bulan,
       });
-      const pinjaman = Math.max(0, kpr.harga_rumah - hasilPesta.uangMuka);
-      const hasilKpr = hitungKpr({
-        pinjaman,
-        ...ketentuanKpr,
-        gajiGabungan: profil.gaji_gabungan,
-        cicilanLain: profil.cicilan_lain,
-        batasRasioBp: kpr.batas_rasio_bp,
-      });
 
-      const aman =
-        hasilPesta.sanggupDibayar &&
-        !hasilPesta.lewatBatasTunggu &&
-        !hasilKpr.lewatBatasRasio;
+      const aman = hasilHunian.layakKeseluruhan;
 
       return {
         uang_muka_bp: dpBp,
         persen_uang_muka: `${(dpBp / 100).toFixed(0)}%`,
-        uang_muka_rupiah: hasilPesta.uangMuka,
-        dana_awal_kpr: hasilPesta.danaAwalKpr,
-        pinjaman,
-        bulan_menunggu: hasilPesta.bulanMenunggu,
-        cicilan_masa_promo: hasilKpr.cicilanAwal,
-        rasio_promo_bp: hasilKpr.rasioAwalBp,
-        cicilan_setelah_promo: hasilKpr.cicilanLanjut,
-        rasio_setelah_promo_bp: hasilKpr.rasioLanjutBp,
-        lewat_batas_rasio: hasilKpr.lewatBatasRasio,
-        uji_kejut_bunga: hasilKpr.ujiKejutBunga,
+        uang_muka_rupiah: hasilHunian.uangMuka,
+        dana_awal_kpr: hasilHunian.danaAwalTotal,
+        pinjaman: hasilHunian.pinjaman,
+        bulan_menunggu: hasilHunian.hasilPesta.bulanMenunggu,
+        cicilan_masa_promo: hasilHunian.cicilanAwal,
+        rasio_promo_bp: hasilHunian.rasioAwalBp,
+        cicilan_setelah_promo: hasilHunian.cicilanLanjut,
+        rasio_setelah_promo_bp: hasilHunian.rasioLanjutBp,
+        lewat_batas_rasio: hasilHunian.lewatBatasRasio,
+        uji_kejut_bunga: hasilHunian.ujiKejutBunga,
         status_rekomendasi: aman
           ? 'sesuai_batas'
-          : hasilKpr.lewatBatasRasio
+          : hasilHunian.lewatBatasRasio
             ? 'cicilan_terlalu_berat'
             : 'waktu_tunggu_lewat_batas',
       };
@@ -861,6 +940,11 @@ export class LayananSejalan {
         kebutuhanLain: rencana.kebutuhan_lain,
       });
 
+    const aturanSubsidi = await this.penyimpanan.ambilAturanSubsidi(
+      rencana.kota_kab,
+      'menikah',
+    );
+
     const perbandingan = bandingkanSkemaHunian({
       hargaRumah,
       kondisiRumah,
@@ -881,6 +965,7 @@ export class LayananSejalan {
       cicilanLain: profil.cicilan_lain,
       biayaPesta: biayaPestaAcuan,
       batasTungguBulan: rencana.batas_tunggu_bulan,
+      batasGajiSubsidi: aturanSubsidi?.batasGaji,
     });
 
     const rekomendasiTerbaik =
@@ -1111,9 +1196,10 @@ export class LayananSejalan {
     if (!rencana) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
     }
-    const skenarioUtama = rencana.skenario[rencana.skenario.length - 1] as
-      | Record<string, unknown>
-      | undefined;
+    const skenarioVersiIni = rencana.skenario.filter((s) => Number(s.versi) === rencana.versi);
+    const skenarioUtama = (skenarioVersiIni.find(
+      (s) => Number(s.jumlah_tamu) === rencana.target_tamu,
+    ) ?? skenarioVersiIni[skenarioVersiIni.length - 1]) as Record<string, unknown> | undefined;
 
     const biayaDefault = hitungBiayaPesta({
       jumlahTamu: rencana.target_tamu,
@@ -1222,7 +1308,7 @@ export class LayananSejalan {
     };
   }
 
-  async susunVendor(kotaKab: string, jumlahTamu: number, batasBiaya: number) {
+  async susunVendor(kotaKab: string, jumlahTamu: number, batasBiaya: number | null) {
     const semuaHarga = await this.penyimpanan.ambilDaftarHarga({ kota_kab: kotaKab });
     const vendorSimulasi = await this.penyimpanan.ambilDaftarVendor(kotaKab);
 
@@ -1269,26 +1355,30 @@ export class LayananSejalan {
       const w = woList[i % woList.length];
       if (!g || !k || !w) continue;
 
-      const estMin = g.harga_min + k.harga_min * jumlahTamu + w.harga_min;
-      const estMaks = g.harga_maks + k.harga_maks * jumlahTamu + w.harga_maks;
+      const gedungTermasukWo = /sudah termasuk wo/i.test(`${g.catatan} ${g.nama_item}`);
+      const estMin = g.harga_min + k.harga_min * jumlahTamu + (gedungTermasukWo ? 0 : w.harga_min);
+      const estMaks = g.harga_maks + k.harga_maks * jumlahTamu + (gedungTermasukWo ? 0 : w.harga_maks);
+      const rincian = [
+        { kategori: 'gedung', nama_item: g.nama_item, perkiraan: g.harga_min, status: g.status, sumber_url: g.sumber_url, catatan: g.catatan },
+        {
+          kategori: 'katering',
+          nama_item: `${k.nama_item} (${jumlahTamu} tamu)`,
+          perkiraan: k.harga_min * jumlahTamu,
+          status: k.status,
+          sumber_url: k.sumber_url,
+          catatan: k.catatan,
+        },
+        ...(gedungTermasukWo
+          ? []
+          : [{ kategori: 'wo', nama_item: w.nama_item, perkiraan: w.harga_min, status: w.status, sumber_url: w.sumber_url, catatan: w.catatan }]),
+      ];
 
       kombinasi.push({
         nama_paket: `Kombinasi ${i + 1} (${kotaKab})`,
         estimasi_min: estMin,
         estimasi_maks: estMaks,
-        sesuai_batas: estMin <= batasBiaya,
-        rincian: [
-          { kategori: 'gedung', nama_item: g.nama_item, perkiraan: g.harga_min, status: g.status, sumber_url: g.sumber_url, catatan: g.catatan },
-          {
-            kategori: 'katering',
-            nama_item: `${k.nama_item} (${jumlahTamu} tamu)`,
-            perkiraan: k.harga_min * jumlahTamu,
-            status: k.status,
-            sumber_url: k.sumber_url,
-            catatan: k.catatan,
-          },
-          { kategori: 'wo', nama_item: w.nama_item, perkiraan: w.harga_min, status: w.status, sumber_url: w.sumber_url, catatan: w.catatan },
-        ],
+        sesuai_batas: batasBiaya !== null && estMin <= batasBiaya,
+        rincian,
       });
     }
 
@@ -1308,13 +1398,14 @@ export class LayananSejalan {
   async ambilOpsiVendor(
     akses: KonteksAkses,
     rencanaId: string,
-    query: { kategori?: KategoriVendor; jumlah_tamu?: number } = {},
+    query: { kategori?: KategoriVendor; jumlah_tamu?: number; kota_kab?: string } = {},
   ) {
     const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
     if (!rencana) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
     }
 
+    const kotaAktif = query.kota_kab?.trim() || rencana.kota_kab;
     const jumlahTamu = query.jumlah_tamu ?? rencana.target_tamu;
     const biayaGedungRencana = rencana.biaya_gedung ?? 0;
     const kebutuhanLainRencana = rencana.kebutuhan_lain;
@@ -1324,7 +1415,12 @@ export class LayananSejalan {
     if (rencana.profil_dana && rencana.rencana_kpr) {
       const profil = rencana.profil_dana;
       const kpr = rencana.rencana_kpr;
-      const uangMukaBpEfektif = kpr.jenis === 'cash_keras' ? 10_000 : kpr.uang_muka_bp;
+      const uangMukaBpEfektif =
+        kpr.jenis === 'cash_keras'
+          ? 10_000
+          : kpr.jenis === 'cash_bertahap'
+            ? Math.max(2000, kpr.uang_muka_bp)
+            : kpr.uang_muka_bp;
       const biayaAwalEfektif = kpr.biaya_awal + (kpr.biaya_renovasi ?? 0);
       batasAnggaranPesta = hitungBatasAnggaranPesta({
         tabungan: profil.tabungan,
@@ -1343,8 +1439,8 @@ export class LayananSejalan {
     }
 
     const [semuaHarga, semuaVendor] = await Promise.all([
-      this.penyimpanan.ambilDaftarHarga({ kota_kab: rencana.kota_kab }),
-      this.penyimpanan.ambilDaftarVendor(rencana.kota_kab),
+      this.penyimpanan.ambilDaftarHarga({ kota_kab: kotaAktif }),
+      rencana.mode_demo ? this.penyimpanan.ambilDaftarVendor(kotaAktif) : Promise.resolve([]),
     ]);
 
     const nilaiKriteria = (
@@ -1378,12 +1474,16 @@ export class LayananSejalan {
             : `Estimasi total pesta dengan venue ini (${formatRupiah(estimasiPesta)}) melewati batas anggaran ${formatRupiah(batasAnggaranPesta)}.`,
         };
       }
-      const masuk = perkiraanTotalMin <= batasAnggaranPesta;
+      const sisaAnggaran = Math.max(
+        0,
+        batasAnggaranPesta - jumlahTamu * hargaPerTamuRencana - biayaGedungRencana,
+      );
+      const masuk = perkiraanTotalMin <= sisaAnggaran;
       return {
         masuk_kriteria: masuk,
         alasan_kriteria: masuk
-          ? `Harga mulai (${formatRupiah(perkiraanTotalMin)}) masih di dalam batas anggaran pesta.`
-          : `Harga mulai (${formatRupiah(perkiraanTotalMin)}) melewati batas anggaran pesta ${formatRupiah(batasAnggaranPesta)}.`,
+          ? `Harga mulai (${formatRupiah(perkiraanTotalMin)}) masih masuk sisa anggaran non-katering/gedung (${formatRupiah(sisaAnggaran)}).`
+          : `Harga mulai (${formatRupiah(perkiraanTotalMin)}) melewati sisa anggaran non-katering/gedung (${formatRupiah(sisaAnggaran)}).`,
       };
     };
 
@@ -1419,23 +1519,26 @@ export class LayananSejalan {
 
     const kandidatSimulasi = vendorTerfilter
       .map((v) => {
-        const acuanKategori = semuaHarga.filter((h) => h.kategori === v.kategori);
-        const totalMinDaftar = acuanKategori.map((h) =>
-          h.satuan === 'per_tamu' ? h.harga_min * jumlahTamu : h.harga_min,
-        );
-        const totalMaksDaftar = acuanKategori.map((h) =>
-          h.satuan === 'per_tamu' ? h.harga_maks * jumlahTamu : h.harga_maks,
-        );
-        const perkiraanTotalMin =
-          totalMinDaftar.length > 0 ? Math.min(...totalMinDaftar) : null;
-        const perkiraanTotalMaks =
-          totalMaksDaftar.length > 0 ? Math.max(...totalMaksDaftar) : null;
+        const brosurSimulasi = perkiraanHargaBrosurSimulasi(v.gaya_balasan, jumlahTamu);
+        let perkiraanTotalMin: number | null = brosurSimulasi?.min ?? null;
+        let perkiraanTotalMaks: number | null = brosurSimulasi?.maks ?? null;
+        if (perkiraanTotalMin === null || perkiraanTotalMaks === null) {
+          const acuanKategori = semuaHarga.filter((h) => h.kategori === v.kategori);
+          const totalMinDaftar = acuanKategori.map((h) =>
+            h.satuan === 'per_tamu' ? h.harga_min * jumlahTamu : h.harga_min,
+          );
+          const totalMaksDaftar = acuanKategori.map((h) =>
+            h.satuan === 'per_tamu' ? h.harga_maks * jumlahTamu : h.harga_maks,
+          );
+          perkiraanTotalMin = totalMinDaftar.length > 0 ? Math.min(...totalMinDaftar) : null;
+          perkiraanTotalMaks = totalMaksDaftar.length > 0 ? Math.max(...totalMaksDaftar) : null;
+        }
         const kriteria =
           perkiraanTotalMin !== null
             ? nilaiKriteria(v.kategori, perkiraanTotalMin)
             : {
                 masuk_kriteria: null,
-                alasan_kriteria: `Belum ada acuan harga ${v.kategori} di ${rencana.kota_kab}.`,
+                alasan_kriteria: `Belum ada acuan harga ${v.kategori} di ${kotaAktif}.`,
               };
         return {
           id: v.id,
@@ -1453,15 +1556,11 @@ export class LayananSejalan {
       })
       .sort((a, b) => bobotKriteria(a.masuk_kriteria) - bobotKriteria(b.masuk_kriteria));
 
-    const paket = await this.susunVendor(
-      rencana.kota_kab,
-      jumlahTamu,
-      batasAnggaranPesta ?? 120_000_000,
-    );
+    const paket = await this.susunVendor(kotaAktif, jumlahTamu, batasAnggaranPesta);
 
     return {
       rencana_id: rencana.id,
-      kota_kab: rencana.kota_kab,
+      kota_kab: kotaAktif,
       jumlah_tamu: jumlahTamu,
       mode_demo: rencana.mode_demo,
       batas_anggaran_pesta: batasAnggaranPesta,
@@ -1546,11 +1645,23 @@ export class LayananSejalan {
       }
     }
 
-    const putaranTerakhir = rencana.pesan_vendor.reduce(
-      (maks, p) => Math.max(maks, Number((p as { putaran?: number }).putaran ?? 1)),
+    const pesanDaftar = daftarPesan(rencana);
+    const putaranTerakhir = pesanDaftar.reduce(
+      (maks, p) => Math.max(maks, Number(p.putaran ?? 1)),
       0,
     );
-    const putaranBaru = Math.max(1, putaranTerakhir);
+    const maksPutaranTerkirimVendorSama = pesanDaftar
+      .filter(
+        (p) =>
+          p.arah !== 'masuk' &&
+          p.status === 'terkirim' &&
+          namaVendorSama(p.vendor_nama_bebas, vendorNamaBebas),
+      )
+      .reduce((maks, p) => Math.max(maks, Number(p.putaran ?? 1)), 0);
+    const putaranBaru =
+      maksPutaranTerkirimVendorSama > 0
+        ? Math.max(putaranTerakhir, maksPutaranTerkirimVendorSama + 1)
+        : Math.max(1, putaranTerakhir);
 
     const draf = await this.penyimpanan.buatDrafPesan(akses, {
       rencana_id: rencanaId,
@@ -1712,16 +1823,16 @@ export class LayananSejalan {
           pesan.rencana_id,
         );
         const putaranPesan = pesan.putaran ?? 1;
-        const pakaiSimulatorAi =
-          putaranPesan >= 2 || rencanaTerkini?.mode_demo === false;
-
         const vendorDb = pesan.vendor_id
           ? await this.penyimpanan.ambilVendorById(pesan.vendor_id)
-          : (await this.penyimpanan.ambilDaftarVendor(rencanaTerkini?.kota_kab))[0] ?? null;
+          : null;
+        const pakaiSimulatorAi =
+          putaranPesan >= 2 || rencanaTerkini?.mode_demo === false || !vendorDb;
 
         const namaVendor =
           vendorNamaAkhir ?? vendorDb?.nama ?? 'Catering Harmoni (Simulator AI)';
-        const kategoriVendor: KategoriVendor = vendorDb?.kategori ?? 'katering';
+        const kategoriVendor: KategoriVendor =
+          vendorDb?.kategori ?? deteksiKategoriDariPesan(namaVendor, pesan.isi);
         const gayaFallback = vendorDb?.gaya_balasan ?? '01-katering-demo-lengkap';
 
         if (!pakaiSimulatorAi && vendorDb) {
@@ -1768,7 +1879,14 @@ export class LayananSejalan {
                   putaran: putaranPesan,
                   hargaPerTamuDasar: hargaDasar,
                 })
-              : buatBalasanVendorSimulasi(gayaFallback, pesan.jumlah_tamu).isiAsli;
+              : vendorDb
+                ? buatBalasanVendorSimulasi(gayaFallback, pesan.jumlah_tamu).isiAsli
+                : buatFallbackBalasanVendorPilihan({
+                    vendorNama: namaVendor,
+                    kategori: kategoriVendor,
+                    jumlahTamu: pesan.jumlah_tamu,
+                    hargaPerTamuDasar: hargaDasar,
+                  });
 
           const hasilSim = this.llm?.susunBalasanVendorSimulator
             ? await this.llm.susunBalasanVendorSimulator({
@@ -1874,7 +1992,7 @@ export class LayananSejalan {
         masukan: saringObjekSensitif({ pesan_id: pesanId }),
         hasil: { ditolak: !gagalMengantar },
         durasi_ms: Date.now() - mulai,
-        galat: galat instanceof Error ? galat.message : 'Gagal mengirim pesan',
+        galat: samarkanPesan(galat instanceof Error ? galat.message : 'Gagal mengirim pesan'),
       });
       throw galat;
     }
@@ -1955,7 +2073,7 @@ export class LayananSejalan {
       const { status } = await this.penyimpanan.kirimKelompokAtomik(akses, {
         rencana_id: rencanaId,
         kelompok_id: kelompokId,
-        kunci_idempoten: kunciIdempoten.trim(),
+        kunci_idempoten: `${kelompokId}:${kunciIdempoten.trim()}`,
         balasan,
       });
       if (status === 'SUDAH_TERKIRIM') {
@@ -1967,7 +2085,7 @@ export class LayananSejalan {
       await catat(
         'Percobaan kirim pesan ke beberapa vendor ditolak, tidak ada pesan yang terkirim',
         { ditolak: true },
-        galat instanceof Error ? galat.message : 'Gagal mengirim pesan',
+        samarkanPesan(galat instanceof Error ? galat.message : 'Gagal mengirim pesan'),
       );
       throw galat;
     }
@@ -2196,10 +2314,7 @@ export class LayananSejalan {
     rencanaId: string,
     input: PenawaranManualInput,
   ) {
-    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
-    if (!rencana) {
-      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
-    }
+    const rencana = await this.pastikanBelumTerkunci(akses, rencanaId);
 
     const jumlahTamu = input.jumlah_tamu ?? rencana.target_tamu;
     const penawaran = await this.penyimpanan.simpanPenawaran(akses, {
@@ -2245,6 +2360,13 @@ export class LayananSejalan {
     if (rencana.profil_dana && rencana.rencana_kpr && totalTerbongkar > 0) {
       const profil = rencana.profil_dana;
       const kpr = rencana.rencana_kpr;
+      const uangMukaBpEfektif =
+        kpr.jenis === 'cash_keras'
+          ? 10_000
+          : kpr.jenis === 'cash_bertahap'
+            ? Math.max(2000, kpr.uang_muka_bp)
+            : kpr.uang_muka_bp;
+      const biayaAwalEfektif = kpr.biaya_awal + (kpr.biaya_renovasi ?? 0);
       const biayaDasar = hitungBiayaPesta({
         jumlahTamu,
         hargaPerTamu: rencana.harga_per_tamu,
@@ -2260,8 +2382,8 @@ export class LayananSejalan {
         danaDarurat: profil.dana_darurat,
         setoranBulanan: profil.setoran_bulanan,
         hargaRumah: kpr.harga_rumah,
-        uangMukaBp: kpr.uang_muka_bp,
-        biayaAwal: kpr.biaya_awal,
+        uangMukaBp: uangMukaBpEfektif,
+        biayaAwal: biayaAwalEfektif,
         biayaPesta: biayaDasar,
         batasTungguBulan: rencana.batas_tunggu_bulan,
       });
@@ -2270,8 +2392,8 @@ export class LayananSejalan {
         danaDarurat: profil.dana_darurat,
         setoranBulanan: profil.setoran_bulanan,
         hargaRumah: kpr.harga_rumah,
-        uangMukaBp: kpr.uang_muka_bp,
-        biayaAwal: kpr.biaya_awal,
+        uangMukaBp: uangMukaBpEfektif,
+        biayaAwal: biayaAwalEfektif,
         biayaPesta: biayaDasar + biayaTambahan,
         batasTungguBulan: rencana.batas_tunggu_bulan,
       });
@@ -2375,10 +2497,7 @@ export class LayananSejalan {
     rencanaId: string,
     input: PersetujuanInput,
   ) {
-    const rencana = await this.penyimpanan.ambilRencanaLengkap(akses, rencanaId);
-    if (!rencana) {
-      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tidak ditemukan.', 404);
-    }
+    const rencana = await this.pastikanBelumTerkunci(akses, rencanaId);
 
     if (input.versi !== rencana.versi) {
       throw new GalatAplikasi(
@@ -2413,7 +2532,7 @@ export class LayananSejalan {
     }
 
     if (input.objek === 'pesan_vendor') {
-      this.pastikanPesanMilikRencana(rencana, input.objek_id ?? null);
+      this.pastikanPesanMilikRencana(rencana, input.objek_id ?? null, input.keputusan);
     }
 
     if (input.keputusan === 'setuju') {
@@ -2604,8 +2723,12 @@ export class LayananSejalan {
     );
   }
 
-  /** Persetujuan pesan harus menunjuk satu pesan di rencana ini, supaya tidak berlaku untuk pesan lain. */
-  private pastikanPesanMilikRencana(rencana: RencanaLengkapInternal, pesanId: string | null) {
+  /** Persetujuan pesan harus menunjuk satu draf pesan keluar di rencana ini, supaya tidak berlaku untuk pesan lain. */
+  private pastikanPesanMilikRencana(
+    rencana: RencanaLengkapInternal,
+    pesanId: string | null,
+    keputusan: PersetujuanInput['keputusan'],
+  ) {
     if (!pesanId) {
       throw new GalatAplikasi(
         'DATA_TIDAK_VALID',
@@ -2613,8 +2736,30 @@ export class LayananSejalan {
         400,
       );
     }
-    if (!rencana.pesan_vendor.some((p) => p.id === pesanId)) {
+    const pesan = daftarPesan(rencana).find((p) => p.id === pesanId);
+    if (!pesan) {
       throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Pesan vendor tidak ditemukan pada rencana ini.', 404);
+    }
+    if (pesan.arah === 'masuk') {
+      throw new GalatAplikasi(
+        'DATA_TIDAK_VALID',
+        'Persetujuan hanya berlaku untuk draf pesan keluar, bukan balasan vendor.',
+        400,
+      );
+    }
+    if (pesan.status !== 'draf') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Pesan ini sudah dikirim atau dibatalkan, sehingga tidak dapat disetujui lagi.',
+        409,
+      );
+    }
+    if (keputusan === 'setuju' && pesan.versi_rencana !== rencana.versi) {
+      throw new GalatAplikasi(
+        'VERSI_BERUBAH',
+        'Rencana sudah berubah sejak pesan ini disusun. Minta agen menyusun ulang pesannya.',
+        409,
+      );
     }
   }
 
@@ -2717,7 +2862,7 @@ export class LayananSejalan {
       dataContohDemoPrd(),
     );
     const calonA = rencana.pihak.find((p) => p.peran === 'calon_a');
-    return tampilanUntuk(rencana, calonA?.id ?? null);
+    return tampilanUntuk(rencana, calonA?.id ?? null, akses.userId);
   }
 
   async ambilRiwayatAgen(
@@ -2738,6 +2883,7 @@ export class LayananSejalan {
     nama: string,
     masaBerlakuJam: number,
   ) {
+    await this.pastikanBelumTerkunci(akses, rencanaId);
     const kodeMentah = randomBytes(24).toString('hex');
     const kodeHash = createHash('sha256').update(kodeMentah).digest('hex');
     const berlakuSampai = new Date(
@@ -2839,11 +2985,19 @@ export class LayananSejalan {
         404,
       );
     }
+    if (ruang.status === 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Rencana sudah terkunci sehingga ruang portal vendor ditutup.',
+        409,
+      );
+    }
     const { vendor_portal: vendorTerikat, pesan: semuaPesan, ...info } = ruang;
-    const vendorNama =
-      vendorTerikat ?? vendorPesanTerakhir(semuaPesan.filter((p) => p.saluran !== 'email_resend'));
+    // Hanya pesan ber-saluran portal_vendor yang boleh tampil agar percakapan simulasi/email tidak bocor
+    const pesanPortal = semuaPesan.filter((p) => p.saluran === 'portal_vendor');
+    const vendorNama = vendorTerikat ?? vendorPesanTerakhir(pesanPortal);
     // Vendor hanya melihat percakapannya sendiri. Penawaran vendor lain tidak boleh ikut terbaca.
-    const pesanVendorIni = semuaPesan.filter(
+    const pesanVendorIni = pesanPortal.filter(
       (p) =>
         vendorNama !== null && namaVendorSama(p.vendor_nama_bebas ?? NAMA_VENDOR_BAWAAN, vendorNama),
     );
@@ -2898,14 +3052,11 @@ export class LayananSejalan {
     };
   }
 
-  async terimaWebhookEmailVendor(input: {
+  /** Validasi tujuan webhook email sebelum memanggil API Resend atau menyimpan balasan masuk. */
+  private async validasiTujuanWebhookEmail(input: {
     rencana_id?: string;
-    from: string;
     to?: string | string[];
     subject?: string;
-    text: string;
-    kategori?: KategoriVendor;
-    email_message_id?: string | null;
   }) {
     const ident = ekstrakRencanaDariEmailMasuk({
       rencana_id: input.rencana_id,
@@ -2926,14 +3077,67 @@ export class LayananSejalan {
       );
     }
 
-    const vendorNama = input.from.replace(/<[^>]+>/g, '').trim() || input.from;
+    const info = await this.penyimpanan.ambilInfoWebhookEmail(rencanaId);
+    if (!info) {
+      throw new GalatAplikasi('TIDAK_DITEMUKAN', 'Rencana tujuan balasan email tidak ditemukan.', 404);
+    }
+    if (info.status === 'TERKUNCI') {
+      throw new GalatAplikasi(
+        'STATUS_TIDAK_SAH',
+        'Rencana sudah terkunci sehingga balasan email tidak dapat diproses.',
+        409,
+      );
+    }
+    if (info.mode_demo) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Balasan email hanya diterima untuk rencana nyata, bukan rencana contoh.',
+        403,
+      );
+    }
+    if (info.pesan_email_keluar.length === 0) {
+      throw new GalatAplikasi(
+        'TIDAK_BERWENANG',
+        'Rencana ini belum pernah mengirim email ke vendor, sehingga balasan email ditolak.',
+        403,
+      );
+    }
+
+    return { rencanaId, info };
+  }
+
+  async terimaWebhookEmailVendor(input: {
+    rencana_id?: string;
+    from: string;
+    to?: string | string[];
+    subject?: string;
+    text: string;
+    kategori?: KategoriVendor;
+    email_message_id?: string | null;
+  }) {
+    const { rencanaId, info } = await this.validasiTujuanWebhookEmail(input);
+
+    const alamatPengirim = ekstrakAlamatEmail(input.from);
+    const pesanCocok =
+      (alamatPengirim
+        ? info.pesan_email_keluar.find(
+            (p) => p.email_tujuan && p.email_tujuan.trim().toLowerCase() === alamatPengirim,
+          )
+        : undefined) ?? info.pesan_email_keluar[0];
+    const vendorNama =
+      pesanCocok?.vendor_nama_bebas?.trim() ||
+      input.from.replace(/<[^>]+>/g, '').trim() ||
+      input.from;
+    const putaran = Math.max(1, Number(pesanCocok?.putaran ?? 1));
+    const isiBersih = bersihkanKutipanBalasanEmail(input.text).slice(0, 10_000);
+
     const tersimpan = await this.penyimpanan.simpanBalasanVendorMasuk({
       rencana_id: rencanaId,
       vendor_nama: vendorNama,
       kategori: input.kategori ?? 'katering',
       sumber: 'email_resend',
-      isi_asli: input.text,
-      putaran: 1,
+      isi_asli: isiBersih,
+      putaran,
       email_pengirim: input.from,
       email_message_id: input.email_message_id ?? null,
       batas_per_putaran: BATAS_BALASAN_PER_PESAN,
@@ -2942,9 +3146,9 @@ export class LayananSejalan {
     await this.penyimpanan.catatRiwayatAgen({
       rencana_id: rencanaId,
       langkah_ke: 1,
-      sub_tugas: `Menerima balasan email nyata dari ${vendorNama} via Webhook Email`,
+      sub_tugas: `Menerima balasan email nyata dari ${vendorNama} via Webhook Email (Putaran #${putaran})`,
       alat: 'baca_penawaran',
-      masukan: { from: input.from, sumber: 'email_resend' },
+      masukan: { from: input.from, sumber: 'email_resend', putaran },
       hasil: { penawaran_id: tersimpan.penawaran.id },
       durasi_ms: 1,
     });
@@ -2974,7 +3178,21 @@ export class LayananSejalan {
       return { diabaikan: true as const, alasan: 'Email ini sudah diterima sebelumnya.' };
     }
 
-    const isi = (await ambilIsiEmailMasukResend(email.email_id)).slice(0, 10_000);
+    // Validasi tujuan rencana SEBELUM memanggil API Resend agar tidak terjadi amplifikasi HTTP
+    try {
+      await this.validasiTujuanWebhookEmail({ to: email.to, subject: email.subject });
+    } catch (galat) {
+      const diabaikan =
+        galat instanceof GalatAplikasi &&
+        (galat.kode === 'TIDAK_DITEMUKAN' ||
+          galat.kode === 'TIDAK_BERWENANG' ||
+          galat.kode === 'STATUS_TIDAK_SAH');
+      if (!diabaikan) throw galat;
+      return { diabaikan: true as const, alasan: galat.message };
+    }
+
+    const isiMentah = (await ambilIsiEmailMasukResend(email.email_id)).slice(0, 10_000);
+    const isi = bersihkanKutipanBalasanEmail(isiMentah).slice(0, 10_000);
     if (isi.length < 5) {
       return { diabaikan: true as const, alasan: 'Isi email kosong.' };
     }
@@ -2990,7 +3208,10 @@ export class LayananSejalan {
     } catch (galat) {
       const tidakPerluDiulang =
         galat instanceof GalatAplikasi &&
-        (galat.kode === 'TIDAK_DITEMUKAN' || galat.kode === 'BATAS_PEMAKAIAN');
+        (galat.kode === 'TIDAK_DITEMUKAN' ||
+          galat.kode === 'TIDAK_BERWENANG' ||
+          galat.kode === 'STATUS_TIDAK_SAH' ||
+          galat.kode === 'BATAS_PEMAKAIAN');
       if (!tidakPerluDiulang) throw galat;
       return { diabaikan: true as const, alasan: galat.message };
     }
@@ -3024,6 +3245,8 @@ export class LayananSejalan {
       ? `${isiDasar}\n\nCatatan tambahan kami: ${opsi.catatan_tambahan}`
       : isiDasar;
 
+    this.pastikanIsiPesanAman(akses, rencana, isiAkhir);
+
     const putaranTerakhir = rencana.pesan_vendor.reduce(
       (maks, p) => Math.max(maks, Number((p as { putaran?: number }).putaran ?? 1)),
       1,
@@ -3034,6 +3257,10 @@ export class LayananSejalan {
     );
     // Bila beberapa vendor ditanyai bersama, pesan terakhir belum tentu untuk vendor yang ditawar
     const pesanKeluarTerakhir = anggotaKelompok ?? pesanKeluar.at(-1);
+    const saluranAkhir: SaluranPesan =
+      opsi.saluran ??
+      pesanKeluarTerakhir?.saluran ??
+      (anggotaKelompok || rencana.mode_demo ? 'simulasi' : 'portal_vendor');
 
     const draf = await this.penyimpanan.buatDrafPesan(akses, {
       rencana_id: rencanaId,
@@ -3042,7 +3269,7 @@ export class LayananSejalan {
       jumlah_tamu: rencana.target_tamu,
       isi: isiAkhir,
       putaran: putaranTerakhir + 1,
-      saluran: opsi.saluran ?? (anggotaKelompok ? 'simulasi' : 'portal_vendor'),
+      saluran: saluranAkhir,
       email_tujuan: opsi.email_tujuan ?? pesanKeluarTerakhir?.email_tujuan ?? null,
       vendor_nama_bebas:
         audit.vendor_nama ?? pesanKeluarTerakhir?.vendor_nama_bebas ?? 'Vendor Pernikahan',

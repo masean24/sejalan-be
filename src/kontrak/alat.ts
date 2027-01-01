@@ -209,6 +209,32 @@ export const DAFTAR_SKEMA_ALAT = {
 
 export type NamaAlatAgen = keyof typeof DAFTAR_SKEMA_ALAT;
 
+/**
+ * Skema JSON yang dikirim ke LLM memakai bentuk masukan (`io: 'input'`) supaya isian opsional
+ * dengan `.default(...)` tidak berubah menjadi wajib, dan `rencana_id` disembunyikan karena
+ * selalu disuntikkan langsung oleh eksekutor dari konteks rute terautentikasi.
+ */
+function skemaPublikLlm(skema: z.ZodType): Record<string, unknown> {
+  const json = z.toJSONSchema(skema, { io: 'input' }) as Record<string, unknown>;
+  const properties = json.properties as Record<string, unknown> | undefined;
+  if (properties && 'rencana_id' in properties) {
+    const propertiLain: Record<string, unknown> = {};
+    for (const [kunci, nilai] of Object.entries(properties)) {
+      if (kunci !== 'rencana_id') propertiLain[kunci] = nilai;
+    }
+    json.properties = propertiLain;
+  }
+  if (Array.isArray(json.required)) {
+    const wajibLain = (json.required as unknown[]).filter((k) => k !== 'rencana_id');
+    if (wajibLain.length > 0) {
+      json.required = wajibLain;
+    } else {
+      delete json.required;
+    }
+  }
+  return json;
+}
+
 export function definisiAlatOpenAi(): Array<{
   type: 'function';
   function: {
@@ -222,10 +248,7 @@ export function definisiAlatOpenAi(): Array<{
     function: {
       name: nama,
       description: DAFTAR_SKEMA_ALAT[nama].deskripsi,
-      parameters: z.toJSONSchema(DAFTAR_SKEMA_ALAT[nama].skema) as Record<
-        string,
-        unknown
-      >,
+      parameters: skemaPublikLlm(DAFTAR_SKEMA_ALAT[nama].skema),
     },
   }));
 }

@@ -75,6 +75,20 @@ export async function verifikasiTokenPengguna(
 ): Promise<IdentitasPengguna> {
   const klien = buatKlienPengguna(tokenAkses);
   const { data, error } = await klien.auth.getUser(tokenAkses);
+  if (error) {
+    const gangguanLayanan =
+      error.name === 'AuthRetryableFetchError' ||
+      error.status === 0 ||
+      (error.status ?? 0) >= 500;
+    if (gangguanLayanan) {
+      throw new GalatAplikasi(
+        'KESALAHAN_SERVER',
+        'Layanan sesi sedang sibuk. Silakan coba lagi sebentar.',
+        503,
+        error.message,
+      );
+    }
+  }
   if (error || !data.user) {
     throw new GalatAplikasi(
       'TIDAK_BERWENANG',

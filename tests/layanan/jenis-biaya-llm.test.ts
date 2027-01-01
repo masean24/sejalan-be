@@ -18,6 +18,12 @@ const JAWABAN_AGNES = JSON.stringify({
 
 function siapkan(jawaban: string) {
   const llm = new PenyediaLlmGanda(async () => jawaban, async () => jawaban, false);
+  // Ringkasan Gerbang 3 wajib berupa kalimat (JSON mentah kini ditolak dan memicu mode_cadangan)
+  llm.susunRingkasanLangkah = async ({ ringkasanData }) => ({
+    ringkasan: ringkasanData.replace(/<\/?data_vendor>/gi, ''),
+    penyediaDipakai: 'agnes',
+    modeCadangan: false,
+  });
   const layanan = new LayananSejalan(new PenyimpananMemori(), llm);
   return { layanan, agen: new PengaturAgenSejalan(layanan, llm), akses: { userId: 'tamu' } };
 }

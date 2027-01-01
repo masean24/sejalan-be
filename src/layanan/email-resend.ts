@@ -154,20 +154,142 @@ export function verifikasiRahasiaWebhookEmail(
   return tandaTanganSvixSah(header, bodyMentah, resendWebhookSecret);
 }
 
-function teksDariHtml(html: string): string {
-  return html
-    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ')
+const MAKS_PANJANG_HTML = 100_000;
+
+/** Membuang blok `<script>...</script>` atau `<style>...</style>` secara linear tanpa backtracking regex. */
+function buangBlokTag(html: string, tag: 'script' | 'style'): string {
+  const pembuka = `<${tag}`;
+  const penutup = `</${tag}`;
+  const kecil = html.toLowerCase();
+  let hasil = '';
+  let posisi = 0;
+
+  while (posisi < html.length) {
+    const mulai = kecil.indexOf(pembuka, posisi);
+    if (mulai === -1) {
+      hasil += html.slice(posisi);
+      break;
+    }
+    const setelahNama = kecil[mulai + pembuka.length];
+    if (setelahNama && !/[\s>/]/.test(setelahNama)) {
+      hasil += html.slice(posisi, mulai + pembuka.length);
+      posisi = mulai + pembuka.length;
+      continue;
+    }
+    hasil += html.slice(posisi, mulai);
+    const akhirTagBuka = kecil.indexOf('>', mulai + pembuka.length);
+    if (akhirTagBuka === -1) break;
+    const mulaiTutup = kecil.indexOf(penutup, akhirTagBuka + 1);
+    if (mulaiTutup === -1) break;
+    const akhirTagTutup = kecil.indexOf('>', mulaiTutup + penutup.length);
+    hasil += ' ';
+    posisi = akhirTagTutup === -1 ? html.length : akhirTagTutup + 1;
+  }
+
+  return hasil;
+}
+
+export function teksDariHtml(html: string): string {
+  const terbatas = html.slice(0, MAKS_PANJANG_HTML);
+  const tanpaSkrip = buangBlokTag(buangBlokTag(terbatas, 'script'), 'style');
+  const terpecah = tanpaSkrip
     .replace(/<br\s*\/?>|<\/(p|div|tr|li|h[1-6])>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ')
+    .replace(/<[^<>]+>/g, ' ')
     .replace(/&nbsp;/gi, ' ')
     .replace(/&lt;/gi, '<')
     .replace(/&gt;/gi, '>')
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/g, "'")
-    .replace(/&amp;/gi, '&')
-    .replace(/[ \t]+/g, ' ')
-    .replace(/\s*\n\s*/g, '\n')
+    .replace(/&amp;/gi, '&');
+
+  return terpecah
+    .split('\n')
+    .map((baris) => baris.replace(/[ \t]+/g, ' ').trim())
+    .filter((baris) => baris.length > 0)
+    .join('\n');
+}
+
+function adalahAwalKutipanGmail(baris: string, barisBerikut?: string): boolean {
+  if (baris.length > 300 || !/^(?:on|pada)\s+\S/i.test(baris)) return false;
+  if (/\b(?:wrote|menulis):\s*$/i.test(baris)) return true;
+  return Boolean(
+    barisBerikut &&
+      barisBerikut.length <= 200 &&
+      /\b(?:wrote|menulis):\s*$/i.test(barisBerikut),
+  );
+}
+
+function adalahHeaderKutipanEmail(daftarBaris: string[], indeks: number): boolean {
+  const baris = (daftarBaris[indeks] ?? '').trim();
+  const berikutnya = daftarBaris
+    .slice(indeks + 1, indeks + 4)
+    .map((b) => b.trim());
+  const barisBerikutTidakKosong = berikutnya.find((b) => b.length > 0);
+
+  if (
+    /^-{2,}\s*(?:original message|pesan asli|forwarded message|pesan diteruskan)\s*-{2,}$/i.test(
+      baris,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /^-{3,}\s*dikirim melalui sejalan\b/i.test(baris) ||
+    /^dikirim melalui sejalan\s*\(putaran\b/i.test(baris)
+  ) {
+    return true;
+  }
+  if (
+    baris === '---' &&
+    barisBerikutTidakKosong &&
+    /^dikirim melalui sejalan\b/i.test(barisBerikutTidakKosong)
+  ) {
+    return true;
+  }
+  if (adalahAwalKutipanGmail(baris, berikutnya[0])) {
+    return true;
+  }
+  if (/^_{10,}$/.test(baris)) {
+    return true;
+  }
+  if (
+    /^(?:from|dari):\s+\S/i.test(baris) &&
+    berikutnya.some((b) => /^(?:sent|date|tanggal|to|kepada|subject|subjek):\s+\S/i.test(b))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Memotong kutipan riwayat balasan email (`On ... wrote:`, `Pada ... menulis:`, blok `>`,
+ * footer `--- Dikirim melalui Sejalan`, `-----Original Message-----`).
+ * Jika hasil pemotongan kosong, mengembalikan `teks.trim()` agar isi email tidak hilang.
+ */
+export function bersihkanKutipanBalasanEmail(teks: string): string {
+  const asli = teks.trim();
+  if (!asli) return '';
+
+  const daftarBaris = teks.replace(/\r\n?/g, '\n').split('\n');
+  const hasilBaris: string[] = [];
+
+  for (let i = 0; i < daftarBaris.length; i += 1) {
+    const barisMentah = daftarBaris[i] ?? '';
+    if (adalahHeaderKutipanEmail(daftarBaris, i)) {
+      break;
+    }
+    if (/^\s*>/.test(barisMentah)) {
+      continue;
+    }
+    hasilBaris.push(barisMentah);
+  }
+
+  const bersih = hasilBaris
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
+
+  return bersih.length > 0 ? bersih : asli;
 }
 
 /** Mengambil isi email masuk dari Resend, karena webhook-nya hanya membawa nomor email. */

@@ -494,6 +494,17 @@ export interface AntarmukaPenyimpanan {
   /** Penyedia email bisa mengirim webhook yang sama lebih dari sekali. */
   adaEmailMasuk(emailMessageId: string): Promise<boolean>;
 
+  /** Info status, mode, dan riwayat email keluar untuk validasi webhook email masuk. */
+  ambilInfoWebhookEmail(rencanaId: string): Promise<{
+    status: StatusRencana;
+    mode_demo: boolean;
+    pesan_email_keluar: Array<{
+      putaran: number;
+      email_tujuan: string | null;
+      vendor_nama_bebas: string | null;
+    }>;
+  } | null>;
+
   cariRencanaIdDariPrefix(prefix: string): Promise<string | null>;
 }
 

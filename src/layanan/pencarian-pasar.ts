@@ -54,7 +54,8 @@ const KATA_WILAYAH_JABODETABEK = [
 export function sanitasiKueriPublik(kueri: string): string {
   return kueri
     .replace(/\b(batas[_\s]?rahasia|tabungan\s+pribadi|gaji\s+gabungan|gaji\s+pasangan|cicilan\s+lain)\b/gi, '')
-    .replace(/Rp\s?\d{1,3}(?:[.\s]\d{3}){2,}/gi, '')
+    .replace(/Rp\.?\s?\d{1,3}(?:[.\s]\d{3}){2,}/gi, '')
+    .replace(/(?:Rp\.?\s?)?\b\d+(?:[.,]\d+)?\s*(?:juta|jt|miliar|milyar)\b/gi, '')
     .replace(/\b\d{8,12}\b/g, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
@@ -277,27 +278,76 @@ function rentangHargaHalaman(isi: string, konteks: KonteksPencarian): string {
   return `harga${keterangan} tertulis di halaman ${rentang}`;
 }
 
+const OFFSET_WIB_MS = 7 * 60 * 60 * 1000;
+
 const NAMA_BULAN = [
   'januari', 'februari', 'maret', 'april', 'mei', 'juni',
   'juli', 'agustus', 'september', 'oktober', 'november', 'desember',
 ];
+
+const PETA_BULAN: Record<string, number> = {
+  januari: 0, jan: 0, january: 0,
+  februari: 1, feb: 1, february: 1,
+  maret: 2, mar: 2, march: 2,
+  april: 3, apr: 3,
+  mei: 4, may: 4,
+  juni: 5, jun: 5, june: 5,
+  juli: 6, jul: 6, july: 6,
+  agustus: 7, agu: 7, agt: 7, aug: 7, august: 7,
+  september: 8, sep: 8, sept: 8,
+  oktober: 9, okt: 9, oct: 9, october: 9,
+  november: 10, nov: 10, nop: 10,
+  desember: 11, des: 11, dec: 11, december: 11,
+};
+
+const POLA_NAMA_BULAN = Object.keys(PETA_BULAN)
+  .sort((a, b) => b.length - a.length)
+  .join('|');
+
 const POLA_TANGGAL_BERAKHIR = new RegExp(
-  `(?:hingga|sampai|s\\.?/?d\\.?|berakhir)\\s+(?:dengan\\s+|pada\\s+)?(\\d{1,2})\\s+(${NAMA_BULAN.join('|')})\\s+(20\\d{2})`,
+  `(?:hingga|sampai|s\\.?/?d\\.?|berakhir|until|through)\\s+(?:dengan\\s+|pada\\s+)?(\\d{1,2})\\s+(${POLA_NAMA_BULAN})[.,]?\\s+(20\\d{2})`,
   'gi',
 );
+const POLA_TANGGAL_BERAKHIR_ANGKA =
+  /(?:hingga|sampai|s\.?\/?d\.?|berakhir|until|through)\s+(?:dengan\s+|pada\s+)?(\d{1,2})[/-](\d{1,2})[/-](20\d{2})/gi;
+
+function tanggalWib(sekarang = new Date()): string {
+  return new Date(sekarang.getTime() + OFFSET_WIB_MS).toISOString().slice(0, 10);
+}
+
+function labelBulanTahunWib(sekarang = new Date()): string {
+  const wib = new Date(sekarang.getTime() + OFFSET_WIB_MS);
+  const bulan = NAMA_BULAN[wib.getUTCMonth()] ?? 'januari';
+  return `${bulan.charAt(0).toUpperCase()}${bulan.slice(1)} ${wib.getUTCFullYear()}`;
+}
 
 function promoSudahBerakhir(teks: string, sekarang: Date): boolean {
-  const batasAkhir = [...teks.matchAll(POLA_TANGGAL_BERAKHIR)].map(([, hari, bulan, tahun]) =>
-    Date.UTC(Number(tahun), NAMA_BULAN.indexOf((bulan ?? '').toLowerCase()), Number(hari) + 1),
-  );
+  const batasAkhir: number[] = [];
+  for (const [, hariStr, bulanStr, tahunStr] of teks.matchAll(POLA_TANGGAL_BERAKHIR)) {
+    const bulanIdx = PETA_BULAN[(bulanStr ?? '').toLowerCase()];
+    const hari = Number(hariStr);
+    const tahun = Number(tahunStr);
+    if (bulanIdx !== undefined && hari >= 1 && hari <= 31) {
+      batasAkhir.push(Date.UTC(tahun, bulanIdx, hari + 1) - OFFSET_WIB_MS);
+    }
+  }
+  for (const [, hariStr, bulanStr, tahunStr] of teks.matchAll(POLA_TANGGAL_BERAKHIR_ANGKA)) {
+    const hari = Number(hariStr);
+    const bulanIdx = Number(bulanStr) - 1;
+    const tahun = Number(tahunStr);
+    if (bulanIdx >= 0 && bulanIdx <= 11 && hari >= 1 && hari <= 31) {
+      batasAkhir.push(Date.UTC(tahun, bulanIdx, hari + 1) - OFFSET_WIB_MS);
+    }
+  }
   return batasAkhir.length > 0 && Math.max(...batasAkhir) <= sekarang.getTime();
 }
 
-/** Tahun lalu masih dianggap baru sampai akhir Maret, supaya hasil pencarian tidak kosong setiap awal tahun. */
+/** Tahun lalu masih dianggap baru sampai akhir Maret (WIB), supaya hasil pencarian tidak kosong setiap awal tahun. */
 function hanyaMenyebutTahunLampau(teks: string, sekarang: Date): boolean {
   const daftarTahun = (teks.match(/\b20[12]\d\b/g) ?? []).map(Number);
-  const masihMasaTenggang = sekarang.getUTCMonth() < 3;
-  const tahunTerlama = sekarang.getUTCFullYear() - (masihMasaTenggang ? 1 : 0);
+  const wib = new Date(sekarang.getTime() + OFFSET_WIB_MS);
+  const masihMasaTenggang = wib.getUTCMonth() < 3;
+  const tahunTerlama = wib.getUTCFullYear() - (masihMasaTenggang ? 1 : 0);
   return daftarTahun.length > 0 && Math.max(...daftarTahun) < tahunTerlama;
 }
 
@@ -558,7 +608,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
       kandidatSumber.push(...acuan.sumber);
     } else if (topik === 'vendor_pesta') {
       const semuaHarga = bacaCsvHarga().filter((h) => h.kategori !== 'lain');
-      const wilayahCocok = wilayah ?? deteksiWilayahJabodetabek(kueriBersih);
+      const wilayahCocok = deteksiWilayahJabodetabek(wilayah ?? kueriBersih);
       const terfilter = wilayahCocok
         ? semuaHarga.filter(
             (h) => h.kota_kab.toLowerCase() === wilayahCocok.toLowerCase(),
@@ -600,7 +650,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
       }
     } else {
       const semuaRumah = bacaKatalogRumah();
-      const wilayahCocok = wilayah ?? deteksiWilayahJabodetabek(kueriBersih);
+      const wilayahCocok = deteksiWilayahJabodetabek(wilayah ?? kueriBersih);
       const kondisiCocok = teks.includes('second') || teks.includes('bekas')
         ? 'rumah_second'
         : teks.includes('indent')
@@ -661,7 +711,9 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
     wilayah?: string;
     hanyaKatalogLokal?: boolean;
   }): Promise<HasilPencarianPasarLive> {
-    const tanggal = new Date().toISOString().slice(0, 10);
+    const sekarang = new Date();
+    const tanggal = tanggalWib(sekarang);
+    const bulanTahunAktif = labelBulanTahunWib(sekarang);
     const kueriBersih = sanitasiKueriPublik(input.kueri);
     const topik = deteksiTopikDariKueri(kueriBersih, input.topik);
     const wilayah = input.wilayah?.trim() || deteksiWilayahJabodetabek(kueriBersih);
@@ -671,6 +723,7 @@ export class PencariPasarLive implements AntarmukaPencariPasar {
     }
 
     const promptGrounding = `Kamu adalah peneliti pasar properti dan pernikahan Indonesia untuk aplikasi Sejalan.
+Tanggal hari ini: ${tanggal} (${bulanTahunAktif}, WIB). Prioritaskan informasi terbaru (${bulanTahunAktif}).
 Kueri pengguna: "${kueriBersih}"${wilayah ? `\nWilayah fokus: ${wilayah}` : ''}\nTopik: ${topik}.
 
 ATURAN MUTLAK:

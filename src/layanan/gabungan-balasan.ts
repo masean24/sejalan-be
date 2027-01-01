@@ -9,7 +9,9 @@ import {
 import type { BarisPenawaran, BarisPesanVendor } from './penyimpanan.js';
 
 type PenawaranRingkas = Pick<BarisPenawaran, 'id' | 'pesan_id' | 'vendor_nama'>;
-type PesanRingkas = Pick<BarisPesanVendor, 'id' | 'arah' | 'status' | 'putaran' | 'dikirim_pada' | 'dibuat'>;
+type PesanRingkas = Pick<BarisPesanVendor, 'id' | 'arah' | 'status' | 'putaran' | 'dikirim_pada' | 'dibuat'> & {
+  vendor_nama_bebas?: string | null;
+};
 
 /** Hasil baca satu balasan vendor. */
 export interface BacaanBalasan<B extends ButirBiayaTerbongkar = ButirBiayaTerbongkar> {
@@ -60,9 +62,18 @@ function kunciPutaran(penawaran: PenawaranRingkas, pesanVendor: PesanRingkas[]):
   if (!pesan) return null;
   // Vendor simulasi putaran pertama menempel langsung pada pesan pasangan
   if (pesan.arah !== 'masuk') return `${pesan.id}:${pesan.putaran}`;
-  const dijawab = pesanVendor
-    .filter((p) => p.arah !== 'masuk' && p.status === 'terkirim' && waktu(p) <= waktu(pesan))
-    .reduce<PesanRingkas | null>((akhir, p) => (!akhir || waktu(p) >= waktu(akhir) ? p : akhir), null);
+  const pesanKeluar = pesanVendor.filter(
+    (p) => p.arah !== 'masuk' && p.status === 'terkirim' && waktu(p) <= waktu(pesan),
+  );
+  // Prioritaskan pesan keluar untuk vendor yang sama agar pesan ke vendor lain tidak memutus rangkaian balasan
+  const untukVendorSama = pesanKeluar.filter(
+    (p) => Boolean(p.vendor_nama_bebas) && namaVendorSama(p.vendor_nama_bebas ?? null, penawaran.vendor_nama),
+  );
+  const kandidat = untukVendorSama.length > 0 ? untukVendorSama : pesanKeluar;
+  const dijawab = kandidat.reduce<PesanRingkas | null>(
+    (akhir, p) => (!akhir || waktu(p) >= waktu(akhir) ? p : akhir),
+    null,
+  );
   return dijawab ? `${dijawab.id}:${pesan.putaran}` : null;
 }
 

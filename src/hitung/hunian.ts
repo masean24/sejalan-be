@@ -268,7 +268,9 @@ export function hitungPembelianRumah(
     const lewatBatasRasio = rasio === null || rasio > masukan.batasRasioBp;
 
     peringatan.push(...hasilPesta.peringatan);
-    if (lewatBatasRasio && rasio !== null) {
+    if (rasio === null) {
+      peringatan.push('Rasio cicilan cash bertahap tidak dapat dihitung karena gaji gabungan Rp0.');
+    } else if (lewatBatasRasio) {
       peringatan.push(
         `Cicilan cash bertahap ${tenorBulan} bulan (${formatRupiah(cicilan)}/bln) mencapai ${(rasio / 100).toFixed(1)}% gaji gabungan, melewati batas aman ${(masukan.batasRasioBp / 100).toFixed(0)}%.`,
       );
@@ -383,7 +385,28 @@ export function bandingkanSkemaHunian(params: {
   cicilanLain: number;
   biayaPesta: number;
   batasTungguBulan: number;
+  /** Batas gaji KPR subsidi FLPP (default Rp14 juta untuk pasangan menikah Jabodetabek). */
+  batasGajiSubsidi?: number;
 }): ItemKomparasiSkemaHunian[] {
+  const batasGajiSubsidi = params.batasGajiSubsidi ?? 14_000_000;
+  const hargaAtauKondisiLewatSubsidi =
+    params.hargaRumah > 185_000_000 || params.kondisiRumah === 'rumah_second';
+  const gajiLewatBatasSubsidi = params.gajiGabungan > batasGajiSubsidi;
+  const risikoSubsidi: string[] = [];
+  if (hargaAtauKondisiLewatSubsidi) {
+    risikoSubsidi.push(
+      'Harga rumah target saat ini di atas batas FLPP Jabodetabek (Rp185 jt) atau merupakan rumah second — perlu ganti unit subsidi untuk skema ini.',
+    );
+  }
+  if (gajiLewatBatasSubsidi) {
+    risikoSubsidi.push(
+      `Gaji gabungan (${formatRupiah(params.gajiGabungan)}) melewati batas maksimal KPR subsidi FLPP (${formatRupiah(batasGajiSubsidi)}).`,
+    );
+  }
+  if (risikoSubsidi.length === 0) {
+    risikoSubsidi.push('Wajib lolos verifikasi MBR/FLPP dan bukan pemilik rumah sebelumnya.');
+  }
+
   const daftar: Array<{
     jenis: JenisKpr;
     uangMukaBp: number;
@@ -413,12 +436,7 @@ export function bandingkanSkemaHunian(params: {
         'Cicilan tetap 5% sampai lunas tanpa risiko lonjakan bunga floating.',
         'Dana awal sangat ringan.',
       ],
-      risiko:
-        params.hargaRumah > 185_000_000 || params.kondisiRumah === 'rumah_second'
-          ? [
-              'Harga rumah target saat ini di atas batas FLPP Jabodetabek (Rp185 jt) atau merupakan rumah second — perlu ganti unit subsidi untuk skema ini.',
-            ]
-          : ['Wajib lolos verifikasi MBR/FLPP dan bukan pemilik rumah sebelumnya.'],
+      risiko: risikoSubsidi,
     },
     {
       jenis: 'cash_bertahap',
@@ -474,7 +492,7 @@ export function bandingkanSkemaHunian(params: {
 
     const layakSubsidiTambahan =
       cfg.jenis !== 'subsidi' ||
-      (params.hargaRumah <= 185_000_000 && params.kondisiRumah !== 'rumah_second');
+      (!hargaAtauKondisiLewatSubsidi && !gajiLewatBatasSubsidi);
 
     return {
       jenis: cfg.jenis,
@@ -650,18 +668,22 @@ export function cariSolusiKompromi(
   );
   const targetPenghematan = Math.max(0, biayaSaatIni - Math.max(0, biayaPestaMaksUntukTarget));
   const targetHargaPerTamu =
-    masukan.targetTamuSaatIni > 0 && targetPenghematan > 0
-      ? Math.max(
-          0,
-          masukan.hargaPerTamu -
-            bagiBulatKeAtas(targetPenghematan, masukan.targetTamuSaatIni),
-        )
-      : masukan.hargaPerTamu;
+    masukan.targetTamuSaatIni === 0
+      ? null
+      : targetPenghematan > 0
+        ? Math.max(
+            0,
+            masukan.hargaPerTamu -
+              bagiBulatKeAtas(targetPenghematan, masukan.targetTamuSaatIni),
+          )
+        : masukan.hargaPerTamu;
 
   const ringkasanHemat =
     targetPenghematan === 0
       ? 'Biaya pesta saat ini sudah berada di dalam kapasitas anggaran target.'
-      : `Jika tetap ${masukan.targetTamuSaatIni} tamu dan setoran tetap, perlu penghematan total ${formatRupiah(targetPenghematan)} (setara menurunkan harga per tamu menjadi sekitar ${formatRupiah(targetHargaPerTamu)}/tamu atau negosiasi kebutuhan lain).`;
+      : targetHargaPerTamu === null
+        ? `Untuk target 0 tamu dengan setoran tetap, perlu penghematan total ${formatRupiah(targetPenghematan)} pada biaya gedung atau kebutuhan lain.`
+        : `Jika tetap ${masukan.targetTamuSaatIni} tamu dan setoran tetap, perlu penghematan total ${formatRupiah(targetPenghematan)} (setara menurunkan harga per tamu menjadi sekitar ${formatRupiah(targetHargaPerTamu)}/tamu atau negosiasi kebutuhan lain).`;
 
   // Jalur 4: Ketahanan terhadap lonjakan bunga floating +2% (+200 bp) untuk KPR biasa
   let dpMinimumBp: number | null = null;
@@ -720,11 +742,17 @@ export function cariSolusiKompromi(
       lewatSaatNaik1Persen && !evalSaatIni.lewatBatasRasio
         ? 'Kenaikan bunga 1% saja sudah membuat cicilan melewati batas. '
         : '';
+    const keteranganHargaMaks =
+      hargaRumahMaksAman !== null
+        ? `batas harga rumah aman sekitar ${formatRupiah(hargaRumahMaksAman)} dengan DP sekarang`
+        : 'dengan DP sekarang belum ada rentang rumah mulai Rp100 juta yang aman';
     ringkasanBunga = amanPlus2
       ? `Cicilan KPR tetap aman (${(masukan.batasRasioBp / 100).toFixed(0)}% gaji) bahkan bila bunga floating naik +2%.`
       : dpMinimumBp !== null
-        ? `${peringatanNaik1Persen}Jika bunga floating naik +2%, DP minimal ${(dpMinimumBp / 100).toFixed(0)}% dibutuhkan agar cicilan tetap aman (atau batas harga rumah aman sekitar ${formatRupiah(hargaRumahMaksAman ?? 0)} dengan DP sekarang).`
-        : `${peringatanNaik1Persen}Dengan gaji gabungan saat ini, harga rumah maksimal yang tahan lonjakan bunga +2% sekitar ${formatRupiah(hargaRumahMaksAman ?? 0)}.`;
+        ? `${peringatanNaik1Persen}Jika bunga floating naik +2%, DP minimal ${(dpMinimumBp / 100).toFixed(0)}% dibutuhkan agar cicilan tetap aman (atau ${keteranganHargaMaks}).`
+        : hargaRumahMaksAman !== null
+          ? `${peringatanNaik1Persen}Dengan gaji gabungan saat ini, harga rumah maksimal yang tahan lonjakan bunga +2% sekitar ${formatRupiah(hargaRumahMaksAman)}.`
+          : `${peringatanNaik1Persen}Dengan gaji gabungan dan cicilan saat ini, belum ada rentang harga rumah mulai Rp100 juta yang tahan lonjakan bunga +2% pada DP sekarang; perlu menaikkan penghasilan, mengurangi cicilan lain, atau memperbesar DP.`;
   }
 
   return {
@@ -815,7 +843,7 @@ export function hitungSkorTransparansiVendor(params: {
         totalBiayaTambahan += item.nilai;
       }
     }
-    if (/(lembur|overtime|vendor_luar|charge|listrik|genset)/i.test(jenis)) {
+    if (item.nilai !== 0 && /(lembur|overtime|vendor_luar|charge|listrik|genset)/i.test(jenis)) {
       adaLemburAtauCharge = true;
     }
   }

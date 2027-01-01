@@ -69,13 +69,28 @@ export class PenghitungPermintaan {
   }
 }
 
-/** Alamat pengirim. Vercel mengisi x-real-ip sendiri, sehingga tidak bisa dipalsukan pengirim. */
+function ambilIpPertama(nilai: string | undefined): string | undefined {
+  const pertama = nilai?.split(',')[0]?.trim();
+  return pertama && pertama.length > 0 ? pertama : undefined;
+}
+
+/** Alamat pengirim. Vercel mengisi x-real-ip/x-vercel-forwarded-for sendiri; proxy mandiri memakai PERCAYA_PROXY=1. */
 export function alamatPengirim(c: Context): string {
   const lingkungan = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
   const alamatLangsung = lingkungan?.incoming?.socket?.remoteAddress;
   const diVercel = process.env.VERCEL === '1';
-  const alamat = diVercel ? c.req.header('x-real-ip') : alamatLangsung;
-  return alamat ?? 'tidak-dikenal';
+  if (diVercel) {
+    const alamatVercel =
+      c.req.header('x-real-ip')?.trim() ||
+      ambilIpPertama(c.req.header('x-vercel-forwarded-for'));
+    return alamatVercel ?? 'tidak-dikenal';
+  }
+  if (process.env.PERCAYA_PROXY === '1') {
+    const alamatProxy =
+      ambilIpPertama(c.req.header('x-forwarded-for')) ?? c.req.header('x-real-ip')?.trim();
+    return alamatProxy || alamatLangsung || 'tidak-dikenal';
+  }
+  return alamatLangsung ?? 'tidak-dikenal';
 }
 
 export function pastikanBelumLewatBatas(

@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { cors } from 'hono/cors';
 import { secureHeaders } from 'hono/secure-headers';
@@ -112,6 +112,7 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
         return asalDiizinkan.includes(asal) ? asal : '';
       },
       allowHeaders: ['Authorization', 'Content-Type', 'Idempotency-Key', 'X-Kode-Portal'],
+      exposeHeaders: ['Retry-After'],
       allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       maxAge: 600,
     }),
@@ -177,14 +178,29 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
 
   app.get('/api/kesehatan', async (c) => {
     const db = await penyimpanan.cekKesehatan();
+    const sumberPublik = db.ok
+      ? db.sumber
+      : db.sumber.startsWith('supabase')
+        ? 'supabase:gagal'
+        : 'terganggu';
+    const basisdataPublik = db.ok ? db : { ok: false, sumber: sumberPublik };
     const muatan = {
       status: db.ok ? 'sehat' : 'terganggu',
       versi_aplikasi: '0.5.0',
-      basisdata: db,
+      basisdata: basisdataPublik,
       email_resend: { aktif: cekStatusResend().aktif },
       waktu: new Date().toISOString(),
     };
     if (!db.ok) {
+      await catatGalat(
+        new GalatAplikasi(
+          'KESALAHAN_SERVER',
+          'Koneksi basis data sedang terganggu.',
+          503,
+          db.sumber,
+        ),
+        { metode: c.req.method, jalur: c.req.path },
+      );
       return c.json(
         {
           ok: false,
@@ -459,9 +475,11 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     return sukses(c, hasil);
   });
 
+  const queryVendorSchema = queryHargaSchema.pick({ kota_kab: true });
+
   app.get('/api/vendor', async (c) => {
-    const kotaKab = c.req.query('kota_kab');
-    const daftar = await penyimpanan.ambilDaftarVendor(kotaKab);
+    const query = parseDenganSkema(c.req.query(), queryVendorSchema);
+    const daftar = await penyimpanan.ambilDaftarVendor(query.kota_kab);
     return sukses(c, { daftar });
   });
 
@@ -563,39 +581,88 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     return sukses(c, hasil);
   });
 
+  const JEDA_HEARTBEAT_SSE_MS = 15_000;
+
+  function alirkanSse(
+    c: Context<{ Variables: VariabelHono }>,
+    jalankan: (
+      kirimAcara: (acara: { tipe: string; data: unknown }) => Promise<void>,
+    ) => Promise<unknown>,
+    pesanGalatUmum: string,
+  ) {
+    const res = streamSSE(c, async (stream) => {
+      let nomorAcara = 0;
+      const penghenti = new AbortController();
+      const batalkan = () => {
+        if (!penghenti.signal.aborted) penghenti.abort();
+      };
+      stream.onAbort(batalkan);
+      c.req.raw.signal?.addEventListener('abort', batalkan, { once: true });
+
+      const detak = setInterval(() => {
+        if (stream.aborted || penghenti.signal.aborted) return;
+        void stream.write(': ping\n\n');
+      }, JEDA_HEARTBEAT_SSE_MS);
+      detak.unref?.();
+
+      try {
+        await denganTenggatAi(
+          () =>
+            jalankan(async (acara) => {
+              if (stream.aborted || penghenti.signal.aborted) return;
+              nomorAcara += 1;
+              await stream.writeSSE({
+                id: String(nomorAcara),
+                event: acara.tipe,
+                data: JSON.stringify(acara.data),
+              });
+            }),
+          undefined,
+          penghenti.signal,
+        );
+      } catch (err) {
+        if (stream.aborted || penghenti.signal.aborted) return;
+        await catatGalat(err, { metode: c.req.method, jalur: c.req.path });
+        const status = err instanceof GalatAplikasi ? err.statusHttp : 500;
+        const muatanGalat =
+          err instanceof GalatAplikasi
+            ? { ok: false, kode: err.kode, pesan: err.message, status }
+            : {
+                ok: false,
+                kode: 'KESALAHAN_SERVER',
+                pesan: pesanGalatUmum,
+                status: 500,
+              };
+        if (!stream.aborted) {
+          await stream.writeSSE({
+            id: String(nomorAcara + 1),
+            event: 'galat',
+            data: JSON.stringify(muatanGalat),
+          });
+        }
+      } finally {
+        clearInterval(detak);
+        c.req.raw.signal?.removeEventListener('abort', batalkan);
+      }
+    });
+
+    c.header('X-Accel-Buffering', 'no');
+    c.header('Cache-Control', 'no-cache, no-transform');
+    res.headers.set('X-Accel-Buffering', 'no');
+    res.headers.set('Cache-Control', 'no-cache, no-transform');
+    return res;
+  }
+
   app.post('/api/rencana/:id/agen/stream', async (c) => {
     const id = parseDenganSkema(c.req.param('id'), uuidSchema);
     const body = await bacaJsonValid(c, jalankanAgenSchema);
     const akses = c.get('akses');
 
-    return streamSSE(c, async (stream) => {
-      let nomorAcara = 0;
-      try {
-        await agen.jalankanLangkah(akses, id, body, async (acara) => {
-          nomorAcara += 1;
-          await stream.writeSSE({
-            id: String(nomorAcara),
-            event: acara.tipe,
-            data: JSON.stringify(acara.data),
-          });
-        });
-      } catch (err) {
-        await catatGalat(err, { metode: c.req.method, jalur: c.req.path });
-        const muatanGalat =
-          err instanceof GalatAplikasi
-            ? { ok: false, kode: err.kode, pesan: err.message }
-            : {
-                ok: false,
-                kode: 'KESALAHAN_SERVER',
-                pesan: 'Terjadi kendala saat menjalankan agen.',
-              };
-        await stream.writeSSE({
-          id: String(nomorAcara + 1),
-          event: 'galat',
-          data: JSON.stringify(muatanGalat),
-        });
-      }
-    });
+    return alirkanSse(
+      c,
+      (kirimAcara) => agen.jalankanLangkah(akses, id, body, kirimAcara),
+      'Terjadi kendala saat menjalankan agen.',
+    );
   });
 
   app.post('/api/rencana/:id/agen/tanya', async (c) => {
@@ -610,34 +677,11 @@ export function buatAplikasi(opsi: OpsiAplikasi = {}) {
     const body = await bacaJsonValid(c, tanyaAgenSchema);
     const akses = c.get('akses');
 
-    return streamSSE(c, async (stream) => {
-      let nomorAcara = 0;
-      try {
-        await agen.tanyaKopilot(akses, id, body, async (acara) => {
-          nomorAcara += 1;
-          await stream.writeSSE({
-            id: String(nomorAcara),
-            event: acara.tipe,
-            data: JSON.stringify(acara.data),
-          });
-        });
-      } catch (err) {
-        await catatGalat(err, { metode: c.req.method, jalur: c.req.path });
-        const muatanGalat =
-          err instanceof GalatAplikasi
-            ? { ok: false, kode: err.kode, pesan: err.message }
-            : {
-                ok: false,
-                kode: 'KESALAHAN_SERVER',
-                pesan: 'Terjadi kendala pada Ko-Pilot agen.',
-              };
-        await stream.writeSSE({
-          id: String(nomorAcara + 1),
-          event: 'galat',
-          data: JSON.stringify(muatanGalat),
-        });
-      }
-    });
+    return alirkanSse(
+      c,
+      (kirimAcara) => agen.tanyaKopilot(akses, id, body, kirimAcara),
+      'Terjadi kendala pada Ko-Pilot agen.',
+    );
   });
 
   app.get('/api/rencana/:id/riwayat-agen', async (c) => {

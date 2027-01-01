@@ -50,13 +50,12 @@ function cariJalurCsvRumah(): string {
   return fileURLToPath(new URL('../../data/rumah/katalog-rumah.csv', import.meta.url));
 }
 
-export function bacaKatalogRumah(
-  jalurBerkas = cariJalurCsvRumah(),
-): ItemKatalogRumah[] {
-  if (cacheKatalog && jalurBerkas === cariJalurCsvRumah()) {
+export function bacaKatalogRumah(jalurBerkas?: string): ItemKatalogRumah[] {
+  if (jalurBerkas === undefined && cacheKatalog) {
     return cacheKatalog;
   }
-  const isi = readFileSync(jalurBerkas, 'utf8');
+  const target = jalurBerkas ?? cariJalurCsvRumah();
+  const isi = readFileSync(target, 'utf8');
   const baris = isi
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -120,7 +119,7 @@ export function bacaKatalogRumah(
     });
   }
 
-  if (jalurBerkas === cariJalurCsvRumah()) {
+  if (jalurBerkas === undefined) {
     cacheKatalog = hasil;
   }
   return hasil;

@@ -61,6 +61,7 @@ export function cariRumahTerdekat(masukan: MasukanRumahTerdekat, jumlah = 3): Ha
   const gajiLewatBatasSubsidi = batasGajiSubsidi != null && dana.gajiGabungan > batasGajiSubsidi;
 
   const dihitung = katalog.flatMap((rumah) => {
+    if (/unit tercatat habis/i.test(rumah.catatan)) return [];
     const skema = skemaUntuk(rumah, jenisHunian);
     if (!skema || (skema === 'subsidi' && gajiLewatBatasSubsidi)) return [];
     const hargaAcuan = rumah.harga_maks;
@@ -94,7 +95,7 @@ export function cariRumahTerdekat(masukan: MasukanRumahTerdekat, jumlah = 3): Ha
   const terjangkau = dihitung
     .filter((x) => x.layak)
     .map((x) => x.hasil)
-    .sort((a, b) => b.harga_acuan - a.harga_acuan || kotaSama(a) - kotaSama(b));
+    .sort((a, b) => kotaSama(a) - kotaSama(b) || b.harga_acuan - a.harga_acuan);
 
   const mendekati = dihitung
     .map((x) => x.hasil)
